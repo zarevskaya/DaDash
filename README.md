@@ -60,14 +60,39 @@ Jellyfin, Immich, Komga, Plex, Emby, Overseerr, Jellyseerr, Tautulli, Audiobooks
 
 ## Déploiement rapide (Docker Compose)
 
+Prérequis : **Docker** et **Docker Compose**.
+
+1. Clonez le dépôt (ou créez un dossier dédié) et préparez les fichiers de configuration et de données :
+   ```bash
+   git clone https://github.com/zarevskaya/DaDash.git && cd DaDash
+   cp -n .env.example .env && chmod 600 .env
+   mkdir -p data/icons data/backups && chown -R 10001:10001 data
+   ```
+2. *(Recommandé)* Générez une clé maître pour chiffrer vos clés API sans la stocker séparément sur disque :
+   ```bash
+   sed -i "s|^DASHBOARD_MASTER_KEY=.*|DASHBOARD_MASTER_KEY=$(openssl rand -hex 32)|" .env
+   ```
+   *(Si la variable reste vide, DaDash en génère automatiquement une dans `data/.master.key`.)*
+3. Construisez et démarrez DaDash :
+   ```bash
+   docker compose up -d --build
+   docker compose logs --tail=30 dashdash
+   ```
+4. Ouvrez `http://<IP-du-serveur>:8085` dans votre navigateur (port configurable via `DASHBOARD_PORT` dans `.env`).
+
+> **Important :** conservez une copie de `.env` (au moins `DASHBOARD_MASTER_KEY=`) ou de `data/.master.key`. Sans elle, vos clés API chiffrées deviennent illisibles.  
+> **Optionnel (widget Docker)** : pour activer la liste, les actions et les logs Docker, montez `/var/run/docker.sock:/var/run/docker.sock` dans `docker-compose.yml`.
+
+### Mettre à jour
+
+Depuis le dossier de DaDash (celui qui contient `.env` et `data/`) :
+
 ```bash
-cp .env.example .env
+git pull
 docker compose up -d --build
 ```
 
-DaDash est ensuite accessible sur `http://<ip>:8085` (configurable via `DASHBOARD_PORT`).
-
-> **Optionnel (widget Docker)** : pour activer la liste, les actions et les logs Docker, montez `/var/run/docker.sock:/var/run/docker.sock` dans `docker-compose.yml`.
+Vos réglages (`.env`) et vos données (`data/`) sont conservés.
 
 ### Variables d'environnement principales
 | Variable | Défaut | Description |
