@@ -927,30 +927,44 @@ export const widgetRenderers = {
       root.appendChild(section);
     });
 
-    const actionsBar = document.createElement("div");
-    actionsBar.style.display = "flex";
-    actionsBar.style.alignItems = "center";
-    actionsBar.style.gap = "8px";
-    actionsBar.style.flexWrap = "wrap";
-
-    const addCatBtn = document.createElement("button");
-    addCatBtn.className = "btn btn-ghost btn-sm";
-    addCatBtn.innerHTML = `${iconSVG("plus", 14)} Ajouter une catégorie`;
-    addCatBtn.addEventListener("click", () => ctx.openCategoryModal(widget.id));
-    actionsBar.appendChild(addCatBtn);
+    // Place les boutons compacts (+ catégorie & vérifier statuts) dans l'en-tête du widget
+    // pour ne jamais ajouter de barre ni de hauteur inutile en bas de la tuile.
+    const cardEl = container.closest(".widget-card");
+    const hdrControls = cardEl?.querySelector(".widget-header .widget-controls");
+    hdrControls?.querySelectorAll("[data-bm-hdr-btn]").forEach((el) => el.remove());
 
     const hasDots = !ctx.editMode && showPing && root.querySelectorAll("[data-ping-id]").length > 0;
     let refreshPingBtn = null;
-    if (hasDots) {
-      refreshPingBtn = document.createElement("button");
-      refreshPingBtn.type = "button";
-      refreshPingBtn.className = "btn btn-ghost btn-sm";
-      refreshPingBtn.title = "Relancer la vérification des statuts maintenant";
-      refreshPingBtn.innerHTML = `${iconSVG("activity", 13)} Vérifier statuts`;
-      actionsBar.appendChild(refreshPingBtn);
+
+    if (hdrControls) {
+      if (ctx.editMode || categories.length === 0) {
+        const addCatHdrBtn = document.createElement("button");
+        addCatHdrBtn.type = "button";
+        addCatHdrBtn.className = "widget-ctrl-btn";
+        addCatHdrBtn.dataset.bmHdrBtn = "add-cat";
+        addCatHdrBtn.title = "Ajouter une catégorie";
+        addCatHdrBtn.innerHTML = iconSVG("plus", 14);
+        addCatHdrBtn.addEventListener("click", () => ctx.openCategoryModal(widget.id));
+        hdrControls.prepend(addCatHdrBtn);
+      }
+      if (hasDots) {
+        refreshPingBtn = document.createElement("button");
+        refreshPingBtn.type = "button";
+        refreshPingBtn.className = "widget-ctrl-btn";
+        refreshPingBtn.dataset.bmHdrBtn = "check-health";
+        refreshPingBtn.title = "Vérifier les statuts maintenant";
+        refreshPingBtn.innerHTML = iconSVG("activity", 14);
+        hdrControls.prepend(refreshPingBtn);
+      }
+    } else if (categories.length === 0) {
+      const addCatBtn = document.createElement("button");
+      addCatBtn.className = "btn btn-ghost btn-sm";
+      addCatBtn.style.width = "fit-content";
+      addCatBtn.innerHTML = `${iconSVG("plus", 14)} Ajouter une catégorie`;
+      addCatBtn.addEventListener("click", () => ctx.openCategoryModal(widget.id));
+      root.appendChild(addCatBtn);
     }
 
-    root.appendChild(actionsBar);
     container.appendChild(root);
 
     // Lecture instantanée du snapshot en mémoire (/api/services/health) + polling léger 30s
