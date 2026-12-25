@@ -1,0 +1,89 @@
+<p align="center">
+  <img src="web/dist/icon.svg" alt="DaDash" width="96" />
+</p>
+
+<h1 align="center">DaDash</h1>
+
+<p align="center">
+  <strong>Tableau de bord homelab ultra-léger, rapide et auto-hébergé en Go.</strong><br />
+  Binaire statique avec frontend embarqué, SQLite, healthchecks asynchrones, 50+ presets d'intégrations API, alertes, SSO & PWA.
+</p>
+
+---
+
+## Fonctionnalités
+
+### Interface & Ergonomie
+- **Grille libre 2D** redimensionnable et réorganisable par glisser-déposer (desktop 12 col, tablette 6 col, mobile fluide).
+- **Widgets entièrement responsives** (*CSS Container Queries*) : **Horloge & Date**, **Météo**, etc. s'adaptent jusqu'au format `1×1` sans débordement ni scrollbar.
+- **Panneau de configuration moderne à onglets** : *Apparence*, *Onglets*, *Barre d'info*, *Recherche*, *Sécurité & Accès*, *Alertes*, *Icônes*, *Sauvegardes*.
+- **Galerie `+ Widget`** avec recherche instantanée et filtres par catégorie.
+- **Thèmes prêts à l'emploi** : Par défaut, OLED Noir pur, Catppuccin Mocha, Nord, Tokyo Night, Dracula + couleurs d'accentuation.
+- **Vrai glassmorphism** : opacité du fond des cartes (`0 %` à `100 %`) et flou configurables globalement **et par tuile**.
+- **Onglets contextuels** (glisser-déposer pour réordonner ou déplacer un widget entre onglets) et **Mode Kiosque** (`Alt+K`).
+- **PWA installable** (`manifest.json`, icône vectorielle, service worker).
+
+### Widgets inclus
+| Widget | Description |
+|---|---|
+| **Applications & Favoris** | Raccourcis par catégories, modes *Icône + nom + URL*, *Icône + nom*, *Icône + URL* ou *Icône seule*, icônes auto (`svg`/`png`/`webp` depuis `dashboard-icons`) ou importées. |
+| **Horloge & Date** | Multi-fuseaux, affichage indépendant de chaque élément (heure, secondes, date longue/courte, fuseau), disposition empilée/auto/horizontale. |
+| **Météo locale** | Open-Meteo (sans clé API), options indépendantes (température, icône, ville, état, détails, prévisions 3 jours). |
+| **Statut des services (Uptime)** | Disponibilité temps réel, latence et **mini barres d'historique 24h** stockées en SQLite. |
+| **Conteneurs Docker** | Liste des conteneurs, **start / stop / restart** et **logs rapides** (100 dernières lignes, lecture seule — requiert `/var/run/docker.sock`). |
+| **Santé Serveur** | CPU, RAM, disque, uptime et résumé Docker. |
+| **API Universelle (REST/JSON)** | Connecte n'importe quelle API JSON (GET/POST, headers personnalisés, dot-path) avec **50+ presets**. |
+| **Actions rapides (Webhooks)** | Boutons HTTP (`GET`/`POST`/`PUT`/`DELETE`) exécutés côté serveur avec headers et corps JSON. |
+| **Page embarquée (iframe)** | Grafana, caméras, outils locaux (plein écran et sandbox optionnels). |
+| **Calendrier (iCal / .ics)** | Flux Radarr, Sonarr, Nextcloud, Google Calendar. |
+| **Notes Markdown**, **RSS**, **Wake-on-LAN** | Utilitaires intégrés. |
+| **Intégrations natives** | Jellyfin, Immich, Komga, Proxmox VE. |
+
+### Intégrations API (50+ presets)
+Jellyfin, Immich, Komga, Plex, Emby, Overseerr, Jellyseerr, Tautulli, Audiobookshelf, Kavita, Radarr, Sonarr, Lidarr, Readarr, Prowlarr, Bazarr, autobrr, SABnzbd, NZBGet, **Transmission (JSON-RPC)**, **qBittorrent (cookie login)**, AdGuard Home, Pi-hole, **Nginx Proxy Manager (JWT login)**, Traefik, Glances, Netdata, Prometheus, Grafana, Uptime Kuma, Speedtest Tracker, Tailscale, OPNsense, Proxmox VE, Proxmox Backup Server, Portainer, Syncthing, TrueNAS, Home Assistant, **Nextcloud**, Paperless-ngx, Gitea / Forgejo, GitLab, GitHub, Authentik, Cloudflare, Miniflux, Gotify, Linkding, changedetection.io, n8n, Mealie, Vikunja…
+
+### Healthcheck, Alertes & Historique
+- Moniteur dédié (`internal/healthcheck`) exécuté en arrière-plan (pool de 8 workers, `sync.RWMutex`, lecture instantanée via `GET /api/services/health`).
+- **Cache DNS IPv4 intégré** (TTL 5 min, sémaphore DNS) pour éviter la saturation du résolveur interne Docker (`127.0.0.11`).
+- Méthode `HEAD` avec fallback `GET` sur `400`/`405`/`501` ; codes `2xx`/`3xx`/`401`/`403` considérés `up` (compatible SSO / Cosmos Cloud).
+- **Historique SQLite** avec purge automatique à 7 jours (`GET /api/services/health/history`).
+- **Alertes automatiques** sur transition `up → down` / `down → up` : **ntfy**, **Discord**, **Gotify**, **Telegram**.
+
+### Sécurité & Sauvegardes
+- Clés API chiffrées au repos en **AES-256-GCM**.
+- Protection par mot de passe (bcrypt + cookie HMAC HttpOnly + anti brute-force).
+- **SSO / Forward Auth** (Authentik, Authelia, Pocket ID) avec **rôles serveur `admin` / `viewer`**.
+- **Export / Import JSON** avec option d'export des intégrations **chiffré par phrase de passe portable**.
+- **Sauvegardes automatiques SQLite** dans `/app/data/backups/` avec rotation configurable.
+
+---
+
+## Déploiement rapide (Docker Compose)
+
+```bash
+cp .env.example .env
+docker compose up -d --build
+```
+
+DaDash est ensuite accessible sur `http://<ip>:8085` (configurable via `DASHBOARD_PORT`).
+
+> **Optionnel (widget Docker)** : pour activer la liste, les actions et les logs Docker, montez `/var/run/docker.sock:/var/run/docker.sock` dans `docker-compose.yml`.
+
+### Variables d'environnement principales
+| Variable | Défaut | Description |
+|---|---|---|
+| `DASHBOARD_PORT` | `8085` | Port exposé sur l'hôte |
+| `TZ` | `Europe/Paris` | Fuseau horaire par défaut |
+| `DASHBOARD_MASTER_KEY` | *(auto-générée)* | Clé maître AES-256-GCM (persistée dans `data/.master.key` si vide) |
+| `WIDGET_TIMEOUT_SEC` | `5` | Timeout des requêtes widgets |
+| `HEALTHCHECK_INTERVAL_SEC` | `30` | Intervalle du moniteur healthcheck |
+| `HEALTHCHECK_INSECURE_TLS` | `true` | Accepter les certificats locaux auto-signés |
+
+---
+
+## Développement & Tests
+
+```bash
+go test ./internal/... ./cmd/...
+go build ./cmd/server
+```
