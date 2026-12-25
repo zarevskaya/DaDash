@@ -1,0 +1,22 @@
+services:
+  dashdash:
+    build: .
+    image: dashdash:latest
+    container_name: dashdash
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "${DASHBOARD_PORT:-8085}:8080"
+    environment:
+      - PORT=8080
+      - DATA_DIR=/app/data
+      - TZ=${TZ:-Europe/Paris}
+      - DASHBOARD_MASTER_KEY=${DASHBOARD_MASTER_KEY:-}
+      - WIDGET_TIMEOUT_SEC=${WIDGET_TIMEOUT_SEC:-5}
+    volumes:
+      - ./data:/app/data
+    tmpfs:
+      - /tmp

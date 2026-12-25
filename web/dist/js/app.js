@@ -1,0 +1,3169 @@
+import { api } from "./api.js";
+import { hydrateIcons, iconSVG, resolveAppIconURL, appInitials } from "./icons.js";
+import { widgetRenderers } from "./widgets.js";
+
+const state = {
+  settings: {},
+  catalog: [],
+  presets: [],
+  tabs: [],
+  activeTabId: localStorage.getItem("dashdash_active_tab") || "",
+  allBookmarks: [],
+  widgets: [],
+  integrations: [],
+  editMode: false,
+  kioskMode: false,
+  cleanups: new Map(),
+  refreshTimers: new Map(),
+  lastPayloads: new Map(),
+  infobarClockTimer: null,
+  infobarRefreshTimer: null,
+  draggedId: null,
+  searchQuery: "",
+  searchMatches: [],
+  searchSelectedIdx: -1,
+};
+
+function applyAccent(color) {
+  const allowed = ["indigo", "cyan", "emerald", "amber", "rose", "violet"];
+  const c = allowed.includes(color) ? color : "indigo";
+  if (c === "indigo") {
+    document.documentElement.removeAttribute("data-accent");
+  } else {
+    document.documentElement.setAttribute("data-accent", c);
+  }
+}
+
+function applyThemePreset(preset) {
+  const allowed = ["default", "oled", "catppuccin", "nord", "tokyo", "dracula"];
+  const p = allowed.includes(preset) ? preset : "default";
+  if (p === "default") {
+    document.documentElement.removeAttribute("data-theme-preset");
+  } else {
+    document.documentElement.setAttribute("data-theme-preset", p);
+  }
+}
+
+function applyAppearance(settings = {}) {
+  applyThemePreset(settings.theme_preset || "default");
+  const radius = Number(settings.card_radius);
+  if (!Number.isNaN(radius) && settings.card_radius !== undefined && settings.card_radius !== "") {
+    document.documentElement.style.setProperty("--radius-lg", `${radius}px`);
+  } else {
+    document.documentElement.style.removeProperty("--radius-lg");
+  }
+  const opacity = Number(settings.card_opacity);
+  if (!Number.isNaN(opacity) && settings.card_opacity !== undefined && settings.card_opacity !== "" && opacity >= 0 && opacity <= 100) {
+    document.documentElement.style.setProperty("--card-opacity", String(opacity / 100));
+  } else {
+    document.documentElement.style.removeProperty("--card-opacity");
+  }
+  let styleEl = document.getElementById("dashdash-custom-css");
+  const css = (settings.custom_css || "").trim();
+  if (css) {
+    if (!styleEl) {
+      styleEl = document.createElement("style");
+      styleEl.id = "dashdash-custom-css";
+      document.head.appendChild(styleEl);
+    }
+    styleEl.textContent = css;
+  } else if (styleEl) {
+    styleEl.remove();
+  }
+  const readonly = settings.readonly_mode === "true";
+  document.body.classList.toggle("readonly-mode", readonly);
+}
+
+function applyBackground(settings = {}) {
+  const mode = settings.bg_mode || "orbs";
+  const imgUrl = (settings.bg_image_url || "").trim();
+  const bgBlur = Number(settings.bg_blur ?? 0);
+  const bgDim = Number(settings.bg_dim ?? 45);
+  const glassBlur = Number(settings.glass_blur ?? 0);
+
+  document.documentElement.style.setProperty("--glass-blur", `${glassBlur}px`);
+  document.documentElement.style.setProperty("--bg-blur", `${bgBlur}px`);
+  document.documentElement.style.setProperty("--bg-dim", String(bgDim / 100));
+  if (glassBlur > 0) {
+    document.documentElement.setAttribute("data-glass", "on");
+  } else {
+    document.documentElement.removeAttribute("data-glass");
+  }
+
+  const orbs = $("bg-ambient");
+  const imgEl = $("bg-image");
+  const dimEl = $("bg-dim");
+  if (!orbs || !imgEl || !dimEl) return;
+
+  if (mode === "image" && imgUrl) {
+    orbs.classList.add("hidden");
+    imgEl.style.backgroundImage = `url("${imgUrl.replace(/"/g, '\\"')}")`;
+    imgEl.classList.remove("hidden");
+    dimEl.classList.remove("hidden");
+  } else if (mode === "solid") {
+    orbs.classList.add("hidden");
+    imgEl.classList.add("hidden");
+    dimEl.classList.add("hidden");
+  } else {
+    orbs.classList.remove("hidden");
+    imgEl.classList.add("hidden");
+    dimEl.classList.add("hidden");
+  }
+}
+
+function setKioskMode(on) {
+  state.kioskMode = Boolean(on);
+  document.body.classList.toggle("kiosk-mode", state.kioskMode);
+  $("btn-exit-kiosk")?.classList.toggle("hidden", !state.kioskMode);
+  if (state.kioskMode && state.editMode) {
+    state.editMode = false;
+    $("btn-edit-mode")?.classList.remove("active");
+    $("edit-banner")?.classList.add("hidden");
+    renderGrid();
+  }
+}
+
+function isTabsEnabled() {
+  return state.settings.tabs_enabled === "true";
+}
+
+function getInfobarConfig() {
+  const def = {
+    show_clock: true,
+    show_date: true,
+    clock_tz: "Europe/Paris",
+    show_weather: true,
+    weather_city: "Paris",
+    weather_unit: "celsius",
+    show_sysinfo: false,
+    pinned_widgets: [],
+  };
+  try {
+    const parsed = JSON.parse(state.settings.infobar_config || "");
+    if (parsed && typeof parsed === "object") return { ...def, ...parsed };
+  } catch {}
+  return def;
+}
+
+function summarizeWidgetForInfobar(w, payload) {
+  const d = payload?.data || {};
+  if (payload?.status === "degraded" && !payload?.data) return "Hors ligne";
+  switch (w.type) {
+    case "jellyfin":
+      return d.playing_count > 0
+        ? `${d.playing_count} lecture${d.playing_count > 1 ? "s" : ""} · ${d.movies || 0} films`
+        : `${d.movies || 0} films · ${d.series || 0} séries`;
+    case "immich":
+      return `${new Intl.NumberFormat("fr-FR").format(d.photos || 0)} photos · ${d.usage_human || ""}`;
+    case "komga":
+      return `${d.series_count || 0} séries · ${d.books_count || 0} livres`;
+    case "proxmox":
+      return `VMs ${d.vms_running ?? 0}/${d.vms_total ?? 0} · LXC ${d.lxc_running ?? 0}/${d.lxc_total ?? 0}`;
+    case "sysinfo":
+      return `CPU ${Number(d.cpu_pct || 0).toFixed(0)}% · RAM ${Number(d.mem_pct || 0).toFixed(0)}%`;
+    case "customapi":
+      return (d.metrics || []).slice(0, 2).map((m) => `${m.label}: ${m.display}`).join(" · ") || "En ligne";
+    default:
+      return "En ligne";
+  }
+}
+
+const INFOBAR_CACHE_KEY = "dadash_infobar_cache_v1";
+
+function renderInfobarChipsHTML(cfg, data, pinnedSummaries = []) {
+  const chips = [];
+  if (cfg.show_weather && data?.weather) {
+    const w = data.weather;
+    const sym = w.unit_symbol || "°C";
+    chips.push(`
+      <div class="infobar-chip">
+        ${iconSVG(w.icon || "cloud-sun", 15)}
+        <strong class="mono">${Math.round(w.temperature ?? 0)}${sym}</strong>
+        <span>${w.city || ""}</span>
+        <span class="muted">· ${w.condition || ""}</span>
+      </div>
+    `);
+  }
+  if (cfg.show_sysinfo && data?.sysinfo) {
+    const s = data.sysinfo;
+    chips.push(`
+      <div class="infobar-chip">
+        ${iconSVG("cpu", 14)}
+        <span class="mono">CPU ${Number(s.cpu_pct || 0).toFixed(0)}%</span>
+        <span class="muted">·</span>
+        <span class="mono">RAM ${Number(s.mem_pct || 0).toFixed(0)}%</span>
+      </div>
+    `);
+  }
+  pinnedSummaries.forEach(({ iconSlug, title, summary }) => {
+    chips.push(`
+      <div class="infobar-chip">
+        <img src="${resolveAppIconURL(iconSlug)}" alt="" onerror="this.style.display='none'" />
+        <strong>${title}</strong>
+        <span class="muted">· ${summary}</span>
+      </div>
+    `);
+  });
+  return chips.join("");
+}
+
+async function renderInfobar() {
+  const bar = $("infobar");
+  if (!bar) return;
+
+  if (state.infobarClockTimer) { clearInterval(state.infobarClockTimer); state.infobarClockTimer = null; }
+  if (state.infobarRefreshTimer) { clearInterval(state.infobarRefreshTimer); state.infobarRefreshTimer = null; }
+
+  if (state.settings.infobar_enabled !== "true") {
+    bar.classList.add("hidden");
+    return;
+  }
+
+  const cfg = getInfobarConfig();
+  bar.classList.remove("hidden");
+
+  // 1. Rendu instantané (0 ms) de l'heure, de la date et des derniers chips en cache localStorage
+  let cached = null;
+  try { cached = JSON.parse(localStorage.getItem(INFOBAR_CACHE_KEY) || "null"); } catch {}
+  let tz = cached?.data?.tz || cfg.clock_tz || "Europe/Paris";
+
+  const leftParts = [];
+  if (cfg.show_clock) leftParts.push(`<span class="infobar-time" id="infobar-clock">--:--</span>`);
+  if (cfg.show_clock && cfg.show_date) leftParts.push(`<span class="infobar-sep"></span>`);
+  if (cfg.show_date) leftParts.push(`<span class="infobar-date" id="infobar-date"></span>`);
+
+  bar.innerHTML = `
+    <div class="infobar-left">${leftParts.join("")}</div>
+    <div class="infobar-chips">
+      <div id="infobar-chips-inner" style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;">
+        ${cached ? renderInfobarChipsHTML(cfg, cached.data, cached.pinned || []) : ""}
+      </div>
+      <button type="button" class="widget-ctrl-btn" id="btn-infobar-cfg" title="Configurer la barre d'informations">${iconSVG("settings", 14)}</button>
+    </div>
+  `;
+
+  bar.querySelector("#btn-infobar-cfg")?.addEventListener("click", openSettingsModal);
+
+  let lastTime = "";
+  let lastDate = "";
+  const tick = () => {
+    if (document.hidden) return;
+    const now = new Date();
+    const cEl = $("infobar-clock");
+    const dEl = $("infobar-date");
+    try {
+      if (cEl) {
+        const nextTime = new Intl.DateTimeFormat("fr-FR", {
+          timeZone: tz,
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false,
+        }).format(now);
+        if (nextTime !== lastTime) {
+          cEl.textContent = nextTime;
+          lastTime = nextTime;
+        }
+      }
+      if (dEl) {
+        const nextDate = new Intl.DateTimeFormat("fr-FR", {
+          timeZone: tz,
+          weekday: "long",
+          day: "numeric",
+          month: "long",
+        }).format(now);
+        if (nextDate !== lastDate) {
+          dEl.textContent = nextDate;
+          lastDate = nextDate;
+        }
+      }
+    } catch {
+      if (cEl) {
+        const fb = now.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+        if (fb !== lastTime) {
+          cEl.textContent = fb;
+          lastTime = fb;
+        }
+      }
+    }
+  };
+  tick();
+  state.infobarClockTimer = setInterval(tick, 10000);
+
+  // 2. Mise à jour asynchrone des chips en arrière-plan (ne bloque jamais l'heure ni la date)
+  const refreshChips = async () => {
+    if (document.hidden) return;
+    const pinnedIds = Array.isArray(cfg.pinned_widgets) ? cfg.pinned_widgets : [];
+    const pinnedWidgets = pinnedIds
+      .map((id) => state.widgets.find((w) => w.id === id))
+      .filter(Boolean);
+
+    const [dataRes, pinnedRes] = await Promise.all([
+      api.infobarData().catch(() => ({ tz: cfg.clock_tz || "Europe/Paris" })),
+      Promise.all(
+        pinnedWidgets.map((w) => api.widgetData(w.id, false).then((p) => ({ w, p })).catch(() => ({ w, p: { status: "degraded" } })))
+      ),
+    ]);
+
+    if (dataRes?.tz && dataRes.tz !== tz) {
+      tz = dataRes.tz;
+      lastTime = "";
+      lastDate = "";
+      tick();
+    }
+
+    const pinnedSummaries = pinnedRes.map(({ w, p }) => ({
+      iconSlug: w.config?.icon || w.type,
+      title: w.title,
+      summary: summarizeWidgetForInfobar(w, p),
+    }));
+
+    const inner = $("infobar-chips-inner");
+    if (inner) {
+      inner.innerHTML = renderInfobarChipsHTML(cfg, dataRes, pinnedSummaries);
+    }
+    try {
+      localStorage.setItem(INFOBAR_CACHE_KEY, JSON.stringify({ data: dataRes, pinned: pinnedSummaries }));
+    } catch {}
+  };
+
+  refreshChips();
+  state.infobarRefreshTimer = setInterval(refreshChips, 60000);
+}
+
+function renderTabsBar() {
+  const bar = $("tabs-bar");
+  if (!bar) return;
+  if (!isTabsEnabled() || state.tabs.length === 0) {
+    bar.classList.add("hidden");
+    return;
+  }
+  bar.classList.remove("hidden");
+  if (!state.tabs.some((t) => t.id === state.activeTabId)) {
+    state.activeTabId = state.tabs[0].id;
+  }
+
+  bar.innerHTML = "";
+  let draggedTabId = null;
+  state.tabs.forEach((tab, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.dataset.tabId = tab.id;
+    btn.draggable = true;
+    btn.className = `tab-btn${tab.id === state.activeTabId ? " active" : ""}`;
+    btn.title = `${tab.name} (Alt+${idx + 1}) — glisser pour réordonner`;
+    btn.innerHTML = `
+      ${iconSVG(tab.icon || "folder", 14)}
+      <span>${tab.name}</span>
+    `;
+    btn.addEventListener("click", () => {
+      state.activeTabId = tab.id;
+      localStorage.setItem("dashdash_active_tab", tab.id);
+      renderTabsBar();
+      renderGrid();
+      if (state.searchQuery) applyUnifiedSearch(state.searchQuery);
+    });
+    btn.addEventListener("dragstart", (e) => {
+      draggedTabId = tab.id;
+      btn.classList.add("tab-dragging");
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", "tab:" + tab.id);
+    });
+    btn.addEventListener("dragend", () => {
+      draggedTabId = null;
+      bar.querySelectorAll(".tab-btn").forEach((el) => el.classList.remove("tab-dragging", "tab-drag-over"));
+    });
+    btn.addEventListener("dragover", (e) => {
+      if (!draggedTabId || draggedTabId === tab.id) return;
+      e.preventDefault();
+      btn.classList.add("tab-drag-over");
+    });
+    btn.addEventListener("dragleave", () => btn.classList.remove("tab-drag-over"));
+    btn.addEventListener("drop", async (e) => {
+      if (!draggedTabId || draggedTabId === tab.id) return;
+      e.preventDefault();
+      btn.classList.remove("tab-drag-over");
+      const order = state.tabs.map((t) => t.id).filter((id) => id !== draggedTabId);
+      const targetIdx = order.indexOf(tab.id);
+      if (targetIdx >= 0) order.splice(targetIdx, 0, draggedTabId);
+      else order.push(draggedTabId);
+      draggedTabId = null;
+      try {
+        await api.reorderTabs(order);
+        state.tabs = await api.listTabs();
+        renderTabsBar();
+        toast("Ordre des onglets enregistré");
+      } catch (err) {
+        toast(err.message);
+      }
+    });
+    bar.appendChild(btn);
+  });
+}
+
+const SEARCH_ENGINES = {
+  duckduckgo: { name: "DuckDuckGo", url: "https://duckduckgo.com/?q={query}" },
+  google: { name: "Google", url: "https://www.google.com/search?q={query}" },
+  startpage: { name: "Startpage", url: "https://www.startpage.com/do/search?query={query}" },
+  searxng: { name: "SearXNG", url: "https://searx.be/search?q={query}" },
+  custom: { name: "Personnalisé", url: "" },
+};
+
+const DEFAULT_PREFIXES = [
+  { prefix: "w", name: "Wikipédia", url: "https://fr.wikipedia.org/w/index.php?search={query}" },
+  { prefix: "gh", name: "GitHub", url: "https://github.com/search?q={query}" },
+  { prefix: "yt", name: "YouTube", url: "https://www.youtube.com/results?search_query={query}" },
+];
+
+function getSearchPrefixes() {
+  try {
+    const parsed = JSON.parse(state.settings.search_prefixes || "");
+    if (Array.isArray(parsed)) return parsed;
+  } catch {}
+  return DEFAULT_PREFIXES;
+}
+
+function getDefaultSearchEngine() {
+  const key = state.settings.search_engine || "duckduckgo";
+  const custom = (state.settings.search_custom_url || "").trim();
+  if ((key === "custom" || key === "searxng") && custom) {
+    return { name: key === "searxng" ? "SearXNG" : "Web", url: custom };
+  }
+  return SEARCH_ENGINES[key] || SEARCH_ENGINES.duckduckgo;
+}
+
+function detectSearchPrefix(raw) {
+  const m = raw.match(/^([a-zA-Z0-9_-]{1,12})\s+(.+)$/);
+  if (!m) return null;
+  const code = m[1].toLowerCase();
+  const term = m[2].trim();
+  if (!term) return null;
+  const found = getSearchPrefixes().find((p) => (p.prefix || "").toLowerCase() === code && p.url);
+  return found ? { ...found, term } : null;
+}
+
+function openWebSearch(urlTemplate, query) {
+  const encoded = encodeURIComponent(query);
+  const target = urlTemplate.includes("{query}")
+    ? urlTemplate.replaceAll("{query}", encoded)
+    : urlTemplate + encoded;
+  window.open(target, "_blank", "noopener,noreferrer");
+}
+
+function applyUnifiedSearch(rawInput) {
+  state.searchQuery = rawInput;
+  const q = rawInput.trim();
+  const lower = q.toLowerCase();
+  const clearBtn = $("search-clear");
+  const kbd = $("search-kbd");
+  const hint = $("search-hint");
+
+  clearBtn?.classList.toggle("hidden", !q);
+  kbd?.classList.toggle("hidden", Boolean(q));
+
+  // Réinitialiser les états visuels
+  document.querySelectorAll(".bm-card").forEach((el) => {
+    el.classList.remove("search-hidden", "search-match", "search-selected");
+  });
+  document.querySelectorAll(".bm-cat-section").forEach((el) => el.classList.remove("search-hidden"));
+  document.querySelectorAll(".widget-card").forEach((el) => el.classList.remove("search-hidden"));
+  state.searchMatches = [];
+  state.searchSelectedIdx = -1;
+
+  if (!q) {
+    hint?.classList.add("hidden");
+    return;
+  }
+
+  // Cas 1 : Préfixe rapide détecté (ex: "gh react", "w linux", "yt musique")
+  const prefixMatch = detectSearchPrefix(q);
+  if (prefixMatch) {
+    if (hint) {
+      hint.innerHTML = `
+        <span><span class="search-pill">${prefixMatch.prefix}</span> Rechercher <strong>${prefixMatch.term.replace(/</g, "&lt;")}</strong> sur <strong>${prefixMatch.name}</strong></span>
+        <span class="mono">Entrée ↵</span>
+      `;
+      hint.classList.remove("hidden");
+    }
+    return;
+  }
+
+  // Cas 2 : Filtrage local instantané des favoris et widgets
+  const matchedCards = [];
+  document.querySelectorAll(".widget-card").forEach((card) => {
+    const type = card.dataset.widgetType || "";
+    const title = (card.dataset.widgetTitle || "").toLowerCase();
+
+    if (type === "bookmarks") {
+      let widgetHasMatch = title.includes(lower);
+      card.querySelectorAll(".bm-cat-section").forEach((sec) => {
+        const catName = sec.dataset.catName || "";
+        let catHasMatch = false;
+        sec.querySelectorAll(".bm-card").forEach((bm) => {
+          const hit =
+            (bm.dataset.bmName || "").includes(lower) ||
+            (bm.dataset.bmUrl || "").includes(lower) ||
+            catName.includes(lower);
+          if (hit) {
+            bm.classList.add("search-match");
+            matchedCards.push(bm);
+            catHasMatch = true;
+            widgetHasMatch = true;
+          } else {
+            bm.classList.add("search-hidden");
+          }
+        });
+        if (!catHasMatch) sec.classList.add("search-hidden");
+      });
+      if (!widgetHasMatch) card.classList.add("search-hidden");
+    } else {
+      const hit = title.includes(lower) || type.includes(lower);
+      if (!hit) card.classList.add("search-hidden");
+    }
+  });
+
+  state.searchMatches = matchedCards;
+  if (matchedCards.length > 0) {
+    state.searchSelectedIdx = 0;
+    matchedCards[0].classList.add("search-selected");
+  }
+
+  // Recherche globale multi-onglets : trouver aussi les favoris dans d'autres onglets
+  const otherTabMatches = isTabsEnabled()
+    ? state.allBookmarks.filter((b) => {
+        if ((b.tab_id || "tab-default") === state.activeTabId) return false;
+        return (
+          (b.name || "").toLowerCase().includes(lower) ||
+          (b.url || "").toLowerCase().includes(lower) ||
+          (b.category_name || "").toLowerCase().includes(lower)
+        );
+      })
+    : [];
+
+  if (hint) {
+    const engine = getDefaultSearchEngine();
+    let headerHTML = "";
+    if (matchedCards.length > 0) {
+      headerHTML = `
+        <div class="search-hint-bar">
+          <span><strong>${matchedCards.length}</strong> favori${matchedCards.length > 1 ? "s" : ""} · <span class="mono">↑↓</span> naviguer · <span class="mono">Entrée</span> ouvrir</span>
+          <span><span class="mono">Shift+Entrée</span> → ${engine.name}</span>
+        </div>
+      `;
+    } else if (otherTabMatches.length > 0) {
+      headerHTML = `
+        <div class="search-hint-bar">
+          <span><strong>${otherTabMatches.length}</strong> résultat${otherTabMatches.length > 1 ? "s" : ""} dans d'autres onglets</span>
+          <span><span class="mono">Entrée</span> → ${engine.name}</span>
+        </div>
+      `;
+    } else {
+      headerHTML = `
+        <div class="search-hint-bar">
+          <span>Aucun résultat local · Rechercher sur <strong>${engine.name}</strong></span>
+          <span class="mono">Entrée ↵</span>
+        </div>
+      `;
+    }
+
+    const otherHTML = otherTabMatches.length > 0
+      ? `<div class="search-res-list">
+          ${otherTabMatches.slice(0, 5).map((b) => `
+            <a class="search-res-item" href="${b.url}" target="_blank" rel="noopener noreferrer" data-other-tab="${b.tab_id}">
+              <span><strong>${b.name}</strong> <span class="muted">· ${b.category_name}</span></span>
+              <span class="search-pill">${b.tab_name}</span>
+            </a>
+          `).join("")}
+        </div>`
+      : "";
+
+    hint.innerHTML = headerHTML + otherHTML;
+    hint.classList.remove("hidden");
+  }
+}
+
+function updateSelectedMatch(delta) {
+  const len = state.searchMatches.length;
+  if (len === 0) return;
+  if (state.searchSelectedIdx >= 0 && state.searchMatches[state.searchSelectedIdx]) {
+    state.searchMatches[state.searchSelectedIdx].classList.remove("search-selected");
+  }
+  // Permet de passer par -1 (désélection -> fallback Web sur Entrée)
+  state.searchSelectedIdx = ((state.searchSelectedIdx + delta + (len + 1)) % (len + 1)) - 1;
+  if (state.searchSelectedIdx >= 0) {
+    const el = state.searchMatches[state.searchSelectedIdx];
+    el.classList.add("search-selected");
+    el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+}
+
+function clearUnifiedSearch(blur = false) {
+  const input = $("unified-search");
+  if (input) {
+    input.value = "";
+    if (blur) input.blur();
+  }
+  applyUnifiedSearch("");
+}
+
+const $ = (id) => document.getElementById(id);
+
+function toast(msg) {
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.textContent = msg;
+  $("toast-container").appendChild(el);
+  setTimeout(() => el.remove(), 3200);
+}
+
+function openModal(title, contentNode, opts = {}) {
+  $("modal-title").textContent = title;
+  const card = $("modal-backdrop").querySelector(".modal-card");
+  if (card) card.classList.toggle("modal-wide", Boolean(opts.wide));
+  const body = $("modal-body");
+  body.innerHTML = "";
+  body.appendChild(contentNode);
+  $("modal-backdrop").classList.remove("hidden");
+  hydrateIcons(body);
+}
+
+function closeModal() {
+  $("modal-backdrop").classList.add("hidden");
+  $("modal-backdrop").querySelector(".modal-card")?.classList.remove("modal-wide");
+}
+
+function applyTheme(theme) {
+  const t = theme === "light" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", t);
+  const slot = $("btn-theme")?.querySelector(".icon-slot");
+  if (slot) {
+    slot.dataset.icon = t === "dark" ? "sun" : "moon";
+    slot.innerHTML = iconSVG(slot.dataset.icon, 16);
+  }
+}
+
+async function boot() {
+  hydrateIcons();
+  bindGlobalEvents();
+
+  const auth = await api.authStatus();
+  state.role = auth.role || "admin";
+  state.username = auth.username || "";
+  if (auth.auth_enabled && !auth.authenticated) {
+    showLogin();
+    return;
+  }
+  $("btn-logout").classList.toggle("hidden", !auth.auth_enabled);
+  if (state.role === "viewer") {
+    document.body.classList.add("readonly-mode");
+  }
+  await loadDashboard();
+}
+
+function showLogin() {
+  $("app-shell").classList.add("hidden");
+  $("login-screen").classList.remove("hidden");
+  $("login-password").focus();
+}
+
+async function loadDashboard() {
+  $("login-screen").classList.add("hidden");
+  $("app-shell").classList.remove("hidden");
+
+  const [settings, catalog, presets, tabs, widgets, integrations, allBookmarks] = await Promise.all([
+    api.getSettings(),
+    api.getCatalog(),
+    api.listPresets(),
+    api.listTabs(),
+    api.listWidgets(),
+    api.listIntegrations(),
+    api.listAllBookmarks().catch(() => []),
+  ]);
+
+  state.settings = settings;
+  state.catalog = catalog;
+  state.presets = presets;
+  state.tabs = tabs;
+  state.widgets = widgets;
+  state.integrations = integrations;
+  state.allBookmarks = allBookmarks;
+
+  if (!state.tabs.some((t) => t.id === state.activeTabId) && state.tabs.length > 0) {
+    state.activeTabId = state.tabs[0].id;
+  }
+
+  $("app-title").textContent = settings.title || "Dadash";
+  $("app-subtitle").textContent = settings.subtitle || "";
+  document.title = `${settings.title || "Dadash"} — Homelab`;
+  applyTheme(settings.theme || "dark");
+  applyAccent(settings.accent_color || "indigo");
+  applyBackground(settings);
+  applyAppearance(settings);
+
+  renderTabsBar();
+  renderInfobar();
+  renderGrid();
+}
+
+function rectsOverlap(a, b) {
+  return (
+    a.x < b.x + b.w &&
+    a.x + a.w > b.x &&
+    a.y < b.y + b.h &&
+    a.y + a.h > b.y
+  );
+}
+
+// Attribue des coordonnées (grid_x, grid_y) propres aux widgets qui n'en ont pas encore
+const GRID_ROW_PX = 64;
+const GRID_GAP_PX = 12;
+const GRID_ROW_UNIT = GRID_ROW_PX + GRID_GAP_PX;
+const MAX_ROW_SPAN = 16;
+
+function minColsForWidget(widget) {
+  return widget?.type === "clock" || widget?.type === "weather" ? 1 : 2;
+}
+
+function ensure2DLayout(widgets) {
+  const placed = [];
+  widgets.forEach((w) => {
+    const spanW = Math.min(12, Math.max(minColsForWidget(w), Number(w.col_span || 4)));
+    const spanH = Math.min(MAX_ROW_SPAN, Math.max(1, Number(w.row_span || 3)));
+    w.col_span = spanW;
+    w.row_span = spanH;
+
+    if (w.grid_x >= 1 && w.grid_y >= 1) {
+      w.grid_x = Math.min(13 - spanW, Math.max(1, Number(w.grid_x)));
+      w.grid_y = Math.max(1, Number(w.grid_y));
+      placed.push({ x: w.grid_x, y: w.grid_y, w: spanW, h: spanH });
+      return;
+    }
+
+    // Placement auto sans chevauchement de gauche à droite, haut en bas
+    let found = false;
+    for (let y = 1; y <= 60 && !found; y++) {
+      for (let x = 1; x <= 13 - spanW; x++) {
+        const cand = { x, y, w: spanW, h: spanH };
+        if (!placed.some((p) => rectsOverlap(cand, p))) {
+          w.grid_x = x;
+          w.grid_y = y;
+          placed.push(cand);
+          found = true;
+          break;
+        }
+      }
+    }
+  });
+}
+
+// Résout uniquement les collisions causées par un widget déplacé/redimensionné, sans jamais tasser les espaces vides !
+function resolveCollisions(widgets, movedWidget) {
+  let changed = true;
+  let guard = 0;
+  while (changed && guard < 40) {
+    changed = false;
+    guard++;
+    const sorted = [...widgets].sort((a, b) => (a.id === movedWidget.id ? -1 : b.id === movedWidget.id ? 1 : a.grid_y - b.grid_y));
+    for (let i = 0; i < sorted.length; i++) {
+      const a = sorted[i];
+      const ra = { x: a.grid_x, y: a.grid_y, w: a.col_span, h: a.row_span };
+      for (let j = i + 1; j < sorted.length; j++) {
+        const b = sorted[j];
+        const rb = { x: b.grid_x, y: b.grid_y, w: b.col_span, h: b.row_span };
+        if (rectsOverlap(ra, rb)) {
+          b.grid_y = a.grid_y + a.row_span;
+          changed = true;
+        }
+      }
+    }
+  }
+}
+
+const WIDGET_CACHE_KEY = "dadash_widget_cache_v1";
+
+function loadCachedPayloads() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(WIDGET_CACHE_KEY) || "{}");
+    const m = new Map();
+    if (raw && typeof raw === "object") {
+      Object.entries(raw).forEach(([k, v]) => m.set(k, v));
+    }
+    return m;
+  } catch {
+    return new Map();
+  }
+}
+
+function saveCachedPayloads(map) {
+  try {
+    const obj = {};
+    map.forEach((v, k) => { obj[k] = v; });
+    localStorage.setItem(WIDGET_CACHE_KEY, JSON.stringify(obj));
+  } catch {}
+}
+
+function mountWidgetPayload(widget, body, payload) {
+  if (state.cleanups.has(widget.id)) {
+    state.cleanups.get(widget.id)();
+    state.cleanups.delete(widget.id);
+  }
+  const renderer = widgetRenderers[widget.type];
+  if (!renderer) {
+    body.innerHTML = `<p class="muted">Type de widget non pris en charge : ${widget.type}</p>`;
+    return;
+  }
+  const cleanup = renderer(body, widget, payload, {
+    editMode: state.editMode,
+    refreshWidget,
+    openBookmarkModal,
+    openCategoryModal,
+    openModal,
+    toast,
+  });
+  if (typeof cleanup === "function") {
+    state.cleanups.set(widget.id, cleanup);
+  }
+  if (state.searchQuery) {
+    applyUnifiedSearch(state.searchQuery);
+  }
+}
+
+function renderGrid() {
+  state.cleanups.forEach((fn) => fn());
+  state.cleanups.clear();
+  state.refreshTimers.forEach((t) => clearInterval(t));
+  state.refreshTimers.clear();
+  // Hydrate le cache localStorage une seule fois pour affichage instantané (stale-while-revalidate)
+  if (!state.payloadObjects) {
+    state.payloadObjects = loadCachedPayloads();
+  }
+
+  const grid = $("dashboard-grid");
+  grid.innerHTML = "";
+  grid.classList.toggle("editing-grid", state.editMode);
+
+  const visibleWidgets = isTabsEnabled()
+    ? state.widgets.filter((w) => (w.tab_id || "tab-default") === state.activeTabId)
+    : state.widgets;
+
+  if (visibleWidgets.length === 0) {
+    grid.innerHTML = `
+      <div class="glass-card widget-card" style="--col-start:1;--col-span:12;--row-start:1;--row-span:1;text-align:center;padding:42px;">
+        <p class="muted" style="margin-bottom:14px;">${isTabsEnabled() ? "Cet onglet est vide. Ajoutez-y un widget ou déplacez-en un existant." : "Votre dashboard est vide. Ajoutez votre premier widget."}</p>
+        <button id="empty-add" class="btn btn-primary" style="margin:0 auto;">Ajouter un widget</button>
+      </div>
+    `;
+    $("empty-add")?.addEventListener("click", openAddWidgetModal);
+    return;
+  }
+
+  ensure2DLayout(visibleWidgets);
+
+  // En Mode Édition, affiche une trame visuelle libre (maxRow + 4 rangées vides en bas)
+  if (state.editMode) {
+    const maxRow = visibleWidgets.reduce((acc, w) => Math.max(acc, w.grid_y + w.row_span - 1), 1);
+    const guideRows = maxRow + 4;
+    for (let r = 1; r <= guideRows; r++) {
+      for (let c = 1; c <= 12; c++) {
+        const cell = document.createElement("div");
+        cell.className = "grid-bg-cell";
+        cell.style.gridColumn = `${c} / span 1`;
+        cell.style.gridRow = `${r} / span 1`;
+        grid.appendChild(cell);
+      }
+    }
+  }
+
+  visibleWidgets.forEach((w) => {
+    const meta = state.catalog.find((c) => c.type === w.type) || { icon: "layout-grid", name: w.type };
+    const card = document.createElement("section");
+    card.className = `glass-card widget-card${state.editMode ? " editing" : ""}${w.config?.hide_header ? " hide-tile-header" : ""}`;
+    card.style.setProperty("--col-start", String(w.grid_x || 1));
+    card.style.setProperty("--col-span", String(w.col_span || 4));
+    card.style.setProperty("--row-start", String(w.grid_y || 1));
+    card.style.setProperty("--row-span", String(w.row_span || 1));
+    if (w.config?.card_opacity !== undefined && w.config?.card_opacity !== null && w.config?.card_opacity !== "") {
+      card.style.setProperty("--card-opacity", String(Number(w.config.card_opacity) / 100));
+    }
+    if (w.config?.card_radius !== undefined && w.config?.card_radius !== null && w.config?.card_radius !== "") {
+      card.style.borderRadius = `${Number(w.config.card_radius)}px`;
+    }
+    if (w.config?.card_blur !== undefined && w.config?.card_blur !== null && w.config?.card_blur !== "") {
+      const b = Number(w.config.card_blur);
+      card.style.backdropFilter = b > 0 ? `blur(${b}px)` : "none";
+      card.style.webkitBackdropFilter = b > 0 ? `blur(${b}px)` : "none";
+    }
+    card.dataset.widgetId = w.id;
+    card.dataset.widgetType = w.type;
+    card.dataset.widgetTitle = w.title;
+    card.draggable = false;
+
+    card.innerHTML = `
+      <div class="widget-header">
+        <div class="widget-title-group">
+          <div class="widget-title-icon">${iconSVG(meta.icon, 15)}</div>
+          <h2 class="widget-title">${w.title}</h2>
+        </div>
+        <div class="widget-controls">
+          <button class="widget-ctrl-btn" data-action="refresh" title="Rafraîchir">${iconSVG("refresh", 14)}</button>
+          <button class="widget-ctrl-btn" data-action="edit" title="Configurer">${iconSVG("edit", 14)}</button>
+          ${state.editMode ? `<button class="widget-ctrl-btn" data-action="duplicate" title="Dupliquer">${iconSVG("copy", 14)}</button>` : ""}
+          ${state.editMode ? `<button class="widget-ctrl-btn danger" data-action="delete" title="Supprimer">${iconSVG("trash", 14)}</button>` : ""}
+        </div>
+      </div>
+      <div class="widget-body" data-body-for="${w.id}">
+        <span class="muted">Chargement...</span>
+      </div>
+      ${state.editMode ? `
+        <div class="resize-edge n" data-resize-dir="n"></div>
+        <div class="resize-edge s" data-resize-dir="s"></div>
+        <div class="resize-edge e" data-resize-dir="e"></div>
+        <div class="resize-edge w" data-resize-dir="w"></div>
+        <div class="resize-edge nw" data-resize-dir="nw"></div>
+        <div class="resize-edge ne" data-resize-dir="ne"></div>
+        <div class="resize-edge sw" data-resize-dir="sw"></div>
+        <div class="resize-edge se" data-resize-dir="se" title="Glisser n'importe quel bord ou coin pour redimensionner">
+          <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+            <path d="M11 5L5 11"/><path d="M11 9L9 11"/>
+          </svg>
+        </div>
+      ` : ""}
+    `;
+
+    card.querySelector('[data-action="refresh"]').addEventListener("click", () => refreshWidget(w.id, true));
+    card.querySelector('[data-action="edit"]').addEventListener("click", () => openEditWidgetModal(w));
+    card.querySelector('[data-action="duplicate"]')?.addEventListener("click", async () => {
+      try {
+        await api.duplicateWidget(w.id);
+        toast("Widget dupliqué");
+        await loadDashboard();
+      } catch (err) {
+        toast(err.message);
+      }
+    });
+    card.querySelector('[data-action="delete"]')?.addEventListener("click", async () => {
+      if (!confirm(`Supprimer le widget "${w.title}" ?`)) return;
+      await api.deleteWidget(w.id);
+      toast("Widget supprimé");
+      await loadDashboard();
+    });
+
+    if (state.editMode) {
+      bindDragHandlers(card, w, visibleWidgets);
+      bindResizeHandle(card, w, visibleWidgets);
+    }
+
+    grid.appendChild(card);
+
+    // Pré-rendu instantané : widgets locaux (horloge, notes) ou dernière donnée en cache
+    const bodyEl = card.querySelector(`[data-body-for="${w.id}"]`);
+    if (bodyEl) {
+      if (w.type === "clock") {
+        mountWidgetPayload(w, bodyEl, { status: "ok", data: { tz: w.config?.custom_tz || w.config?.tz || "Europe/Paris" } });
+      } else if (w.type === "notes") {
+        mountWidgetPayload(w, bodyEl, { status: "ok", data: { content: w.config?.content || "" } });
+      } else if (state.payloadObjects?.has(w.id)) {
+        mountWidgetPayload(w, bodyEl, state.payloadObjects.get(w.id));
+      }
+    }
+
+    refreshWidget(w.id, false);
+
+    const intervalSec = Number(w.config?.refresh_interval_sec || 0);
+    if (intervalSec >= 15) {
+      const t = setInterval(() => {
+        if (!document.hidden) refreshWidget(w.id, false);
+      }, intervalSec * 1000);
+      state.refreshTimers.set(w.id, t);
+    }
+  });
+}
+
+async function refreshWidget(widgetId, force = false) {
+  const widget = state.widgets.find((w) => w.id === widgetId);
+  const body = document.querySelector(`[data-body-for="${widgetId}"]`);
+  if (!widget || !body) return;
+
+  try {
+    const payload = await api.widgetData(widgetId, force);
+    const serialized = JSON.stringify(payload?.data ?? payload);
+    if (!force && widget.type !== "clock" && state.lastPayloads.get(widgetId) === serialized && body.dataset.rendered === "1") {
+      return;
+    }
+    state.lastPayloads.set(widgetId, serialized);
+    if (!state.payloadObjects) state.payloadObjects = loadCachedPayloads();
+    state.payloadObjects.set(widgetId, payload);
+    saveCachedPayloads(state.payloadObjects);
+
+    body.dataset.rendered = "1";
+    mountWidgetPayload(widget, body, payload);
+  } catch (err) {
+    if (!state.payloadObjects?.has(widgetId)) {
+      body.innerHTML = `<div class="degraded-box"><span class="status-pill offline"><span class="status-dot"></span>Erreur</span><div class="muted">${err.message}</div></div>`;
+    }
+  }
+}
+
+async function persistVisibleLayout(visibleWidgets, message) {
+  const items = visibleWidgets.map((w) => ({
+    id: w.id,
+    grid_x: w.grid_x,
+    grid_y: w.grid_y,
+    col_span: w.col_span,
+    row_span: w.row_span,
+  }));
+  await api.saveLayout(items);
+  if (message) toast(message);
+}
+
+// Déplacement libre 2D par PointerEvents (supporte les espaces vides et le placement sous/après le dernier cadre)
+function bindDragHandlers(card, widget, visibleWidgets) {
+  const header = card.querySelector(".widget-header");
+  if (!header) return;
+
+  header.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || e.target.closest("button")) return;
+    e.preventDefault();
+
+    const grid = $("dashboard-grid");
+    const gridRect = grid.getBoundingClientRect();
+    const colUnit = (gridRect.width + GRID_GAP_PX) / 12;
+    const rowUnit = GRID_ROW_UNIT;
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const origX = widget.grid_x || 1;
+    const origY = widget.grid_y || 1;
+    let targetX = origX;
+    let targetY = origY;
+    let moved = false;
+
+    const ghost = document.createElement("div");
+    ghost.className = "widget-drop-ghost";
+    ghost.style.setProperty("--col-start", String(origX));
+    ghost.style.setProperty("--col-span", String(widget.col_span));
+    ghost.style.setProperty("--row-start", String(origY));
+    ghost.style.setProperty("--row-span", String(widget.row_span));
+    ghost.textContent = `Col ${origX} · Lig ${origY}`;
+
+    const onMove = (ev) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) < 5) return;
+      if (!moved) {
+        moved = true;
+        card.classList.add("dragging-live");
+        grid.appendChild(ghost);
+      }
+
+      card.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+
+      // Détecte le survol d'un onglet pour déplacer le widget vers un autre onglet
+      document.querySelectorAll("#tabs-bar .tab-btn").forEach((b) => b.classList.remove("tab-drag-over"));
+      const hoveredTab = document.elementFromPoint(ev.clientX, ev.clientY)?.closest("#tabs-bar .tab-btn");
+      if (hoveredTab && hoveredTab.dataset.tabId && hoveredTab.dataset.tabId !== (widget.tab_id || "tab-default")) {
+        hoveredTab.classList.add("tab-drag-over");
+      }
+
+      const nextX = Math.min(13 - widget.col_span, Math.max(1, origX + Math.round(dx / colUnit)));
+      const nextY = Math.max(1, origY + Math.round(dy / rowUnit));
+      if (nextX !== targetX || nextY !== targetY) {
+        targetX = nextX;
+        targetY = nextY;
+        ghost.style.setProperty("--col-start", String(targetX));
+        ghost.style.setProperty("--row-start", String(targetY));
+        ghost.textContent = `Col ${targetX} · Lig ${targetY} (${widget.col_span}×${widget.row_span})`;
+      }
+    };
+
+    const onUp = async (ev) => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      const dropTabBtn = moved ? document.elementFromPoint(ev.clientX, ev.clientY)?.closest("#tabs-bar .tab-btn") : null;
+      document.querySelectorAll("#tabs-bar .tab-btn").forEach((b) => b.classList.remove("tab-drag-over"));
+      card.style.transform = "";
+      card.classList.remove("dragging-live");
+      if (ghost.parentNode) ghost.remove();
+
+      if (dropTabBtn && dropTabBtn.dataset.tabId && dropTabBtn.dataset.tabId !== (widget.tab_id || "tab-default")) {
+        const destTabId = dropTabBtn.dataset.tabId;
+        const destTabName = state.tabs.find((t) => t.id === destTabId)?.name || "l'onglet";
+        try {
+          await api.updateWidget(widget.id, {
+            tab_id: destTabId,
+            title: widget.title,
+            col_span: widget.col_span,
+            row_span: widget.row_span,
+            integration_id: widget.integration_id,
+            config: widget.config,
+          });
+          widget.tab_id = destTabId;
+          renderGrid();
+          toast(`Déplacé vers "${destTabName}"`);
+        } catch (err) {
+          toast(err.message);
+        }
+        return;
+      }
+
+      if (moved && (targetX !== origX || targetY !== origY)) {
+        widget.grid_x = targetX;
+        widget.grid_y = targetY;
+        resolveCollisions(visibleWidgets, widget);
+        renderGrid();
+        try {
+          await persistVisibleLayout(visibleWidgets, `Placé en Col ${widget.grid_x}, Lig ${widget.grid_y}`);
+        } catch (err) {
+          toast(err.message);
+        }
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  });
+}
+
+function bindResizeHandle(card, widget, visibleWidgets) {
+  const handles = card.querySelectorAll("[data-resize-dir]");
+  if (!handles.length) return;
+
+  handles.forEach((handle) => {
+    const dir = handle.dataset.resizeDir;
+    handle.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const grid = $("dashboard-grid");
+      const gridRect = grid.getBoundingClientRect();
+      const colWidth = (gridRect.width + GRID_GAP_PX) / 12;
+      const rowUnit = GRID_ROW_UNIT;
+
+      const startMouseX = e.clientX;
+      const startMouseY = e.clientY;
+      const startX = Number(widget.grid_x || 1);
+      const startY = Number(widget.grid_y || 1);
+      const startCols = Number(widget.col_span || 4);
+      const startRows = Number(widget.row_span || 3);
+
+      let curX = startX;
+      let curY = startY;
+      let curCols = startCols;
+      let curRows = startRows;
+
+      card.classList.add("resizing");
+      const badge = document.createElement("div");
+      badge.className = "widget-resize-badge";
+      badge.textContent = `${curCols} col × ${curRows}`;
+      card.appendChild(badge);
+
+      const minCols = minColsForWidget(widget);
+      const onMove = (ev) => {
+        const dCols = Math.round((ev.clientX - startMouseX) / colWidth);
+        const dRows = Math.round((ev.clientY - startMouseY) / rowUnit);
+
+        let nextX = startX;
+        let nextY = startY;
+        let nextCols = startCols;
+        let nextRows = startRows;
+
+        if (dir.includes("e")) {
+          nextCols = Math.min(13 - startX, Math.max(minCols, startCols + dCols));
+        }
+        if (dir.includes("w")) {
+          const clamped = Math.min(startCols - minCols, Math.max(-(startX - 1), dCols));
+          nextX = startX + clamped;
+          nextCols = startCols - clamped;
+        }
+        if (dir.includes("s")) {
+          nextRows = Math.min(MAX_ROW_SPAN, Math.max(1, startRows + dRows));
+        }
+        if (dir.includes("n")) {
+          const clamped = Math.min(startRows - 1, Math.max(-(startY - 1), dRows));
+          nextY = startY + clamped;
+          nextRows = startRows - clamped;
+        }
+
+        if (nextX !== curX || nextY !== curY || nextCols !== curCols || nextRows !== curRows) {
+          curX = nextX;
+          curY = nextY;
+          curCols = nextCols;
+          curRows = nextRows;
+          card.style.setProperty("--col-start", String(curX));
+          card.style.setProperty("--col-span", String(curCols));
+          card.style.setProperty("--row-start", String(curY));
+          card.style.setProperty("--row-span", String(curRows));
+          badge.textContent = `${curCols} col × ${curRows}`;
+        }
+      };
+
+      const onUp = async () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        card.classList.remove("resizing");
+        badge.remove();
+
+        if (curX !== startX || curY !== startY || curCols !== startCols || curRows !== startRows) {
+          widget.grid_x = curX;
+          widget.grid_y = curY;
+          widget.col_span = curCols;
+          widget.row_span = curRows;
+          resolveCollisions(visibleWidgets, widget);
+          renderGrid();
+          try {
+            await persistVisibleLayout(visibleWidgets, `Taille enregistrée (${curCols} col × ${curRows})`);
+          } catch (err) {
+            toast(err.message);
+          }
+        }
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    });
+  });
+}
+
+// --- Modales de configuration 100% UI ---
+
+function openAddWidgetModal() {
+  const categoryOf = (meta) => {
+    if (["sysinfo", "docker", "proxmox", "uptime", "wol", "customapi"].includes(meta.type)) return "infra";
+    if (["jellyfin", "immich", "komga", "rss", "ical"].includes(meta.type)) return "media";
+    return "utils";
+  };
+
+  const wrap = document.createElement("div");
+  wrap.innerHTML = `
+    <div class="wg-toolbar">
+      <div class="wg-search-wrap">
+        ${iconSVG("search", 16)}
+        <input type="search" class="wg-search-input" id="wg-search" placeholder="Rechercher un widget (horloge, docker, météo, iframe...)" autofocus />
+      </div>
+      <div class="wg-filters" id="wg-filters">
+        <button type="button" class="wg-pill active" data-wg-cat="all">Tous (${state.catalog.length})</button>
+        <button type="button" class="wg-pill" data-wg-cat="infra">Système &amp; Infra</button>
+        <button type="button" class="wg-pill" data-wg-cat="media">Médias &amp; Flux</button>
+        <button type="button" class="wg-pill" data-wg-cat="utils">Utilitaires</button>
+      </div>
+    </div>
+    <div class="wg-grid" id="wg-grid"></div>
+  `;
+
+  const grid = wrap.querySelector("#wg-grid");
+  const searchInp = wrap.querySelector("#wg-search");
+  let activeCat = "all";
+
+  const renderCards = () => {
+    const q = (searchInp.value || "").trim().toLowerCase();
+    grid.innerHTML = "";
+    const filtered = state.catalog.filter((meta) => {
+      if (activeCat !== "all" && categoryOf(meta) !== activeCat) return false;
+      if (q) {
+        const hay = `${meta.name} ${meta.type} ${meta.description}`.toLowerCase();
+        return hay.includes(q);
+      }
+      return true;
+    });
+
+    if (!filtered.length) {
+      grid.innerHTML = `<p class="muted" style="grid-column:1/-1;text-align:center;padding:24px 0;">Aucun widget ne correspond à « ${q} ».</p>`;
+      return;
+    }
+
+    filtered.forEach((meta) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "wg-card";
+      btn.innerHTML = `
+        <div class="wg-card-top">
+          <div class="wg-icon">${iconSVG(meta.icon, 19)}</div>
+          <span class="wg-badge">${meta.default_col_span || 4} col</span>
+        </div>
+        <div class="wg-title">${meta.name}</div>
+        <div class="wg-desc">${meta.description}</div>
+        <div class="wg-cta">${iconSVG("plus", 13)} Ajouter</div>
+      `;
+      btn.addEventListener("click", async () => {
+        const matchingInt = meta.requires_integration
+          ? (meta.integration_type === "any"
+              ? state.integrations[0]
+              : state.integrations.find((i) => i.type === meta.integration_type))
+          : null;
+        const created = await api.createWidget({
+          tab_id: isTabsEnabled() ? state.activeTabId : (state.tabs[0]?.id || "tab-default"),
+          type: meta.type,
+          title: meta.name,
+          col_span: meta.default_col_span,
+          integration_id: matchingInt ? matchingInt.id : null,
+        });
+        closeModal();
+        toast(`Widget "${meta.name}" ajouté`);
+        await loadDashboard();
+        if ((meta.type === "customapi" || meta.type === "actions") && created?.id) {
+          const wObj = state.widgets.find((x) => x.id === created.id);
+          if (wObj) openEditWidgetModal(wObj);
+        }
+      });
+      grid.appendChild(btn);
+    });
+  };
+
+  wrap.querySelectorAll("[data-wg-cat]").forEach((pill) => {
+    pill.addEventListener("click", () => {
+      activeCat = pill.dataset.wgCat;
+      wrap.querySelectorAll("[data-wg-cat]").forEach((p) => p.classList.toggle("active", p === pill));
+      renderCards();
+    });
+  });
+  searchInp.addEventListener("input", renderCards);
+
+  renderCards();
+  openModal("Ajouter un widget", wrap, { wide: true });
+  setTimeout(() => searchInp.focus(), 60);
+}
+
+function openEditWidgetModal(widget) {
+  const meta = state.catalog.find((c) => c.type === widget.type);
+  const form = document.createElement("form");
+  form.className = "form-stack";
+  const curRefresh = Number(widget.config?.refresh_interval_sec || 0);
+
+  let fieldsHTML = `
+    <div class="field">
+      <label>Titre du widget</label>
+      <input class="input" name="title" value="${widget.title}" required />
+    </div>
+    <div class="form-row">
+      <div class="field" style="flex:1;">
+        <label>Largeur (sur 12 colonnes)</label>
+        <select class="select" name="col_span">
+          ${(minColsForWidget(widget) === 1 ? [1, 2, 3, 4, 6, 8, 12] : [2, 3, 4, 6, 8, 12]).map((n) => `<option value="${n}" ${widget.col_span === n ? "selected" : ""}>${n} colonne${n > 1 ? "s" : ""}</option>`).join("")}
+        </select>
+      </div>
+      <div class="field" style="flex:1;">
+        <label>Rafraîchissement auto</label>
+        <select class="select" name="refresh_interval_sec">
+          <option value="0" ${curRefresh === 0 ? "selected" : ""}>Manuel uniquement</option>
+          <option value="30" ${curRefresh === 30 ? "selected" : ""}>Toutes les 30 s</option>
+          <option value="60" ${curRefresh === 60 ? "selected" : ""}>Toutes les 60 s</option>
+          <option value="300" ${curRefresh === 300 ? "selected" : ""}>Toutes les 5 min</option>
+        </select>
+      </div>
+    </div>
+    ${isTabsEnabled() && state.tabs.length > 0 ? `
+      <div class="field">
+        <label>Onglet du dashboard</label>
+        <select class="select" name="tab_id">
+          ${state.tabs.map((t) => `<option value="${t.id}" ${(widget.tab_id || "tab-default") === t.id ? "selected" : ""}>${t.name}</option>`).join("")}
+        </select>
+      </div>
+    ` : ""}
+  `;
+
+  if (meta?.requires_integration) {
+    const compatible = meta.integration_type === "any"
+      ? state.integrations
+      : state.integrations.filter((i) => i.type === meta.integration_type);
+    fieldsHTML += `
+      <div class="field">
+        <label>Intégration ${meta.integration_type === "any" ? "(toutes API)" : `(${meta.integration_type})`}</label>
+        <select class="select" name="integration_id">
+          <option value="">— Aucune —</option>
+          ${compatible.map((i) => `<option value="${i.id}" ${widget.integration_id === i.id ? "selected" : ""}>${i.name} (${i.type} · ${i.base_url})</option>`).join("")}
+        </select>
+      </div>
+    `;
+  }
+
+  // Éditeur spécialisé pour le widget universel REST/JSON
+  let customEndpoints = [];
+  let customMetrics = [];
+  if (widget.type === "actions") {
+    const actList = form.querySelector("#action-list");
+    const renderActions = () => {
+      actList.innerHTML = "";
+      actionButtons.forEach((b, idx) => {
+        const row = document.createElement("div");
+        row.className = "action-editor-card";
+        row.innerHTML = `
+          <div class="endpoint-row" style="grid-template-columns:110px 76px 1fr auto;">
+            <input class="input" data-k="label" value="${b.label || ""}" placeholder="Backup" />
+            <select class="select" data-k="method">
+              ${["POST", "GET", "PUT", "DELETE"].map((m) => `<option value="${m}" ${(b.method || "POST") === m ? "selected" : ""}>${m}</option>`).join("")}
+            </select>
+            <input class="input" data-k="url" value="${b.url || ""}" placeholder="http://n8n.local/webhook/..." />
+            <button type="button" class="widget-ctrl-btn danger" title="Supprimer">${iconSVG("trash", 14)}</button>
+          </div>
+          <div class="form-row">
+            <input class="input" data-k="header" value="${(b.header || "").replace(/"/g, "&quot;")}" placeholder="Header (ex: Authorization: Bearer xxx)" />
+            <input class="input mono" data-k="payload" value="${(b.payload || "").replace(/"/g, "&quot;")}" placeholder='Corps JSON (ex: {"force":true})' />
+          </div>
+        `;
+        row.querySelectorAll("input,select").forEach((inp) => inp.addEventListener("input", () => { actionButtons[idx][inp.dataset.k] = inp.value; }));
+        row.querySelector("button").addEventListener("click", () => { actionButtons.splice(idx, 1); renderActions(); });
+        actList.appendChild(row);
+      });
+    };
+    form.querySelector("#btn-add-action").addEventListener("click", () => {
+      actionButtons.push({ label: "", method: "POST", url: "", header: "", payload: "" });
+      renderActions();
+    });
+    renderActions();
+  }
+
+  if (widget.type === "customapi") {
+    customEndpoints = Array.isArray(widget.config?.endpoints)
+      ? widget.config.endpoints.map((e) => ({ ...e }))
+      : [{ key: "main", path: widget.config?.endpoint || "/api/status" }];
+    customMetrics = Array.isArray(widget.config?.metrics)
+      ? widget.config.metrics.map((m) => ({ ...m }))
+      : [];
+
+    fieldsHTML += `
+      <hr style="border:0;border-top:1px solid var(--border);margin:2px 0;" />
+      <div class="form-row">
+        <div class="field" style="flex:2;">
+          <label>Appliquer un Preset en 1 clic</label>
+          <select class="select" id="customapi-preset-select">
+            <option value="">— Choisir un modèle (Jellyfin, AdGuard, Radarr...) —</option>
+            ${state.presets.map((p) => `<option value="${p.id}">${p.name} — ${p.description}</option>`).join("")}
+          </select>
+        </div>
+        <div class="field" style="flex:1;">
+          <label>Icône (slug)</label>
+          <input class="input" name="cfg_icon" value="${widget.config?.icon || ""}" placeholder="jellyfin" />
+        </div>
+      </div>
+      <div class="field">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <label>Endpoints GET (clé + chemin relatif)</label>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-add-ep">+ Endpoint</button>
+        </div>
+        <div id="ep-list" class="form-stack" style="gap:6px;"></div>
+      </div>
+      <div class="field">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <label>Métriques JSON (label · clé endpoint · dot-path · format)</label>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-add-metric">+ Métrique</button>
+        </div>
+        <div id="metric-list" class="form-stack" style="gap:6px;"></div>
+      </div>
+    `;
+  }
+
+  // Éditeur de boutons pour Actions rapides (Webhooks)
+  let actionButtons = [];
+  if (widget.type === "actions") {
+    actionButtons = Array.isArray(widget.config?.buttons)
+      ? widget.config.buttons.map((b) => ({ ...b }))
+      : [];
+    fieldsHTML += `
+      <hr style="border:0;border-top:1px solid var(--border);margin:2px 0;" />
+      <div class="field">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <label>Boutons Webhook (Label · Méthode · URL · Header optionnel)</label>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-add-action">+ Bouton</button>
+        </div>
+        <div id="action-list" class="form-stack" style="gap:6px;"></div>
+      </div>
+    `;
+  }
+
+  // Éditeur de machines pour Wake-on-LAN
+  let wolMachines = [];
+  if (widget.type === "wol") {
+    wolMachines = Array.isArray(widget.config?.machines)
+      ? widget.config.machines.map((m) => ({ ...m }))
+      : [];
+    fieldsHTML += `
+      <hr style="border:0;border-top:1px solid var(--border);margin:2px 0;" />
+      <div class="field">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <label>Machines Wake-on-LAN (Nom · Adresse MAC · Broadcast)</label>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-add-wol">+ Machine</button>
+        </div>
+        <div id="wol-list" class="form-stack" style="gap:6px;"></div>
+      </div>
+    `;
+  }
+
+  (meta?.fields || []).forEach((f) => {
+    const val = widget.config?.[f.key] ?? f.default ?? "";
+    if (f.type === "boolean") {
+      fieldsHTML += `
+        <label class="checkbox-row">
+          <input type="checkbox" name="cfg_${f.key}" ${val ? "checked" : ""} />
+          <span>${f.label}</span>
+        </label>
+      `;
+    } else if (f.type === "select") {
+      const optionLabels = {
+        icon_name_url: "Icône + nom + URL",
+        icon_name: "Icône + nom",
+        icon_url: "Icône + URL",
+        icon_only: "Icône seule",
+        stacked: "Date sous l'heure (empilé)",
+        horizontal: "Côte à côte (horizontal)",
+        auto: "Automatique",
+        long: "Longue (ex. vendredi 25 décembre 2026)",
+        short: "Courte (ex. ven. 25 déc.)",
+        bookmarks: "Favoris surveillés (ping activé)",
+        custom: "Liste d'URLs personnalisée",
+        celsius: "Celsius (°C)",
+        fahrenheit: "Fahrenheit (°F)",
+      };
+      const labelFor = (opt) => optionLabels[opt] || (f.key === "columns" && /^\d+$/.test(opt) ? `${opt} colonnes` : opt);
+      fieldsHTML += `
+        <div class="field">
+          <label>${f.label}</label>
+          <select class="select" name="cfg_${f.key}">
+            ${(f.options || []).map((o) => `<option value="${o}" ${String(val) === String(o) ? "selected" : ""}>${labelFor(o)}</option>`).join("")}
+          </select>
+        </div>
+      `;
+    } else if (f.type === "textarea") {
+      fieldsHTML += `
+        <div class="field">
+          <label>${f.label}</label>
+          <textarea class="notes-textarea" name="cfg_${f.key}" placeholder="${f.placeholder || ""}">${val}</textarea>
+        </div>
+      `;
+    } else {
+      fieldsHTML += `
+        <div class="field">
+          <label>${f.label}</label>
+          <input class="input" type="${f.type === "number" ? "number" : "text"}" step="any" name="cfg_${f.key}" value="${val}" placeholder="${f.placeholder || ""}" />
+        </div>
+      `;
+    }
+  });
+
+  fieldsHTML += `
+    <div class="modal-section" style="margin-top:4px;">
+      <span class="bm-category-title">Style de cette tuile (optionnel — vide = global)</span>
+      <div class="form-row">
+        <div class="field" style="flex:1;">
+          <label>Opacité fond (%)</label>
+          <input class="input" type="number" min="0" max="100" name="tile_opacity" value="${widget.config?.card_opacity ?? ""}" placeholder="Global" />
+        </div>
+        <div class="field" style="flex:1;">
+          <label>Flou (px)</label>
+          <input class="input" type="number" min="0" max="32" name="tile_blur" value="${widget.config?.card_blur ?? ""}" placeholder="Global" />
+        </div>
+        <div class="field" style="flex:1;">
+          <label>Rayon (px)</label>
+          <input class="input" type="number" min="0" max="36" name="tile_radius" value="${widget.config?.card_radius ?? ""}" placeholder="Global" />
+        </div>
+      </div>
+      <label class="checkbox-row">
+        <input type="checkbox" name="tile_hide_header" ${widget.config?.hide_header ? "checked" : ""} />
+        <span>Masquer l'en-tête de la tuile (affiché au survol)</span>
+      </label>
+    </div>
+    <div class="form-actions">
+      <button type="button" class="btn btn-danger" id="btn-del-widget">Supprimer</button>
+      <button type="submit" class="btn btn-primary">Enregistrer</button>
+    </div>
+  `;
+  form.innerHTML = fieldsHTML;
+
+  if (widget.type === "actions") {
+    const actList = form.querySelector("#action-list");
+    const renderActions = () => {
+      actList.innerHTML = "";
+      actionButtons.forEach((b, idx) => {
+        const row = document.createElement("div");
+        row.className = "action-editor-card";
+        row.innerHTML = `
+          <div class="endpoint-row" style="grid-template-columns:110px 76px 1fr auto;">
+            <input class="input" data-k="label" value="${b.label || ""}" placeholder="Backup" />
+            <select class="select" data-k="method">
+              ${["POST", "GET", "PUT", "DELETE"].map((m) => `<option value="${m}" ${(b.method || "POST") === m ? "selected" : ""}>${m}</option>`).join("")}
+            </select>
+            <input class="input" data-k="url" value="${b.url || ""}" placeholder="http://n8n.local/webhook/..." />
+            <button type="button" class="widget-ctrl-btn danger" title="Supprimer">${iconSVG("trash", 14)}</button>
+          </div>
+          <div class="form-row">
+            <input class="input" data-k="header" value="${(b.header || "").replace(/"/g, "&quot;")}" placeholder="Header (ex: Authorization: Bearer xxx)" />
+            <input class="input mono" data-k="payload" value="${(b.payload || "").replace(/"/g, "&quot;")}" placeholder='Corps JSON (ex: {"force":true})' />
+          </div>
+        `;
+        row.querySelectorAll("input,select").forEach((inp) => inp.addEventListener("input", () => { actionButtons[idx][inp.dataset.k] = inp.value; }));
+        row.querySelector("button").addEventListener("click", () => { actionButtons.splice(idx, 1); renderActions(); });
+        actList.appendChild(row);
+      });
+    };
+    form.querySelector("#btn-add-action").addEventListener("click", () => {
+      actionButtons.push({ label: "", method: "POST", url: "", header: "", payload: "" });
+      renderActions();
+    });
+    renderActions();
+  }
+
+  if (widget.type === "customapi") {
+    const epList = form.querySelector("#ep-list");
+    const metricList = form.querySelector("#metric-list");
+    const renderCustomEditors = () => {
+      epList.innerHTML = "";
+      customEndpoints.forEach((ep, idx) => {
+        const row = document.createElement("div");
+        row.className = "endpoint-row";
+        row.innerHTML = `
+          <input class="input" data-k="key" value="${ep.key || ""}" placeholder="counts" />
+          <input class="input" data-k="path" value="${ep.path || ""}" placeholder="/Items/Counts" />
+          <button type="button" class="widget-ctrl-btn danger" title="Supprimer">${iconSVG("trash", 14)}</button>
+        `;
+        row.querySelectorAll("input").forEach((inp) => inp.addEventListener("input", () => { customEndpoints[idx][inp.dataset.k] = inp.value; }));
+        row.querySelector("button").addEventListener("click", () => { customEndpoints.splice(idx, 1); renderCustomEditors(); });
+        epList.appendChild(row);
+      });
+
+      metricList.innerHTML = "";
+      customMetrics.forEach((m, idx) => {
+        const row = document.createElement("div");
+        row.className = "metric-row";
+        row.innerHTML = `
+          <input class="input" data-k="label" value="${m.label || ""}" placeholder="Films" />
+          <input class="input" data-k="endpoint" value="${m.endpoint || ""}" placeholder="counts" />
+          <input class="input" data-k="path" value="${m.path || ""}" placeholder="MovieCount" />
+          <select class="select" data-k="format">
+            ${["number", "bytes", "percent", "progress", "decimal", "text"].map((fmt) => `<option value="${fmt}" ${(m.format || "number") === fmt ? "selected" : ""}>${fmt}</option>`).join("")}
+          </select>
+          <button type="button" class="widget-ctrl-btn danger" title="Supprimer">${iconSVG("trash", 14)}</button>
+        `;
+        row.querySelectorAll("input,select").forEach((inp) => inp.addEventListener("input", () => { customMetrics[idx][inp.dataset.k] = inp.value; }));
+        row.querySelector("button").addEventListener("click", () => { customMetrics.splice(idx, 1); renderCustomEditors(); });
+        metricList.appendChild(row);
+      });
+    };
+
+    form.querySelector("#btn-add-ep").addEventListener("click", () => {
+      customEndpoints.push({ key: `ep${customEndpoints.length + 1}`, path: "/" });
+      renderCustomEditors();
+    });
+    form.querySelector("#btn-add-metric").addEventListener("click", () => {
+      customMetrics.push({ label: "Métrique", endpoint: customEndpoints[0]?.key || "main", path: "", format: "number" });
+      renderCustomEditors();
+    });
+    form.querySelector("#customapi-preset-select").addEventListener("change", (e) => {
+      const preset = state.presets.find((p) => p.id === e.target.value);
+      if (!preset) return;
+      form.querySelector('[name="title"]').value = preset.name;
+      form.querySelector('[name="cfg_icon"]').value = preset.icon;
+      customEndpoints = (preset.endpoints || []).map((ep) => ({ ...ep }));
+      customMetrics = (preset.metrics || []).map((m) => ({ ...m }));
+      renderCustomEditors();
+      toast(`Preset "${preset.name}" appliqué`);
+    });
+    renderCustomEditors();
+  }
+
+  if (widget.type === "wol") {
+    const wolList = form.querySelector("#wol-list");
+    const renderWol = () => {
+      wolList.innerHTML = "";
+      wolMachines.forEach((m, idx) => {
+        const row = document.createElement("div");
+        row.className = "prefix-row";
+        row.style.gridTemplateColumns = "1fr 1.2fr 1fr auto";
+        row.innerHTML = `
+          <input class="input" data-k="name" value="${m.name || ""}" placeholder="NAS" />
+          <input class="input mono" data-k="mac" value="${m.mac || ""}" placeholder="AA:BB:CC:DD:EE:FF" />
+          <input class="input mono" data-k="broadcast" value="${m.broadcast || "255.255.255.255"}" placeholder="255.255.255.255" />
+          <button type="button" class="widget-ctrl-btn danger" title="Supprimer">${iconSVG("trash", 14)}</button>
+        `;
+        row.querySelectorAll("input").forEach((inp) => inp.addEventListener("input", () => { wolMachines[idx][inp.dataset.k] = inp.value; }));
+        row.querySelector("button").addEventListener("click", () => { wolMachines.splice(idx, 1); renderWol(); });
+        wolList.appendChild(row);
+      });
+    };
+    form.querySelector("#btn-add-wol").addEventListener("click", () => {
+      wolMachines.push({ name: "Serveur", mac: "", broadcast: "255.255.255.255" });
+      renderWol();
+    });
+    renderWol();
+  }
+
+  form.querySelector("#btn-del-widget").addEventListener("click", async () => {
+    if (!confirm(`Supprimer le widget "${widget.title}" ?`)) return;
+    await api.deleteWidget(widget.id);
+    closeModal();
+    toast("Widget supprimé");
+    await loadDashboard();
+  });
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    const config = { ...(widget.config || {}) };
+    config.refresh_interval_sec = Number(fd.get("refresh_interval_sec") || 0);
+
+    if (widget.type === "actions") {
+    const actList = form.querySelector("#action-list");
+    const renderActions = () => {
+      actList.innerHTML = "";
+      actionButtons.forEach((b, idx) => {
+        const row = document.createElement("div");
+        row.className = "action-editor-card";
+        row.innerHTML = `
+          <div class="endpoint-row" style="grid-template-columns:110px 76px 1fr auto;">
+            <input class="input" data-k="label" value="${b.label || ""}" placeholder="Backup" />
+            <select class="select" data-k="method">
+              ${["POST", "GET", "PUT", "DELETE"].map((m) => `<option value="${m}" ${(b.method || "POST") === m ? "selected" : ""}>${m}</option>`).join("")}
+            </select>
+            <input class="input" data-k="url" value="${b.url || ""}" placeholder="http://n8n.local/webhook/..." />
+            <button type="button" class="widget-ctrl-btn danger" title="Supprimer">${iconSVG("trash", 14)}</button>
+          </div>
+          <div class="form-row">
+            <input class="input" data-k="header" value="${(b.header || "").replace(/"/g, "&quot;")}" placeholder="Header (ex: Authorization: Bearer xxx)" />
+            <input class="input mono" data-k="payload" value="${(b.payload || "").replace(/"/g, "&quot;")}" placeholder='Corps JSON (ex: {"force":true})' />
+          </div>
+        `;
+        row.querySelectorAll("input,select").forEach((inp) => inp.addEventListener("input", () => { actionButtons[idx][inp.dataset.k] = inp.value; }));
+        row.querySelector("button").addEventListener("click", () => { actionButtons.splice(idx, 1); renderActions(); });
+        actList.appendChild(row);
+      });
+    };
+    form.querySelector("#btn-add-action").addEventListener("click", () => {
+      actionButtons.push({ label: "", method: "POST", url: "", header: "", payload: "" });
+      renderActions();
+    });
+    renderActions();
+  }
+
+  if (widget.type === "customapi") {
+      config.icon = (fd.get("cfg_icon") || "").trim();
+      config.endpoints = customEndpoints.filter((ep) => ep.path && ep.path.trim());
+      config.metrics = customMetrics.filter((m) => m.label && m.path);
+    }
+    if (widget.type === "actions") {
+      config.buttons = actionButtons.filter((b) => b.label && b.url);
+    }
+    const tOp = fd.get("tile_opacity");
+    const tBl = fd.get("tile_blur");
+    const tRa = fd.get("tile_radius");
+    if (tOp !== null && tOp !== "") config.card_opacity = Number(tOp);
+    else delete config.card_opacity;
+    if (tBl !== null && tBl !== "") config.card_blur = Number(tBl);
+    else delete config.card_blur;
+    if (tRa !== null && tRa !== "") config.card_radius = Number(tRa);
+    else delete config.card_radius;
+    config.hide_header = form.querySelector('[name="tile_hide_header"]')?.checked || false;
+    if (widget.type === "wol") {
+      config.machines = wolMachines.filter((m) => m.name && m.mac);
+    }
+
+    // Éditeur de boutons pour Actions rapides (Webhooks)
+  let actionButtons = [];
+  if (widget.type === "actions") {
+    actionButtons = Array.isArray(widget.config?.buttons)
+      ? widget.config.buttons.map((b) => ({ ...b }))
+      : [];
+    fieldsHTML += `
+      <hr style="border:0;border-top:1px solid var(--border);margin:2px 0;" />
+      <div class="field">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <label>Boutons Webhook (Label · Méthode · URL · Header optionnel)</label>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-add-action">+ Bouton</button>
+        </div>
+        <div id="action-list" class="form-stack" style="gap:6px;"></div>
+      </div>
+    `;
+  }
+
+  // Éditeur de machines pour Wake-on-LAN
+  let wolMachines = [];
+  if (widget.type === "wol") {
+    wolMachines = Array.isArray(widget.config?.machines)
+      ? widget.config.machines.map((m) => ({ ...m }))
+      : [];
+    fieldsHTML += `
+      <hr style="border:0;border-top:1px solid var(--border);margin:2px 0;" />
+      <div class="field">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <label>Machines Wake-on-LAN (Nom · Adresse MAC · Broadcast)</label>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-add-wol">+ Machine</button>
+        </div>
+        <div id="wol-list" class="form-stack" style="gap:6px;"></div>
+      </div>
+    `;
+  }
+
+  (meta?.fields || []).forEach((f) => {
+      if (f.type === "boolean") {
+        config[f.key] = form.querySelector(`[name="cfg_${f.key}"]`).checked;
+      } else if (f.type === "number") {
+        const raw = fd.get(`cfg_${f.key}`);
+        config[f.key] = raw === "" ? null : Number(raw);
+      } else {
+        config[f.key] = fd.get(`cfg_${f.key}`);
+      }
+    });
+
+    await api.updateWidget(widget.id, {
+      tab_id: fd.get("tab_id") || widget.tab_id || "tab-default",
+      title: fd.get("title"),
+      col_span: Number(fd.get("col_span")),
+      integration_id: fd.get("integration_id") || null,
+      config,
+    });
+    closeModal();
+    toast("Widget mis à jour");
+    await loadDashboard();
+  });
+
+  openModal(`Configurer · ${widget.title}`, form);
+}
+
+function openIntegrationsModal() {
+  const wrap = document.createElement("div");
+  wrap.className = "form-stack";
+  let editing = null;
+  let advancedMode = false;
+  let selectedPresetId = "jellyfin";
+
+  const getPreset = (id) => state.presets.find((p) => p.id === id) || state.presets[0];
+
+  const renderList = () => {
+    const preset = editing ? (state.presets.find((p) => p.id === editing.type) || null) : getPreset(selectedPresetId);
+    const curType = editing?.type || preset?.id || "custom";
+    const curName = editing?.name || preset?.name || "";
+    const curURL = editing?.base_url || preset?.default_url || "";
+    const curAuthType = editing?.auth_type || preset?.auth_type || "header";
+    const curAuthHeader = editing?.auth_header ?? preset?.auth_header ?? "X-API-Key";
+    const curAuthPrefix = editing?.auth_prefix ?? preset?.auth_prefix ?? "";
+    const curTTL = editing?.cache_ttl_sec || preset?.cache_ttl_sec || 120;
+    const curSkipTLS = editing ? Boolean(editing.skip_tls_verify) : Boolean(preset?.skip_tls_verify);
+    const curTestPath = preset?.endpoints?.[0]?.path || "/";
+
+    wrap.innerHTML = `
+      ${state.integrations.length > 0 ? `
+        <div class="modal-section">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <span class="bm-category-title">Services connectés (${state.integrations.length})</span>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-test-all-int">${iconSVG("activity", 13)} Tout tester</button>
+              <span class="muted" style="font-size:0.75rem;">Clés chiffrées AES-256-GCM</span>
+            </div>
+          </div>
+          <div id="test-all-results" class="form-stack hidden" style="gap:5px;"></div>
+          <div class="form-stack" id="int-list" style="gap:8px;"></div>
+        </div>
+      ` : ""}
+
+      <div class="modal-section">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <h3 style="font-size:0.95rem;font-weight:600;">${editing ? `Modifier · ${editing.name}` : "Connecter une application"}</h3>
+          <div style="display:flex;align-items:center;gap:8px;">
+            ${editing ? `<button type="button" class="btn btn-ghost btn-sm" id="btn-cancel-edit-int">Annuler</button>` : ""}
+            <div class="mode-switch" role="tablist">
+              <button type="button" id="mode-simple" class="${!advancedMode ? "active" : ""}">Simple</button>
+              <button type="button" id="mode-advanced" class="${advancedMode ? "active" : ""}">Avancé</button>
+            </div>
+          </div>
+        </div>
+
+        ${!editing ? `
+          <input type="search" class="input" id="preset-filter" placeholder="Filtrer parmi ${state.presets.length} applications (Jellyfin, Plex, Radarr, Home Assistant...)" />
+          <div class="preset-grid" id="int-preset-grid" style="max-height:210px;overflow-y:auto;padding-right:2px;">
+            ${state.presets.map((p) => `
+              <button type="button" class="preset-tile ${p.id === selectedPresetId ? "active" : ""}" data-preset-id="${p.id}" data-preset-search="${(p.name + " " + p.id + " " + p.description).toLowerCase()}">
+                <img src="${resolveAppIconURL(p.icon)}" alt="" onerror="this.style.display='none'" />
+                <span>${p.name}</span>
+              </button>
+            `).join("")}
+          </div>
+        ` : ""}
+
+        ${preset?.auth_hint && !advancedMode ? `<div class="preset-hint">${preset.auth_hint}</div>` : ""}
+
+        <form id="int-form" class="form-stack">
+          <div class="field">
+            <label>URL de votre serveur ${curName || ""}</label>
+            <input class="input" name="base_url" value="${curURL}" placeholder="http://192.168.1.x:8096" required />
+          </div>
+
+          <div class="field">
+            <label>Clé API / Token ${editing?.secret_configured ? "(laisser vide pour conserver l'actuelle)" : ""}</label>
+            <input class="input" type="password" name="secret" placeholder="${editing?.secret_configured ? "•••••••• (déjà enregistrée)" : (preset?.auth_hint || "Collez votre clé API")}" />
+          </div>
+
+          <div class="form-stack ${advancedMode ? "" : "hidden"}" id="int-advanced-fields">
+            <div class="form-row">
+              <div class="field" style="flex:1;">
+                <label>Type / Identifiant</label>
+                <input class="input" name="type" value="${curType}" ${editing ? "readonly" : ""} required />
+              </div>
+              <div class="field" style="flex:1;">
+                <label>Nom affiché</label>
+                <input class="input" name="name" value="${curName}" required />
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="field" style="flex:1;">
+                <label>Authentification</label>
+                <select class="select" name="auth_type">
+                  ${[
+                    ["header", "Header personnalisé"],
+                    ["bearer", "Bearer Token"],
+                    ["basic", "Basic Auth (user:pass)"],
+                    ["query", "Paramètre d'URL (?key=...)"],
+                    ["none", "Aucune"],
+                  ].map(([k, lbl]) => `<option value="${k}" ${curAuthType === k ? "selected" : ""}>${lbl}</option>`).join("")}
+                </select>
+              </div>
+              <div class="field" style="flex:1;">
+                <label>Header / Param</label>
+                <input class="input" name="auth_header" value="${curAuthHeader}" />
+              </div>
+              <div class="field" style="flex:1;">
+                <label>Préfixe</label>
+                <input class="input" name="auth_prefix" value="${String(curAuthPrefix).replaceAll('"', "&quot;")}" />
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="field" style="flex:2;">
+                <label>Endpoint de test</label>
+                <input class="input" name="test_path" value="${curTestPath}" />
+              </div>
+              <div class="field" style="flex:1;">
+                <label>Cache (sec)</label>
+                <input class="input" type="number" name="cache_ttl_sec" value="${curTTL}" min="5" />
+              </div>
+            </div>
+            <label class="checkbox-row">
+              <input type="checkbox" name="skip_tls_verify" ${curSkipTLS ? "checked" : ""} />
+              <span>Ignorer les certificats TLS auto-signés (homelab LAN)</span>
+            </label>
+          </div>
+
+          ${!editing ? `
+            <label class="checkbox-row">
+              <input type="checkbox" name="auto_create_widget" checked />
+              <span>Ajouter automatiquement le widget <strong>${curName || "API"}</strong> sur le dashboard</span>
+            </label>
+          ` : ""}
+
+          <div id="int-test-result" class="hidden"></div>
+
+          <div class="form-actions" style="justify-content:space-between;">
+            <button type="button" class="btn btn-ghost" id="btn-test-int">${iconSVG("zap", 15)} Tester la connexion</button>
+            <button type="submit" class="btn btn-primary">${editing ? "Enregistrer" : "Ajouter"}</button>
+          </div>
+        </form>
+      </div>
+    `;
+
+    const listEl = wrap.querySelector("#int-list");
+    if (listEl) {
+      state.integrations.forEach((i) => {
+        const row = document.createElement("div");
+        row.className = "integration-row";
+        row.innerHTML = `
+          <div style="display:flex;align-items:center;gap:11px;min-width:0;">
+            <div class="bm-icon-wrap" style="width:32px;height:32px;border-radius:8px;">
+              <img src="${resolveAppIconURL(i.type)}" alt="" style="width:20px;height:20px;" onerror="this.style.display='none'" />
+            </div>
+            <div style="min-width:0;">
+              <strong>${i.name}</strong> <span class="muted" style="font-size:0.76rem;">(${i.type})</span>
+              <div class="muted" style="font-size:0.76rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${i.base_url}</div>
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button class="btn btn-ghost btn-sm" data-edit="${i.id}">Modifier</button>
+            <button class="btn btn-danger btn-sm" data-del="${i.id}">Supprimer</button>
+          </div>
+        `;
+        row.querySelector("[data-edit]").addEventListener("click", () => {
+          editing = i;
+          renderList();
+        });
+        row.querySelector("[data-del]").addEventListener("click", async () => {
+          if (!confirm(`Supprimer l'intégration "${i.name}" ?`)) return;
+          await api.deleteIntegration(i.id);
+          state.integrations = await api.listIntegrations();
+          if (editing?.id === i.id) editing = null;
+          toast("Intégration supprimée");
+          renderList();
+        });
+        listEl.appendChild(row);
+      });
+    }
+
+    const formEl = wrap.querySelector("#int-form");
+    wrap.querySelector("#mode-simple").addEventListener("click", () => { advancedMode = false; renderList(); });
+    wrap.querySelector("#mode-advanced").addEventListener("click", () => { advancedMode = true; renderList(); });
+    wrap.querySelector("#btn-cancel-edit-int")?.addEventListener("click", () => { editing = null; renderList(); });
+
+    wrap.querySelector("#preset-filter")?.addEventListener("input", (e) => {
+      const q = e.target.value.trim().toLowerCase();
+      wrap.querySelectorAll("[data-preset-id]").forEach((tile) => {
+        const hay = tile.dataset.presetSearch || "";
+        tile.classList.toggle("hidden", Boolean(q) && !hay.includes(q));
+      });
+    });
+
+    wrap.querySelectorAll("[data-preset-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        selectedPresetId = btn.dataset.presetId;
+        if (selectedPresetId === "custom") advancedMode = true;
+        renderList();
+      });
+    });
+
+    wrap.querySelector("#btn-test-int").addEventListener("click", async () => {
+      const fd = new FormData(formEl);
+      const resBox = wrap.querySelector("#int-test-result");
+      resBox.className = "muted";
+      resBox.textContent = "Test de connexion en cours...";
+      try {
+        const res = await api.testIntegration({
+          integration_id: editing?.id || "",
+          base_url: fd.get("base_url"),
+          auth_type: fd.get("auth_type"),
+          auth_header: fd.get("auth_header"),
+          auth_prefix: fd.get("auth_prefix"),
+          secret: fd.get("secret"),
+          skip_tls_verify: formEl.querySelector('[name="skip_tls_verify"]').checked,
+          test_path: fd.get("test_path"),
+        });
+        if (res.ok) {
+          resBox.className = "form-stack";
+          resBox.innerHTML = `
+            <span class="status-pill"><span class="status-dot"></span>Connexion réussie (${res.latency_ms} ms)</span>
+            ${advancedMode ? `<pre class="json-preview"></pre>` : ""}
+          `;
+          if (advancedMode) resBox.querySelector("pre").textContent = res.preview || "{}";
+        } else {
+          resBox.className = "form-error";
+          resBox.textContent = `Échec (${res.latency_ms} ms) : ${res.error}`;
+        }
+      } catch (err) {
+        resBox.className = "form-error";
+        resBox.textContent = err.message;
+      }
+    });
+
+    formEl.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(formEl);
+      const payload = {
+        type: fd.get("type") || curType,
+        name: fd.get("name") || curName || curType,
+        base_url: fd.get("base_url"),
+        auth_type: fd.get("auth_type") || curAuthType,
+        auth_header: fd.get("auth_header") || curAuthHeader,
+        auth_prefix: fd.get("auth_prefix") ?? curAuthPrefix,
+        cache_ttl_sec: Number(fd.get("cache_ttl_sec") || curTTL || 120),
+        skip_tls_verify: formEl.querySelector('[name="skip_tls_verify"]').checked,
+      };
+      const sec = fd.get("secret");
+      if (editing) {
+        if (sec) payload.secret = sec;
+      } else {
+        payload.secret = sec || "";
+      }
+
+      try {
+        if (editing) {
+          await api.updateIntegration(editing.id, payload);
+          toast("Intégration mise à jour");
+          editing = null;
+          state.integrations = await api.listIntegrations();
+          renderList();
+        } else {
+          const created = await api.createIntegration(payload);
+          state.integrations = await api.listIntegrations();
+          const autoWidget = formEl.querySelector('[name="auto_create_widget"]')?.checked;
+          if (autoWidget && created?.id) {
+            const dedicatedTypes = new Set(["jellyfin", "immich", "komga", "proxmox"]);
+            const targetTab = isTabsEnabled() ? state.activeTabId : (state.tabs[0]?.id || "tab-default");
+            if (dedicatedTypes.has(payload.type)) {
+              await api.createWidget({
+                tab_id: targetTab,
+                type: payload.type,
+                title: payload.name,
+                integration_id: created.id,
+              });
+            } else {
+              const p = getPreset(payload.type);
+              await api.createWidget({
+                tab_id: targetTab,
+                type: "customapi",
+                title: payload.name,
+                integration_id: created.id,
+                config: {
+                  preset: p?.id || "custom",
+                  icon: p?.icon || payload.type,
+                  endpoints: p?.endpoints || [{ key: "main", path: fd.get("test_path") || "/" }],
+                  metrics: p?.metrics || [],
+                },
+              });
+            }
+            closeModal();
+            toast(`Intégration et widget "${payload.name}" ajoutés`);
+            await loadDashboard();
+            return;
+          }
+          toast("Intégration enregistrée");
+          renderList();
+        }
+      } catch (err) {
+        toast(err.message);
+      }
+    });
+  };
+
+  renderList();
+  wrap.addEventListener("click", async (e) => {
+    const btn = e.target.closest("#btn-test-all-int");
+    if (!btn) return;
+    btn.disabled = true;
+    const out = wrap.querySelector("#test-all-results");
+    if (out) {
+      out.classList.remove("hidden");
+      out.innerHTML = `<span class="muted">Test de toutes les intégrations en cours...</span>`;
+    }
+    try {
+      const results = await api.testAllIntegrations();
+      if (out) {
+        out.innerHTML = results.map((r) => `
+          <div class="rss-item" style="cursor:default;font-size:0.8rem;">
+            <span style="display:inline-flex;align-items:center;gap:7px;">
+              <span class="ping-dot ${r.ok ? "online" : "offline"}"></span>
+              <strong>${r.name}</strong> <span class="muted">(${r.type})</span>
+            </span>
+            <span class="mono muted">${r.ok ? `${r.latency_ms} ms` : (r.error || "Erreur")}</span>
+          </div>
+        `).join("");
+      }
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  openModal("Intégrations & Applications API", wrap);
+}
+
+function openCategoryModal(widgetId, existing = null) {
+  const isEdit = Boolean(existing?.id);
+  const form = document.createElement("form");
+  form.className = "form-stack";
+  form.innerHTML = `
+    <div class="field">
+      <label>Nom de la catégorie</label>
+      <input class="input" name="name" value="${existing?.name || ""}" placeholder="Infrastructure, Médias, Domotique..." required />
+    </div>
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary">${isEdit ? "Renommer" : "Créer"}</button>
+    </div>
+  `;
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = new FormData(form).get("name");
+    if (isEdit) {
+      await api.updateCategory(existing.id, { name });
+      toast("Catégorie renommée");
+    } else {
+      await api.createCategory({ widget_id: widgetId, name });
+      toast("Catégorie créée");
+    }
+    closeModal();
+    refreshWidget(widgetId, true);
+  });
+  openModal(isEdit ? "Renommer la catégorie" : "Nouvelle catégorie", form);
+}
+
+function openBookmarkModal(widgetId, categories, existing = {}) {
+  const isEdit = Boolean(existing.id);
+  const form = document.createElement("form");
+  form.className = "form-stack";
+  form.innerHTML = `
+    <div class="field">
+      <label>Catégorie</label>
+      <select class="select" name="category_id">
+        ${categories.map((c) => `<option value="${c.id}" ${c.id === existing.category_id ? "selected" : ""}>${c.name}</option>`).join("")}
+      </select>
+    </div>
+    <div class="field">
+      <label>Nom de l'application</label>
+      <input class="input" name="name" value="${existing.name || ""}" placeholder="Ex: Immich, Komga, Proxmox VE" required />
+    </div>
+    <div class="field">
+      <label>URL</label>
+      <input class="input" name="url" value="${existing.url || ""}" placeholder="https://..." required />
+    </div>
+    <div class="field">
+      <label>Icône (auto-match dashboard-icons, slug, URL ou upload local PNG/SVG/WebP)</label>
+      <div class="form-row">
+        <div class="bm-icon-wrap" id="bm-preview-wrap">
+          <img id="bm-preview-img" src="" alt="" />
+          <span id="bm-preview-init" class="bm-initials hidden"></span>
+        </div>
+        <input class="input" name="icon_override" value="${existing.icon_override || ""}" placeholder="ex: proxmox ou https://..." />
+        <label class="btn btn-ghost btn-sm" style="cursor:pointer;white-space:nowrap;" title="Uploader un fichier SVG, PNG ou WebP">
+          ${iconSVG("upload", 14)} Upload
+          <input type="file" id="bm-icon-upload" accept=".svg,.png,.webp,image/svg+xml,image/png,image/webp" class="hidden" />
+        </label>
+      </div>
+    </div>
+    <label class="checkbox-row">
+      <input type="checkbox" name="ping_enabled" ${existing.ping_enabled ? "checked" : ""} />
+      <span>Activer la pastille de statut (ping serveur)</span>
+    </label>
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary">${isEdit ? "Mettre à jour" : "Ajouter"}</button>
+    </div>
+  `;
+
+  const nameInput = form.querySelector('[name="name"]');
+  const iconInput = form.querySelector('[name="icon_override"]');
+  const img = form.querySelector("#bm-preview-img");
+  const init = form.querySelector("#bm-preview-init");
+
+  const updatePreview = () => {
+    const n = nameInput.value.trim();
+    const o = iconInput.value.trim();
+    init.textContent = appInitials(n || "?");
+    if (!n && !o) {
+      img.classList.add("hidden");
+      init.classList.remove("hidden");
+      return;
+    }
+    img.classList.remove("hidden");
+    init.classList.add("hidden");
+    img.src = resolveAppIconURL(n, o);
+  };
+  img.addEventListener("error", () => {
+    img.classList.add("hidden");
+    init.classList.remove("hidden");
+  });
+  nameInput.addEventListener("input", updatePreview);
+  iconInput.addEventListener("input", updatePreview);
+  form.querySelector("#bm-icon-upload").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const res = await api.uploadIcon(file, nameInput.value.trim() || file.name);
+      iconInput.value = res.slug;
+      updatePreview();
+      toast(`Icône uploadée (${res.slug})`);
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+  updatePreview();
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    const payload = {
+      category_id: fd.get("category_id"),
+      name: fd.get("name"),
+      url: fd.get("url"),
+      icon_override: fd.get("icon_override"),
+      ping_enabled: form.querySelector('[name="ping_enabled"]').checked,
+    };
+    try {
+      if (isEdit) {
+        await api.updateBookmark(existing.id, payload);
+      } else {
+        await api.createBookmark(payload);
+      }
+      closeModal();
+      refreshWidget(widgetId, true);
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+
+  openModal(isEdit ? "Éditer le favori" : "Nouveau favori", form);
+}
+
+function openSettingsModal() {
+  const form = document.createElement("form");
+  form.className = "form-stack";
+  const authOn = state.settings.auth_enabled === "true";
+  const tabsOn = state.settings.tabs_enabled === "true";
+  const infobarOn = state.settings.infobar_enabled === "true";
+  const infobarCfg = getInfobarConfig();
+  const pinnableWidgets = state.widgets.filter((w) => ["jellyfin", "immich", "komga", "proxmox", "sysinfo", "customapi"].includes(w.type));
+  let selectedAccent = state.settings.accent_color || "indigo";
+  const currentEngine = state.settings.search_engine || "duckduckgo";
+  const customURL = state.settings.search_custom_url || "";
+  let prefixes = getSearchPrefixes().map((p) => ({ ...p }));
+
+  const accents = [
+    ["indigo", "#6366f1"],
+    ["cyan", "#06b6d4"],
+    ["emerald", "#10b981"],
+    ["amber", "#f59e0b"],
+    ["rose", "#f43f5e"],
+    ["violet", "#8b5cf6"],
+  ];
+
+  form.innerHTML = `
+    <div class="settings-shell">
+      <nav class="settings-nav" aria-label="Sections des paramètres">
+        <button type="button" class="settings-nav-btn active" data-set-tab="appearance">${iconSVG("sun", 16)}<span>Apparence</span></button>
+        <button type="button" class="settings-nav-btn" data-set-tab="tabs">${iconSVG("folder", 16)}<span>Onglets</span></button>
+        <button type="button" class="settings-nav-btn" data-set-tab="infobar">${iconSVG("activity", 16)}<span>Barre d'info</span></button>
+        <button type="button" class="settings-nav-btn" data-set-tab="search">${iconSVG("search", 16)}<span>Recherche</span></button>
+        <button type="button" class="settings-nav-btn" data-set-tab="security">${iconSVG("key", 16)}<span>Sécurité &amp; Accès</span></button>
+        <button type="button" class="settings-nav-btn" data-set-tab="alerts">${iconSVG("zap", 16)}<span>Alertes</span></button>
+        <button type="button" class="settings-nav-btn" data-set-tab="icons">${iconSVG("image", 16)}<span>Icônes</span></button>
+        <button type="button" class="settings-nav-btn" data-set-tab="backups">${iconSVG("download", 16)}<span>Sauvegardes</span></button>
+      </nav>
+      <div class="settings-main">
+        <div class="settings-panes">
+    <div class="modal-section settings-pane active" data-set-pane="appearance">
+      <div class="settings-pane-head">
+        <div class="settings-pane-title">Apparence &amp; Thème</div>
+        <div class="settings-pane-sub">Nom du dashboard, thème visuel, transparence des tuiles et fond d'écran.</div>
+      </div>
+      <div class="form-row">
+        <div class="field" style="flex:1;">
+          <label>Nom du dashboard</label>
+          <input class="input" name="title" value="${state.settings.title || "Dadash"}" required />
+        </div>
+        <div class="field" style="flex:1;">
+          <label>Sous-titre</label>
+          <input class="input" name="subtitle" value="${state.settings.subtitle || ""}" />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="field" style="flex:1;">
+          <label>Thème prêt à l'emploi</label>
+          <select class="select" name="theme_preset" id="set-theme-preset">
+            <option value="default" ${(state.settings.theme_preset || "default") === "default" ? "selected" : ""}>Par défaut</option>
+            <option value="oled" ${state.settings.theme_preset === "oled" ? "selected" : ""}>OLED Noir pur</option>
+            <option value="catppuccin" ${state.settings.theme_preset === "catppuccin" ? "selected" : ""}>Catppuccin Mocha</option>
+            <option value="nord" ${state.settings.theme_preset === "nord" ? "selected" : ""}>Nord</option>
+            <option value="tokyo" ${state.settings.theme_preset === "tokyo" ? "selected" : ""}>Tokyo Night</option>
+            <option value="dracula" ${state.settings.theme_preset === "dracula" ? "selected" : ""}>Dracula</option>
+          </select>
+        </div>
+        <div class="field" style="flex:1;">
+          <label>Couleur d'accentuation</label>
+          <div class="accent-swatches" id="accent-swatches">
+            ${accents.map(([key, hex]) => `<button type="button" class="accent-swatch ${selectedAccent === key ? "active" : ""}" data-accent-pick="${key}" style="background:${hex};" title="${key}"></button>`).join("")}
+          </div>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="field" style="flex:1;">
+          <label>Arrière-plan</label>
+          <select class="select" name="bg_mode" id="set-bg-mode">
+            <option value="orbs" ${(state.settings.bg_mode || "orbs") === "orbs" ? "selected" : ""}>Orbes lumineuses (défaut)</option>
+            <option value="solid" ${state.settings.bg_mode === "solid" ? "selected" : ""}>Uni épuré</option>
+            <option value="image" ${state.settings.bg_mode === "image" ? "selected" : ""}>Image de fond (URL)</option>
+          </select>
+        </div>
+        <div class="field" style="flex:1;">
+          <label>Flou glassmorphism (<span id="lbl-glass-blur">${state.settings.glass_blur ?? 0}</span> px)</label>
+          <input type="range" name="glass_blur" min="0" max="30" value="${state.settings.glass_blur ?? 0}" />
+        </div>
+      </div>
+      <div id="set-bg-image-opts" class="form-stack ${state.settings.bg_mode === "image" ? "" : "hidden"}" style="gap:8px;">
+        <div class="field">
+          <label>URL de l'image de fond</label>
+          <input class="input" name="bg_image_url" value="${state.settings.bg_image_url || ""}" placeholder="https://... ou /api/icons/..." />
+        </div>
+        <div class="form-row">
+          <div class="field" style="flex:1;">
+            <label>Flou du fond (<span id="lbl-bg-blur">${state.settings.bg_blur || 0}</span> px)</label>
+            <input type="range" name="bg_blur" min="0" max="24" value="${state.settings.bg_blur || 0}" />
+          </div>
+          <div class="field" style="flex:1;">
+            <label>Assombrissement (<span id="lbl-bg-dim">${state.settings.bg_dim || 45}</span>%)</label>
+            <input type="range" name="bg_dim" min="0" max="85" value="${state.settings.bg_dim || 45}" />
+          </div>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="field" style="flex:1;">
+          <label>Rayon des cartes (<span id="lbl-card-radius">${state.settings.card_radius ?? 18}</span> px)</label>
+          <input type="range" name="card_radius" min="0" max="32" value="${state.settings.card_radius ?? 18}" />
+        </div>
+        <div class="field" style="flex:1;">
+          <label>Opacité du fond des cartes (<span id="lbl-card-opacity">${state.settings.card_opacity ?? 90}</span>%)</label>
+          <input type="range" name="card_opacity" min="0" max="100" value="${state.settings.card_opacity ?? 90}" />
+        </div>
+      </div>
+      <div class="field">
+        <label>CSS personnalisé (optionnel)</label>
+        <textarea class="notes-textarea" name="custom_css" style="min-height:70px;" placeholder=".widget-card { /* vos règles CSS */ }">${state.settings.custom_css || ""}</textarea>
+      </div>
+    </div>
+
+    <div class="modal-section settings-pane" data-set-pane="tabs">
+      <div class="settings-pane-head">
+        <div class="settings-pane-title">Onglets du dashboard</div>
+        <div class="settings-pane-sub">Organisez vos widgets par thème (ex. Accueil, Médias, Infrastructure). Raccourcis : Alt+1, Alt+2…</div>
+      </div>
+      <label class="checkbox-row">
+        <input type="checkbox" name="tabs_enabled" id="chk-tabs-enabled" ${tabsOn ? "checked" : ""} />
+        <span>Activer les onglets sur le dashboard (raccourcis Alt+1, Alt+2…)</span>
+      </label>
+      <div id="tabs-manager" class="form-stack ${tabsOn ? "" : "hidden"}" style="gap:8px;">
+        <div id="tabs-list" class="form-stack" style="gap:6px;"></div>
+        <div class="form-row">
+          <input class="input" id="new-tab-name" placeholder="Nouvel onglet (ex: Médias, Infrastructure...)" />
+          <button type="button" class="btn btn-ghost" id="btn-add-tab">${iconSVG("plus", 14)} Ajouter</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-section settings-pane" data-set-pane="infobar">
+      <div class="settings-pane-head">
+        <div class="settings-pane-title">Barre d'informations compacte</div>
+        <div class="settings-pane-sub">Bandeau affiché sous les onglets : heure, date, météo, CPU/RAM et résumés de widgets.</div>
+      </div>
+      <label class="checkbox-row">
+        <input type="checkbox" name="infobar_enabled" id="chk-infobar-enabled" ${infobarOn ? "checked" : ""} />
+        <span>Afficher la barre condensée (heure, date, météo, widgets)</span>
+      </label>
+      <div id="infobar-manager" class="form-stack ${infobarOn ? "" : "hidden"}" style="gap:10px;">
+        <div class="form-row">
+          <label class="checkbox-row" style="flex:1;">
+            <input type="checkbox" name="ib_show_clock" ${infobarCfg.show_clock ? "checked" : ""} />
+            <span>Heure</span>
+          </label>
+          <label class="checkbox-row" style="flex:1;">
+            <input type="checkbox" name="ib_show_date" ${infobarCfg.show_date ? "checked" : ""} />
+            <span>Date</span>
+          </label>
+          <label class="checkbox-row" style="flex:1;">
+            <input type="checkbox" name="ib_show_sysinfo" ${infobarCfg.show_sysinfo ? "checked" : ""} />
+            <span>CPU / RAM</span>
+          </label>
+        </div>
+        <div class="form-row">
+          <div class="field" style="flex:1;">
+            <label>Fuseau horaire (ou pays)</label>
+            <input class="input" name="ib_clock_tz" value="${infobarCfg.clock_tz || "Europe/Paris"}" placeholder="Europe/Paris, Japon..." />
+          </div>
+          <div class="field" style="flex:1;">
+            <label>Météo — Ville</label>
+            <input class="input" name="ib_weather_city" value="${infobarCfg.weather_city || "Paris"}" placeholder="Paris, Lyon..." />
+          </div>
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" name="ib_show_weather" ${infobarCfg.show_weather ? "checked" : ""} />
+          <span>Afficher la météo condensée</span>
+        </label>
+        ${pinnableWidgets.length > 0 ? `
+          <div class="field">
+            <label>Widgets à condenser dans la barre</label>
+            <div class="form-stack" style="gap:6px;">
+              ${pinnableWidgets.map((w) => `
+                <label class="checkbox-row">
+                  <input type="checkbox" name="ib_pin_widget" value="${w.id}" ${(infobarCfg.pinned_widgets || []).includes(w.id) ? "checked" : ""} />
+                  <span>${w.title} <span class="muted">(${w.type})</span></span>
+                </label>
+              `).join("")}
+            </div>
+          </div>
+        ` : ""}
+      </div>
+    </div>
+
+    <div class="modal-section settings-pane" data-set-pane="search">
+      <div class="settings-pane-head">
+        <div class="settings-pane-title">Barre de recherche unifiée</div>
+        <div class="settings-pane-sub">Moteur Web par défaut et raccourcis par préfixe (ex. « w linux », « gh go »).</div>
+      </div>
+      <div class="field">
+        <label>Moteur de recherche Web par défaut</label>
+        <select class="select" name="search_engine" id="set-search-engine">
+          <option value="duckduckgo" ${currentEngine === "duckduckgo" ? "selected" : ""}>DuckDuckGo</option>
+          <option value="searxng" ${currentEngine === "searxng" ? "selected" : ""}>SearXNG (auto-hébergé ou public)</option>
+          <option value="google" ${currentEngine === "google" ? "selected" : ""}>Google</option>
+          <option value="startpage" ${currentEngine === "startpage" ? "selected" : ""}>Startpage</option>
+          <option value="custom" ${currentEngine === "custom" ? "selected" : ""}>URL personnalisée ({query})</option>
+        </select>
+      </div>
+      <div class="field ${currentEngine === "custom" || currentEngine === "searxng" ? "" : "hidden"}" id="set-custom-url-wrap">
+        <label>URL de recherche (utiliser {query})</label>
+        <input class="input" name="search_custom_url" value="${customURL}" placeholder="https://searx.local/search?q={query}" />
+      </div>
+      <div class="field">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <label>Préfixes rapides (ex: "w linux", "gh go")</label>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-add-prefix">+ Préfixe</button>
+        </div>
+        <div id="prefixes-list" class="form-stack" style="gap:7px;"></div>
+      </div>
+    </div>
+
+    <div class="modal-section settings-pane" data-set-pane="security">
+      <div class="settings-pane-head">
+        <div class="settings-pane-title">Sécurité &amp; Contrôle d'accès</div>
+        <div class="settings-pane-sub">Mot de passe administrateur, mode lecture seule et SSO / Forward Auth.</div>
+      </div>
+      <label class="checkbox-row">
+        <input type="checkbox" name="auth_enabled" ${authOn ? "checked" : ""} />
+        <span>Protéger le dashboard par mot de passe</span>
+      </label>
+      <label class="checkbox-row">
+        <input type="checkbox" name="readonly_mode" ${state.settings.readonly_mode === "true" ? "checked" : ""} />
+        <span>Mode lecture seule (masque l'édition et l'ajout)</span>
+      </label>
+      <div class="field">
+        <label>Nouveau mot de passe (min. 6 caractères, vide = inchangé)</label>
+        <input class="input" type="password" name="new_password" autocomplete="new-password" placeholder="••••••••" />
+      </div>
+      <div class="field">
+        <span class="bm-category-title" style="margin-top:6px;">SSO / Forward Auth (Authentik, Authelia, Pocket ID)</span>
+        <label class="checkbox-row">
+          <input type="checkbox" name="forward_auth_enabled" id="chk-fa-enabled" ${state.settings.forward_auth_enabled === "true" ? "checked" : ""} />
+          <span>Activer l'authentification via en-têtes reverse proxy</span>
+        </label>
+        <div id="fa-opts" class="form-stack ${state.settings.forward_auth_enabled === "true" ? "" : "hidden"}" style="gap:8px;margin-top:6px;">
+          <div class="form-row">
+            <div class="field" style="flex:1;">
+              <label>En-tête utilisateur</label>
+              <input class="input" name="forward_auth_user_header" value="${state.settings.forward_auth_user_header || "Remote-User"}" />
+            </div>
+            <div class="field" style="flex:1;">
+              <label>En-tête groupes</label>
+              <input class="input" name="forward_auth_groups_header" value="${state.settings.forward_auth_groups_header || "Remote-Groups"}" />
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="field" style="flex:1;">
+              <label>Comptes admin (séparés par virgule)</label>
+              <input class="input" name="forward_auth_admin_users" value="${state.settings.forward_auth_admin_users || ""}" placeholder="admin, alice" />
+            </div>
+            <div class="field" style="flex:1;">
+              <label>Groupes admin (séparés par virgule)</label>
+              <input class="input" name="forward_auth_admin_groups" value="${state.settings.forward_auth_admin_groups || ""}" placeholder="admins, homelab-admin" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-section settings-pane" data-set-pane="alerts">
+      <div class="settings-pane-head">
+        <div class="settings-pane-title">Alertes automatiques</div>
+        <div class="settings-pane-sub">Notifie uniquement lors d'un changement d'état (<code>up → down</code> ou <code>down → up</code>) détecté par le healthcheck.</div>
+      </div>
+      <label class="checkbox-row">
+        <input type="checkbox" name="alerts_enabled" ${state.settings.alerts_enabled === "true" ? "checked" : ""} />
+        <span>Activer les notifications automatiques</span>
+      </label>
+      <div class="field">
+        <label>Fournisseur</label>
+        <select class="select" name="alerts_provider">
+          <option value="ntfy" ${(state.settings.alerts_provider || "ntfy") === "ntfy" ? "selected" : ""}>ntfy (self-hosted ou ntfy.sh)</option>
+          <option value="discord" ${state.settings.alerts_provider === "discord" ? "selected" : ""}>Discord (Webhook)</option>
+          <option value="gotify" ${state.settings.alerts_provider === "gotify" ? "selected" : ""}>Gotify</option>
+          <option value="telegram" ${state.settings.alerts_provider === "telegram" ? "selected" : ""}>Telegram (Bot API)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>URL (topic ntfy, webhook Discord, base URL Gotify)</label>
+        <input class="input" name="alerts_webhook_url" value="${state.settings.alerts_webhook_url || ""}" placeholder="https://ntfy.local/dadash-alerts" />
+      </div>
+      <div class="form-row">
+        <div class="field" style="flex:1;">
+          <label>Token (ntfy Bearer / Gotify / Telegram Bot Token)</label>
+          <input class="input" type="password" name="alerts_token" value="${state.settings.alerts_token || ""}" placeholder="Optionnel selon le service" />
+        </div>
+        <div class="field" style="flex:1;">
+          <label>Chat ID (Telegram uniquement)</label>
+          <input class="input" name="alerts_chat_id" value="${state.settings.alerts_chat_id || ""}" placeholder="123456789" />
+        </div>
+      </div>
+      <div>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-test-alert">${iconSVG("zap", 13)} Envoyer une alerte de test</button>
+      </div>
+    </div>
+
+    <div class="modal-section settings-pane" data-set-pane="icons">
+      <div class="settings-pane-head">
+        <div class="settings-pane-title">Bibliothèque d'icônes locales</div>
+        <div class="settings-pane-sub">
+          Les icônes <strong>Importées</strong> sont vos fichiers perso stockés sur le disque (définitifs).
+          Les icônes en <strong>Cache GitHub</strong> sont téléchargées automatiquement depuis <code>dashboard-icons</code> : les supprimer force un re-téléchargement si besoin.
+        </div>
+      </div>
+      <div class="field">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <span class="muted" id="icons-summary" style="font-size:0.78rem;"></span>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-load-icons">${iconSVG("refresh", 13)} Actualiser</button>
+        </div>
+        <div id="icons-library" class="preset-grid" style="max-height:300px;overflow-y:auto;"></div>
+      </div>
+    </div>
+
+    <div class="modal-section settings-pane" data-set-pane="backups">
+      <div class="settings-pane-head">
+        <div class="settings-pane-title">Sauvegardes &amp; Export</div>
+        <div class="settings-pane-sub">Export JSON portable de votre configuration et sauvegardes automatiques de la base SQLite.</div>
+      </div>
+      <div class="field">
+        <span class="bm-category-title">Export / Import JSON</span>
+        <label class="checkbox-row" style="margin-bottom:6px;">
+          <input type="checkbox" id="chk-export-ints" />
+          <span>Inclure les intégrations API (chiffrées)</span>
+        </label>
+        <input class="input" type="password" id="export-passphrase" placeholder="Phrase de passe portable (min. 6 car., optionnel)" style="margin-bottom:8px;" />
+        <div class="form-row" style="flex-wrap:wrap;">
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-export-cfg">${iconSVG("download", 14)} Exporter JSON</button>
+          <label class="btn btn-ghost btn-sm" style="cursor:pointer;">
+            ${iconSVG("upload", 14)} Importer JSON
+            <input type="file" id="input-import-cfg" accept="application/json" class="hidden" />
+          </label>
+          <a href="/api/system/backup" class="btn btn-ghost btn-sm" style="text-decoration:none;">${iconSVG("download", 14)} Télécharger la base (.db)</a>
+        </div>
+      </div>
+      <div class="field">
+        <span class="bm-category-title" style="margin-top:6px;">Sauvegardes automatiques SQLite</span>
+        <label class="checkbox-row">
+          <input type="checkbox" name="backup_enabled" id="chk-backup-enabled" ${state.settings.backup_enabled === "true" ? "checked" : ""} />
+          <span>Activer la sauvegarde planifiée avec rotation</span>
+        </label>
+        <div class="form-row" style="margin-top:6px;">
+          <div class="field" style="flex:1;">
+            <label>Intervalle (heures)</label>
+            <input class="input" type="number" min="1" max="720" name="backup_interval_hours" value="${state.settings.backup_interval_hours || 24}" />
+          </div>
+          <div class="field" style="flex:1;">
+            <label>Rétention (jours)</label>
+            <input class="input" type="number" min="1" max="365" name="backup_retention_days" value="${state.settings.backup_retention_days || 14}" />
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-create-backup" style="align-self:flex-end;">Sauvegarder maintenant</button>
+        </div>
+        <div id="backups-list" class="form-stack" style="gap:5px;margin-top:6px;"></div>
+      </div>
+    </div>
+
+        </div>
+        <div class="settings-footer">
+          <button type="button" class="btn btn-ghost" id="btn-cancel-settings">Annuler</button>
+          <button type="submit" class="btn btn-primary">Enregistrer les paramètres</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  form.querySelectorAll("[data-set-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.setTab;
+      form.querySelectorAll("[data-set-tab]").forEach((b) => b.classList.toggle("active", b === btn));
+      form.querySelectorAll("[data-set-pane]").forEach((p) => p.classList.toggle("active", p.dataset.setPane === target));
+      if (target === "icons" && !form.querySelector("#icons-library")?.dataset.loaded) {
+        form.querySelector("#btn-load-icons")?.click();
+      }
+    });
+  });
+  form.querySelector("#btn-cancel-settings")?.addEventListener("click", closeModal);
+
+  form.querySelector("#set-theme-preset")?.addEventListener("change", (e) => {
+    applyThemePreset(e.target.value);
+  });
+  form.querySelectorAll("[data-accent-pick]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      selectedAccent = btn.dataset.accentPick;
+      applyAccent(selectedAccent);
+      form.querySelectorAll("[data-accent-pick]").forEach((b) => b.classList.toggle("active", b === btn));
+    });
+  });
+
+  const bgModeSel = form.querySelector("#set-bg-mode");
+  const bgImgOpts = form.querySelector("#set-bg-image-opts");
+  const previewBg = () => {
+    bgImgOpts.classList.toggle("hidden", bgModeSel.value !== "image");
+    const gb = form.querySelector('[name="glass_blur"]').value;
+    const bb = form.querySelector('[name="bg_blur"]').value;
+    const bd = form.querySelector('[name="bg_dim"]').value;
+    form.querySelector("#lbl-glass-blur").textContent = gb;
+    form.querySelector("#lbl-bg-blur").textContent = bb;
+    form.querySelector("#lbl-bg-dim").textContent = bd;
+    applyBackground({
+      bg_mode: bgModeSel.value,
+      bg_image_url: form.querySelector('[name="bg_image_url"]').value,
+      bg_blur: Number(bb),
+      bg_dim: Number(bd),
+      glass_blur: Number(gb),
+    });
+  };
+  bgModeSel.addEventListener("change", previewBg);
+  ['[name="glass_blur"]', '[name="bg_blur"]', '[name="bg_dim"]', '[name="bg_image_url"]'].forEach((sel) => {
+    form.querySelector(sel)?.addEventListener("input", previewBg);
+  });
+  ['[name="card_radius"]', '[name="card_opacity"]'].forEach((sel) => {
+    form.querySelector(sel)?.addEventListener("input", () => {
+      const r = form.querySelector('[name="card_radius"]').value;
+      const o = form.querySelector('[name="card_opacity"]').value;
+      form.querySelector("#lbl-card-radius").textContent = r;
+      form.querySelector("#lbl-card-opacity").textContent = o;
+      document.documentElement.style.setProperty("--radius-lg", `${r}px`);
+      document.documentElement.style.setProperty("--card-opacity", String(Number(o) / 100));
+    });
+  });
+
+  form.querySelector("#btn-test-alert")?.addEventListener("click", async () => {
+    const btn = form.querySelector("#btn-test-alert");
+    btn.disabled = true;
+    try {
+      await api.testAlert();
+      toast("Alerte de test envoyée !");
+    } catch (err) {
+      toast("Échec : " + err.message);
+    } finally {
+      setTimeout(() => { btn.disabled = false; }, 1000);
+    }
+  });
+
+  form.querySelector("#btn-load-icons")?.addEventListener("click", async () => {
+    const lib = form.querySelector("#icons-library");
+    const summary = form.querySelector("#icons-summary");
+    lib.classList.remove("hidden");
+    lib.dataset.loaded = "1";
+    lib.innerHTML = `<span class="muted">Chargement...</span>`;
+    try {
+      const icons = await api.listIcons();
+      if (!icons.length) {
+        if (summary) summary.textContent = "0 icône sur le disque";
+        lib.innerHTML = `<span class="muted">Aucune icône locale pour le moment.</span>`;
+        return;
+      }
+      const uploaded = icons.filter((ic) => ic.source === "uploaded");
+      const cached = icons.filter((ic) => ic.source !== "uploaded");
+      if (summary) {
+        summary.innerHTML = `<strong>${uploaded.length}</strong> importée${uploaded.length > 1 ? "s" : ""} (en dur) · <strong>${cached.length}</strong> en cache GitHub`;
+      }
+      const sorted = [...uploaded, ...cached];
+      lib.innerHTML = sorted.map((ic) => {
+        const isUp = ic.source === "uploaded";
+        const kb = Math.max(1, Math.round((ic.size || 0) / 1024));
+        const badge = isUp
+          ? `<span class="wg-badge" style="background:var(--accent-soft);color:var(--accent-hover);">Importée</span>`
+          : `<span class="wg-badge">Cache</span>`;
+        return `
+        <div class="preset-tile" style="flex-direction:column;align-items:stretch;gap:6px;padding:8px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+            <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;">
+              <img src="${ic.url}" alt="" style="width:20px;height:20px;object-fit:contain;flex-shrink:0;" />
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:0.78rem;font-weight:500;">${ic.slug}</span>
+            </span>
+            <button type="button" class="widget-ctrl-btn danger" data-del-icon="${ic.slug}" title="${isUp ? "Supprimer définitivement" : "Vider du cache (re-téléchargée au besoin)"}">${iconSVG("trash", 12)}</button>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+            ${badge}
+            <span class="mono muted" style="font-size:0.68rem;">${(ic.ext || "").replace(".", "").toUpperCase()} · ${kb} Ko</span>
+          </div>
+        </div>`;
+      }).join("");
+      lib.querySelectorAll("[data-del-icon]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const slug = btn.dataset.delIcon;
+          await api.deleteIcon(slug);
+          btn.closest(".preset-tile")?.remove();
+          toast(`Icône "${slug}" supprimée`);
+        });
+      });
+    } catch (err) {
+      lib.innerHTML = `<span class="muted">${err.message}</span>`;
+    }
+  });
+
+  const tabsChk = form.querySelector("#chk-tabs-enabled");
+  const tabsMgr = form.querySelector("#tabs-manager");
+  tabsChk.addEventListener("change", () => tabsMgr.classList.toggle("hidden", !tabsChk.checked));
+
+  const ibChk = form.querySelector("#chk-infobar-enabled");
+  const ibMgr = form.querySelector("#infobar-manager");
+  ibChk.addEventListener("change", () => ibMgr.classList.toggle("hidden", !ibChk.checked));
+
+  const tabsListEl = form.querySelector("#tabs-list");
+  const renderTabsList = () => {
+    tabsListEl.innerHTML = "";
+    state.tabs.forEach((t) => {
+      const row = document.createElement("div");
+      row.className = "form-row";
+      row.innerHTML = `
+        <input class="input" value="${t.name}" data-tab-name="${t.id}" />
+        <button type="button" class="btn btn-ghost btn-sm" data-save-tab="${t.id}">Renommer</button>
+        ${state.tabs.length > 1 ? `<button type="button" class="widget-ctrl-btn danger" data-del-tab="${t.id}" title="Supprimer">${iconSVG("trash", 14)}</button>` : ""}
+      `;
+      row.querySelector("[data-save-tab]").addEventListener("click", async () => {
+        const newName = row.querySelector(`[data-tab-name="${t.id}"]`).value.trim();
+        if (!newName) return;
+        await api.updateTab(t.id, { name: newName, icon: t.icon });
+        state.tabs = await api.listTabs();
+        renderTabsBar();
+        renderTabsList();
+        toast("Onglet renommé");
+      });
+      row.querySelector("[data-del-tab]")?.addEventListener("click", async () => {
+        if (!confirm(`Supprimer l'onglet "${t.name}" ? Ses widgets seront déplacés vers le 1er onglet.`)) return;
+        await api.deleteTab(t.id);
+        state.tabs = await api.listTabs();
+        state.widgets = await api.listWidgets();
+        renderTabsBar();
+        renderGrid();
+        renderTabsList();
+        toast("Onglet supprimé");
+      });
+      tabsListEl.appendChild(row);
+    });
+  };
+  renderTabsList();
+
+  form.querySelector("#btn-add-tab").addEventListener("click", async () => {
+    const inp = form.querySelector("#new-tab-name");
+    const name = inp.value.trim();
+    if (!name) return;
+    await api.createTab({ name, icon: "folder" });
+    inp.value = "";
+    state.tabs = await api.listTabs();
+    renderTabsBar();
+    renderTabsList();
+    toast(`Onglet "${name}" créé`);
+  });
+
+  const engineSel = form.querySelector("#set-search-engine");
+  const customWrap = form.querySelector("#set-custom-url-wrap");
+  engineSel.addEventListener("change", () => {
+    const show = engineSel.value === "custom" || engineSel.value === "searxng";
+    customWrap.classList.toggle("hidden", !show);
+  });
+
+  const prefixesList = form.querySelector("#prefixes-list");
+  const renderPrefixes = () => {
+    prefixesList.innerHTML = "";
+    prefixes.forEach((p, idx) => {
+      const row = document.createElement("div");
+      row.className = "prefix-row";
+      row.innerHTML = `
+        <input class="input" data-k="prefix" value="${p.prefix || ""}" placeholder="gh" />
+        <input class="input" data-k="name" value="${p.name || ""}" placeholder="GitHub" />
+        <input class="input" data-k="url" value="${p.url || ""}" placeholder="https://...?q={query}" />
+        <button type="button" class="widget-ctrl-btn danger" title="Supprimer">${iconSVG("trash", 14)}</button>
+      `;
+      row.querySelectorAll("input").forEach((inp) => {
+        inp.addEventListener("input", () => {
+          prefixes[idx][inp.dataset.k] = inp.value;
+        });
+      });
+      row.querySelector("button").addEventListener("click", () => {
+        prefixes.splice(idx, 1);
+        renderPrefixes();
+      });
+      prefixesList.appendChild(row);
+    });
+  };
+  form.querySelector("#btn-add-prefix").addEventListener("click", () => {
+    prefixes.push({ prefix: "", name: "", url: "" });
+    renderPrefixes();
+  });
+  renderPrefixes();
+
+  const faChk = form.querySelector("#chk-fa-enabled");
+  const faOpts = form.querySelector("#fa-opts");
+  faChk?.addEventListener("change", () => faOpts?.classList.toggle("hidden", !faChk.checked));
+
+  const renderBackupsList = async () => {
+    const bl = form.querySelector("#backups-list");
+    if (!bl) return;
+    try {
+      const list = await api.listBackups();
+      if (!list.length) {
+        bl.innerHTML = `<span class="muted" style="font-size:0.78rem;">Aucune sauvegarde enregistrée.</span>`;
+        return;
+      }
+      bl.innerHTML = list.slice(0, 6).map((b) => `
+        <div class="rss-item" style="cursor:default;font-size:0.78rem;">
+          <span class="mono">${b.name}</span>
+          <a href="/api/system/backups/${encodeURIComponent(b.name)}" class="muted" style="text-decoration:none;">${Math.round(b.size / 1024)} Ko · Télécharger</a>
+        </div>
+      `).join("");
+    } catch {}
+  };
+  renderBackupsList();
+  form.querySelector("#btn-create-backup")?.addEventListener("click", async () => {
+    try {
+      const b = await api.createBackup();
+      toast(`Sauvegarde créée : ${b.name}`);
+      renderBackupsList();
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+
+  form.querySelector("#btn-export-cfg").addEventListener("click", async () => {
+    try {
+      const incInts = form.querySelector("#chk-export-ints")?.checked || false;
+      const pass = form.querySelector("#export-passphrase")?.value?.trim() || "";
+      if (incInts && pass && pass.length < 6) {
+        toast("La phrase de passe doit faire au moins 6 caractères");
+        return;
+      }
+      const data = await api.exportConfig(incInts, incInts ? pass : "");
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "dashdash-config.json";
+      a.click();
+      URL.revokeObjectURL(url);
+      toast("Configuration exportée");
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+
+  form.querySelector("#input-import-cfg").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!confirm("Importer ce fichier remplacera la disposition actuelle des widgets et favoris. Continuer ?")) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      if (parsed.integrations_encrypted && !parsed.passphrase) {
+        const pass = prompt("Cette sauvegarde contient des intégrations chiffrées. Entrez la phrase de passe d'export :") || "";
+        parsed.passphrase = pass;
+      }
+      await api.importConfig(parsed);
+      closeModal();
+      toast("Configuration importée");
+      await loadDashboard();
+    } catch (err) {
+      toast("Import impossible : " + err.message);
+    }
+  });
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    const cleanedPrefixes = prefixes
+      .map((p) => ({ prefix: (p.prefix || "").trim(), name: (p.name || "").trim(), url: (p.url || "").trim() }))
+      .filter((p) => p.prefix && p.url);
+
+    try {
+      const pinned = Array.from(form.querySelectorAll('input[name="ib_pin_widget"]:checked')).map((el) => el.value);
+      const nextInfobarCfg = {
+        show_clock: form.querySelector('[name="ib_show_clock"]').checked,
+        show_date: form.querySelector('[name="ib_show_date"]').checked,
+        clock_tz: (fd.get("ib_clock_tz") || "Europe/Paris").trim(),
+        show_weather: form.querySelector('[name="ib_show_weather"]').checked,
+        weather_city: (fd.get("ib_weather_city") || "Paris").trim(),
+        weather_unit: "celsius",
+        show_sysinfo: form.querySelector('[name="ib_show_sysinfo"]').checked,
+        pinned_widgets: pinned,
+      };
+      const updated = await api.updateSettings({
+        title: fd.get("title"),
+        subtitle: fd.get("subtitle"),
+        accent_color: selectedAccent,
+        tabs_enabled: tabsChk.checked,
+        infobar_enabled: ibChk.checked,
+        infobar_config: JSON.stringify(nextInfobarCfg),
+        bg_mode: fd.get("bg_mode"),
+        bg_image_url: fd.get("bg_image_url") || "",
+        bg_blur: Number(fd.get("bg_blur") || 0),
+        bg_dim: Number(fd.get("bg_dim") || 45),
+        glass_blur: Number(fd.get("glass_blur") ?? 0),
+        search_engine: fd.get("search_engine"),
+        search_custom_url: fd.get("search_custom_url") || "",
+        search_prefixes: JSON.stringify(cleanedPrefixes),
+        auth_enabled: form.querySelector('[name="auth_enabled"]').checked,
+        readonly_mode: form.querySelector('[name="readonly_mode"]').checked,
+        forward_auth_enabled: form.querySelector('[name="forward_auth_enabled"]')?.checked || false,
+        forward_auth_user_header: fd.get("forward_auth_user_header") || "Remote-User",
+        forward_auth_groups_header: fd.get("forward_auth_groups_header") || "Remote-Groups",
+        forward_auth_admin_users: fd.get("forward_auth_admin_users") || "",
+        forward_auth_admin_groups: fd.get("forward_auth_admin_groups") || "",
+        backup_enabled: form.querySelector('[name="backup_enabled"]')?.checked || false,
+        backup_interval_hours: Number(fd.get("backup_interval_hours") || 24),
+        backup_retention_days: Number(fd.get("backup_retention_days") || 14),
+        alerts_enabled: form.querySelector('[name="alerts_enabled"]')?.checked || false,
+        alerts_provider: fd.get("alerts_provider") || "ntfy",
+        alerts_webhook_url: fd.get("alerts_webhook_url") || "",
+        alerts_token: fd.get("alerts_token") || "",
+        alerts_chat_id: fd.get("alerts_chat_id") || "",
+        theme_preset: fd.get("theme_preset") || "default",
+        card_radius: Number(fd.get("card_radius") ?? 18),
+        card_opacity: Number(fd.get("card_opacity") ?? 92),
+        custom_css: fd.get("custom_css") || "",
+        new_password: fd.get("new_password") || undefined,
+      });
+      state.settings = updated;
+      $("app-title").textContent = updated.title;
+      $("app-subtitle").textContent = updated.subtitle;
+      applyAccent(updated.accent_color || "indigo");
+      applyBackground(updated);
+      applyAppearance(updated);
+      $("btn-logout").classList.toggle("hidden", updated.auth_enabled !== "true");
+      renderTabsBar();
+      renderInfobar();
+      renderGrid();
+      closeModal();
+      toast("Paramètres enregistrés");
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+
+  openModal("Configuration de Dadash", form, { wide: true });
+}
+
+function bindGlobalEvents() {
+  $("modal-close").addEventListener("click", closeModal);
+
+  // Ne ferme la modale au clic extérieur que si mousedown ET mouseup ont lieu sur le backdrop
+  // (évite la fermeture accidentelle lors d'une sélection de texte qui déborde hors de la modale)
+  let backdropMouseDown = false;
+  $("modal-backdrop").addEventListener("mousedown", (e) => {
+    backdropMouseDown = e.target === $("modal-backdrop");
+  });
+  $("modal-backdrop").addEventListener("mouseup", (e) => {
+    if (backdropMouseDown && e.target === $("modal-backdrop")) {
+      closeModal();
+    }
+    backdropMouseDown = false;
+  });
+
+  $("btn-add-widget").addEventListener("click", openAddWidgetModal);
+  $("btn-integrations").addEventListener("click", openIntegrationsModal);
+  $("btn-settings").addEventListener("click", openSettingsModal);
+  $("btn-kiosk")?.addEventListener("click", () => setKioskMode(true));
+  $("btn-exit-kiosk")?.addEventListener("click", () => setKioskMode(false));
+
+  const toggleEdit = () => {
+    state.editMode = !state.editMode;
+    $("btn-edit-mode").classList.toggle("active", state.editMode);
+    $("edit-banner").classList.toggle("hidden", !state.editMode);
+    renderGrid();
+  };
+  $("btn-edit-mode").addEventListener("click", toggleEdit);
+  $("btn-done-edit").addEventListener("click", toggleEdit);
+
+  $("btn-theme").addEventListener("click", async () => {
+    const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    applyTheme(next);
+    state.settings.theme = next;
+    await api.updateSettings({ theme: next }).catch(() => {});
+  });
+
+  $("btn-logout").addEventListener("click", async () => {
+    await api.logout();
+    showLogin();
+  });
+
+  $("login-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = $("login-error");
+    errEl.classList.add("hidden");
+    try {
+      await api.login($("login-password").value);
+      $("login-password").value = "";
+      $("btn-logout").classList.remove("hidden");
+      await loadDashboard();
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    }
+  });
+
+  window.addEventListener("dashdash:unauthorized", showLogin);
+
+  // --- Barre de recherche unifiée & raccourcis clavier ---
+  const searchInput = $("unified-search");
+  const searchClear = $("search-clear");
+
+  searchInput?.addEventListener("input", (e) => applyUnifiedSearch(e.target.value));
+  searchClear?.addEventListener("click", () => clearUnifiedSearch(false));
+
+  searchInput?.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      clearUnifiedSearch(true);
+      return;
+    }
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      updateSelectedMatch(1);
+      return;
+    }
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      updateSelectedMatch(-1);
+      return;
+    }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const q = searchInput.value.trim();
+      if (!q) return;
+
+      // 1. Préfixe rapide (ex: "gh react") -> recherche web directe
+      const prefixMatch = detectSearchPrefix(q);
+      if (prefixMatch) {
+        openWebSearch(prefixMatch.url, prefixMatch.term);
+        clearUnifiedSearch(true);
+        return;
+      }
+
+      // 2. Favori local sélectionné (sauf si Shift+Entrée pour forcer le web)
+      if (!e.shiftKey && state.searchSelectedIdx >= 0 && state.searchMatches[state.searchSelectedIdx]) {
+        const href = state.searchMatches[state.searchSelectedIdx].dataset.bmHref;
+        if (href) {
+          window.open(href, "_blank", "noopener,noreferrer");
+          clearUnifiedSearch(true);
+          return;
+        }
+      }
+
+      // 3. Fallback recherche Web
+      const engine = getDefaultSearchEngine();
+      openWebSearch(engine.url, q);
+      clearUnifiedSearch(true);
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    const modalOpen = !$("modal-backdrop").classList.contains("hidden");
+    const loginOpen = !$("login-screen").classList.contains("hidden");
+    if (modalOpen) {
+      const tag = (document.activeElement?.tagName || "").toLowerCase();
+      const inField = tag === "input" || tag === "textarea" || tag === "select";
+      if (e.key === "Escape" && !inField) closeModal();
+      return;
+    }
+    if (loginOpen) return;
+
+    const tag = (document.activeElement?.tagName || "").toLowerCase();
+    const typing = tag === "input" || tag === "textarea" || tag === "select";
+
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      if (state.kioskMode) setKioskMode(false);
+      searchInput?.focus();
+      searchInput?.select();
+    } else if (e.altKey && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      setKioskMode(!state.kioskMode);
+    } else if (e.altKey && e.key >= "1" && e.key <= "9" && isTabsEnabled()) {
+      const idx = Number(e.key) - 1;
+      if (state.tabs[idx]) {
+        e.preventDefault();
+        state.activeTabId = state.tabs[idx].id;
+        localStorage.setItem("dashdash_active_tab", state.activeTabId);
+        renderTabsBar();
+        renderGrid();
+      }
+    } else if (e.key === "/" && !typing) {
+      e.preventDefault();
+      searchInput?.focus();
+    } else if (e.key === "Escape" && state.searchQuery) {
+      clearUnifiedSearch(true);
+    }
+  });
+}
+
+boot();

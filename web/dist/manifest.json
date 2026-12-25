@@ -1,0 +1,17 @@
+{
+  "name": "Dadash — Homelab Dashboard",
+  "short_name": "Dadash",
+  "description": "Tableau de bord homelab léger, rapide et auto-hébergé.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090c14",
+  "theme_color": "#6366f1",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

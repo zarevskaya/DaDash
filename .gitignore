@@ -1,0 +1,21 @@
+# Secrets & runtime data (NEVER commit)
+.env
+data/
+*.db
+*.db-wal
+*.db-shm
+.master.key
+
+# Binaries & build artifacts
+dashdash
+dadash
+*.exe
+*.out
+/tmp/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/

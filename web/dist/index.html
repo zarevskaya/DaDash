@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#6366f1" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Dadash" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" href="/icon.svg" />
+  <title>Dadash — Homelab Dashboard</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div class="bg-ambient" id="bg-ambient" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+  </div>
+  <div id="bg-image" class="bg-image hidden" aria-hidden="true"></div>
+  <div id="bg-dim" class="bg-dim hidden" aria-hidden="true"></div>
+
+  <button id="btn-exit-kiosk" class="btn btn-ghost kiosk-exit-btn hidden" title="Quitter le mode Kiosque (Alt+K)">
+    <span class="icon-slot" data-icon="minimize"></span>
+    <span>Quitter Kiosque</span>
+  </button>
+
+  <!-- Écran de connexion (affiché uniquement si auth activée et session absente) -->
+  <div id="login-screen" class="login-screen hidden">
+    <div class="glass-card login-card">
+      <div class="brand-mark large">
+        <img src="/icon.svg" alt="DaDash" style="width:100%;height:100%;display:block;border-radius:inherit;" />
+      </div>
+      <h1 id="login-title">Dadash</h1>
+      <p class="muted">Entrez votre mot de passe pour accéder au tableau de bord.</p>
+      <form id="login-form" class="form-stack">
+        <input type="password" id="login-password" class="input" placeholder="Mot de passe administrateur" required autocomplete="current-password" />
+        <div id="login-error" class="form-error hidden"></div>
+        <button type="submit" class="btn btn-primary full">Déverrouiller</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Application principale -->
+  <div id="app-shell" class="app-shell hidden">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">
+          <img src="/icon.svg" alt="DaDash" style="width:100%;height:100%;display:block;border-radius:inherit;" />
+        </div>
+        <div>
+          <h1 id="app-title" class="brand-title">Dadash</h1>
+          <p id="app-subtitle" class="brand-subtitle">Homelab Control Center</p>
+        </div>
+      </div>
+
+      <div class="search-wrap" id="search-wrap">
+        <div class="search-box">
+          <span class="search-icon icon-slot" data-icon="search" data-size="16"></span>
+          <input
+            type="search"
+            id="unified-search"
+            class="search-input"
+            placeholder="Filtrer le homelab ou rechercher sur le web..."
+            autocomplete="off"
+            spellcheck="false"
+            aria-label="Recherche unifiée locale et web"
+          />
+          <button id="search-clear" class="search-clear hidden" type="button" title="Effacer (Échap)">
+            <span class="icon-slot" data-icon="x" data-size="14"></span>
+          </button>
+          <kbd id="search-kbd" class="search-kbd">Ctrl K</kbd>
+        </div>
+        <div id="search-hint" class="search-hint hidden"></div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="btn-edit-mode" class="btn btn-ghost" title="Réorganiser et éditer les widgets">
+          <span class="icon-slot" data-icon="sliders"></span>
+          <span class="hide-sm">Éditer</span>
+        </button>
+        <button id="btn-add-widget" class="btn btn-primary" title="Ajouter un widget">
+          <span class="icon-slot" data-icon="plus"></span>
+          <span class="hide-sm">Widget</span>
+        </button>
+        <button id="btn-integrations" class="btn btn-ghost" title="Gérer les clés API et intégrations">
+          <span class="icon-slot" data-icon="key"></span>
+          <span class="hide-sm">Intégrations</span>
+        </button>
+        <button id="btn-kiosk" class="btn btn-icon" title="Mode Kiosque / Écran mural (Alt+K)">
+          <span class="icon-slot" data-icon="maximize"></span>
+        </button>
+        <button id="btn-theme" class="btn btn-icon" title="Changer de thème">
+          <span class="icon-slot" data-icon="moon"></span>
+        </button>
+        <button id="btn-settings" class="btn btn-icon" title="Paramètres généraux">
+          <span class="icon-slot" data-icon="settings"></span>
+        </button>
+        <button id="btn-logout" class="btn btn-icon hidden" title="Déconnexion">
+          <span class="icon-slot" data-icon="log-out"></span>
+        </button>
+      </div>
+    </header>
+
+    <nav id="tabs-bar" class="tabs-bar hidden" aria-label="Onglets du dashboard"></nav>
+
+    <section id="infobar" class="infobar hidden" aria-label="Barre d'informations"></section>
+
+    <div id="edit-banner" class="edit-banner hidden">
+      <span>Mode édition actif — glissez-déposez les widgets pour réorganiser la grille ou modifiez leur largeur.</span>
+      <button id="btn-done-edit" class="btn btn-primary btn-sm">Terminer</button>
+    </div>
+
+    <main id="dashboard-grid" class="dashboard-grid" aria-live="polite"></main>
+  </div>
+
+  <!-- Conteneur de modale générique -->
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="glass-card modal-card">
+      <div class="modal-header">
+        <h2 id="modal-title">Configuration</h2>
+        <button id="modal-close" class="btn btn-icon" aria-label="Fermer">
+          <span class="icon-slot" data-icon="x"></span>
+        </button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Toast notifications -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="/js/app.js"></script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+  </script>
+</body>
+</html>

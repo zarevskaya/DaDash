@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="16 8 100 106" fill="none">
+  <!-- Crinière / mèche folle -->
+  <path d="M40 34 C34 18, 52 14, 58 26 C64 14, 80 18, 74 32 Z" fill="#312e81"/>
+  <!-- Oreilles rigolotes -->
+  <path d="M40 38 L28 16 C35 15, 45 20, 50 32 Z" fill="#f8fafc" stroke="#1e1b4b" stroke-width="3.5" stroke-linejoin="round"/>
+  <path d="M38 33 L33 21 C38 21, 43 24, 46 31 Z" fill="#f9a8d4"/>
+  <path d="M74 36 L86 14 C89 22, 86 33, 80 42 Z" fill="#f8fafc" stroke="#1e1b4b" stroke-width="3.5" stroke-linejoin="round"/>
+  <path d="M77 33 L82 21 C83 25, 82 31, 79 36 Z" fill="#f9a8d4"/>
+  <!-- Cou et tête de cheval -->
+  <path d="M36 108 L40 60 C41 42, 52 30, 68 32 C82 34, 88 46, 92 62 C98 68, 108 76, 106 90 C104 102, 92 106, 78 102 L72 108 Z" fill="#f8fafc" stroke="#1e1b4b" stroke-width="4" stroke-linejoin="round"/>
+  <!-- Museau rose/beige -->
+  <ellipse cx="92" cy="84" rx="16" ry="18" transform="rotate(-12 92 84)" fill="#fde68a" stroke="#1e1b4b" stroke-width="3.5"/>
+  <!-- Narines comiques -->
+  <ellipse cx="86" cy="79" rx="3" ry="4.5" transform="rotate(-15 86 79)" fill="#1e1b4b"/>
+  <ellipse cx="98" cy="77" rx="3.5" ry="5" transform="rotate(10 98 77)" fill="#1e1b4b"/>
+  <!-- Sourire goofy avec grandes dents -->
+  <path d="M80 90 C85 98, 98 97, 104 88" stroke="#1e1b4b" stroke-width="3.5" stroke-linecap="round" fill="none"/>
+  <rect x="86" y="92" width="6.5" height="8" rx="1.5" fill="#ffffff" stroke="#1e1b4b" stroke-width="2"/>
+  <rect x="92.5" y="92" width="6.5" height="7.5" rx="1.5" fill="#ffffff" stroke="#1e1b4b" stroke-width="2"/>
+  <!-- Grands yeux globuleux un peu louches -->
+  <circle cx="56" cy="56" r="11" fill="#ffffff" stroke="#1e1b4b" stroke-width="3.5"/>
+  <circle cx="75" cy="53" r="12.5" fill="#ffffff" stroke="#1e1b4b" stroke-width="3.5"/>
+  <circle cx="59" cy="57" r="4.5" fill="#1e1b4b"/>
+  <circle cx="71" cy="55" r="5" fill="#1e1b4b"/>
+  <circle cx="60.5" cy="55" r="1.8" fill="#ffffff"/>
+  <circle cx="72.5" cy="53" r="2" fill="#ffffff"/>
+  <!-- Sourcil expressif -->
+  <path d="M46 42 Q56 37 64 43" stroke="#1e1b4b" stroke-width="3.5" stroke-linecap="round" fill="none"/>
+  <path d="M68 38 Q78 32 86 39" stroke="#1e1b4b" stroke-width="3.5" stroke-linecap="round" fill="none"/>
+  <!-- Touffe de crinière sur le cou -->
+  <path d="M42 54 C28 58, 26 70, 38 72 C24 78, 24 92, 37 92 L41 62 Z" fill="#4f46e5" stroke="#1e1b4b" stroke-width="2.5" stroke-linejoin="round"/>
+</svg>
