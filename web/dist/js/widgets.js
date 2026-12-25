@@ -706,8 +706,9 @@ export const widgetRenderers = {
         <div class="bm-category-head ${ctx.editMode ? "draggable-cat" : ""} ${!showCatTitle && !ctx.editMode ? "hidden" : ""}" ${ctx.editMode ? 'draggable="true" title="Glisser pour déplacer la catégorie"' : ""}>
           <span class="bm-category-title">${showCatTitle ? esc(cat.name) : ""}</span>
           <div class="bm-edit-actions">
-            <button class="widget-ctrl-btn" data-add-bm="${esc(cat.id)}" title="Ajouter une application">${iconSVG("plus", 14)}</button>
             ${ctx.editMode ? `
+              <button class="widget-ctrl-btn" data-add-spacer="${esc(cat.id)}" title="Ajouter une case vide (espace)">${iconSVG("square", 12)}</button>
+              <button class="widget-ctrl-btn" data-add-bm="${esc(cat.id)}" title="Ajouter une application">${iconSVG("plus", 14)}</button>
               <button class="widget-ctrl-btn" data-edit-cat="${esc(cat.id)}" title="Renommer la catégorie">${iconSVG("edit", 13)}</button>
               <button class="widget-ctrl-btn danger" data-del-cat="${esc(cat.id)}" title="Supprimer la catégorie">${iconSVG("trash", 14)}</button>
             ` : ""}
@@ -801,13 +802,15 @@ export const widgetRenderers = {
       }
 
       (cat.items || []).forEach((item) => {
-        const card = document.createElement(ctx.editMode ? "div" : "a");
-        card.className = "bm-card";
+        const isSpacer = String(item.url || "").startsWith("spacer://");
+        const card = document.createElement(ctx.editMode || isSpacer ? "div" : "a");
+        card.className = isSpacer ? "bm-card bm-spacer" : "bm-card";
         card.dataset.bmId = item.id;
-        card.dataset.bmName = (item.name || "").toLowerCase();
-        card.dataset.bmUrl = (item.url || "").toLowerCase();
-        card.dataset.bmCat = (cat.name || "").toLowerCase();
-        card.dataset.bmHref = item.url || "";
+        card.dataset.bmName = isSpacer ? "" : (item.name || "").toLowerCase();
+        card.dataset.bmUrl = isSpacer ? "" : (item.url || "").toLowerCase();
+        card.dataset.bmCat = isSpacer ? "" : (cat.name || "").toLowerCase();
+        card.dataset.bmHref = isSpacer ? "" : (item.url || "");
+        if (isSpacer) card.dataset.bmSpacer = "1";
         if (ctx.editMode) {
           card.draggable = true;
           card.style.cursor = "grab";
@@ -861,6 +864,19 @@ export const widgetRenderers = {
           card.target = "_blank";
           card.rel = "noopener noreferrer";
         }
+        if (isSpacer) {
+          card.innerHTML = ctx.editMode
+            ? `<div class="bm-spacer-inner"><span>Espace</span><button class="widget-ctrl-btn danger" data-del-bm="${esc(item.id)}" title="Supprimer l'espace">${iconSVG("trash", 12)}</button></div>`
+            : "";
+          card.querySelector("[data-del-bm]")?.addEventListener("click", async (e) => {
+            e.stopPropagation();
+            await api.deleteBookmark(item.id);
+            ctx.refreshWidget(widget.id, true);
+          });
+          grid.appendChild(card);
+          return;
+        }
+
         let host = item.url;
         try { host = new URL(item.url).host; } catch {}
 
@@ -912,6 +928,16 @@ export const widgetRenderers = {
         grid.appendChild(card);
       });
 
+      section.querySelector("[data-add-spacer]")?.addEventListener("click", async () => {
+        await api.createBookmark({
+          category_id: cat.id,
+          name: "Espace",
+          url: "spacer://blank",
+          icon_override: "",
+          ping_enabled: false,
+        });
+        ctx.refreshWidget(widget.id, true);
+      });
       section.querySelector("[data-add-bm]")?.addEventListener("click", () => {
         ctx.openBookmarkModal(widget.id, categories, { category_id: cat.id });
       });

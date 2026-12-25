@@ -684,7 +684,7 @@ func (s *Server) handleCreateBookmark(w http.ResponseWriter, r *http.Request) {
 		IconOverride string `json:"icon_override"`
 		PingEnabled  bool   `json:"ping_enabled"`
 	}
-	if err := decodeJSON(r, &body); err != nil || body.CategoryID == "" || strings.TrimSpace(body.Name) == "" || !isValidHTTPURL(body.URL) {
+	if err := decodeJSON(r, &body); err != nil || body.CategoryID == "" || strings.TrimSpace(body.Name) == "" || (!isValidHTTPURL(body.URL) && !strings.HasPrefix(body.URL, "spacer://")) {
 		writeError(w, http.StatusBadRequest, "category_id, nom et URL HTTP(S) valides requis")
 		return
 	}
@@ -718,7 +718,7 @@ func (s *Server) handleUpdateBookmark(w http.ResponseWriter, r *http.Request) {
 		IconOverride string `json:"icon_override"`
 		PingEnabled  bool   `json:"ping_enabled"`
 	}
-	if err := decodeJSON(r, &body); err != nil || strings.TrimSpace(body.Name) == "" || !isValidHTTPURL(body.URL) {
+	if err := decodeJSON(r, &body); err != nil || strings.TrimSpace(body.Name) == "" || (!isValidHTTPURL(body.URL) && !strings.HasPrefix(body.URL, "spacer://")) {
 		writeError(w, http.StatusBadRequest, "nom et URL HTTP(S) valides requis")
 		return
 	}

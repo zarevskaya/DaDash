@@ -907,7 +907,8 @@ function renderGrid() {
   visibleWidgets.forEach((w) => {
     const meta = state.catalog.find((c) => c.type === w.type) || { icon: "layout-grid", name: w.type };
     const card = document.createElement("section");
-    card.className = `glass-card widget-card${state.editMode ? " editing" : ""}${w.config?.hide_header ? " hide-tile-header" : ""}`;
+    const isFramelessBM = w.type === "bookmarks" && w.config?.frameless !== false;
+    card.className = `glass-card widget-card${state.editMode ? " editing" : ""}${w.config?.hide_header ? " hide-tile-header" : ""}${isFramelessBM ? " bm-frameless" : ""}`;
     card.style.setProperty("--col-start", String(w.grid_x || 1));
     card.style.setProperty("--col-span", String(w.col_span || 4));
     card.style.setProperty("--row-start", String(w.grid_y || 1));
