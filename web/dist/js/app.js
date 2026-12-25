@@ -1559,7 +1559,12 @@ function openEditWidgetModal(widget) {
         celsius: "Celsius (°C)",
         fahrenheit: "Fahrenheit (°F)",
       };
-      const labelFor = (opt) => optionLabels[opt] || (f.key === "columns" && /^\d+$/.test(opt) ? `${opt} colonnes` : opt);
+      const labelFor = (opt) => {
+        if (f.key === "card_layout") {
+          return { auto: "Automatique (adaptatif)", stacked: "Texte sous l'icône", horizontal: "Texte à droite" }[opt] || opt;
+        }
+        return optionLabels[opt] || (f.key === "columns" && /^\d+$/.test(opt) ? `${opt} colonnes` : opt);
+      };
       fieldsHTML += `
         <div class="field">
           <label>${f.label}</label>

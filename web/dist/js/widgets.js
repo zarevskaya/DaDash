@@ -685,12 +685,13 @@ export const widgetRenderers = {
       ? "grid-template-columns:repeat(auto-fill,minmax(56px,1fr));"
       : `--bm-cols:${Number(colsRaw || 3)};`;
     const displayMode = widget.config?.display_mode || "icon_name_url"; // icon_name_url | icon_name | icon_url | icon_only
+    const cardLayout = widget.config?.card_layout || "auto"; // auto | stacked | horizontal
     const showPing = widget.config?.show_ping !== false;
     const showCatTitle = widget.config?.show_category_title !== false;
 
     container.innerHTML = "";
     const root = document.createElement("div");
-    root.className = `bm-categories bm-mode-${displayMode}`;
+    root.className = `bm-categories bm-mode-${displayMode} bm-layout-${cardLayout}`;
 
     if (categories.length === 0) {
       root.innerHTML = `<p class="muted">Aucune catégorie configurée. Créez votre première catégorie ci-dessous.</p>`;
@@ -870,15 +871,17 @@ export const widgetRenderers = {
         if (isIconOnly) card.classList.add("bm-icon-only");
         card.title = `${item.name} — ${host}`;
         card.innerHTML = `
-          <div class="bm-icon-wrap">
-            <img src="${esc(iconURL)}" alt="${esc(item.name)}" loading="lazy" />
-            <span class="bm-initials hidden">${esc(appInitials(item.name))}</span>
+          <div class="bm-card-inner">
+            <div class="bm-icon-wrap">
+              <img src="${esc(iconURL)}" alt="${esc(item.name)}" loading="lazy" />
+              <span class="bm-initials hidden">${esc(appInitials(item.name))}</span>
+            </div>
+            ${(showName || showURL) ? `
+            <div class="bm-info">
+              ${showName ? `<div class="bm-name">${esc(item.name)}</div>` : ""}
+              ${showURL ? `<div class="bm-host">${esc(host)}</div>` : ""}
+            </div>` : ""}
           </div>
-          ${(showName || showURL) ? `
-          <div class="bm-info">
-            ${showName ? `<div class="bm-name">${esc(item.name)}</div>` : ""}
-            ${showURL ? `<div class="bm-host">${esc(host)}</div>` : ""}
-          </div>` : ""}
           ${item.ping_enabled && showPing && !ctx.editMode ? `<span class="ping-dot" data-ping-id="${esc(item.id)}" title="Vérification..."></span>` : ""}
           ${ctx.editMode ? `
             <div class="bm-edit-actions">
