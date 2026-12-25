@@ -14,14 +14,14 @@
 ## Fonctionnalités
 
 ### Interface & Ergonomie
-- **Grille libre 2D** redimensionnable et réorganisable par glisser-déposer (desktop 12 col, tablette 6 col, mobile fluide).
-- **Widgets entièrement responsives** (*CSS Container Queries*) : **Horloge & Date**, **Météo**, etc. s'adaptent jusqu'au format `1×1` sans débordement ni scrollbar.
-- **Panneau de configuration moderne à onglets** : *Apparence*, *Onglets*, *Barre d'info*, *Recherche*, *Sécurité & Accès*, *Alertes*, *Icônes*, *Sauvegardes*.
+- **Grille libre 2D** redimensionnable et réorganisable par glisser-déposer.
+- **Widgets entièrement responsives** : **Horloge & Date**, **Météo**, etc. s'adaptent jusqu'au format `1×1` sans débordement ni scrollbar.
+- **Panneau de configuration moderne**
 - **Galerie `+ Widget`** avec recherche instantanée et filtres par catégorie.
 - **Thèmes prêts à l'emploi** : Par défaut, OLED Noir pur, Catppuccin Mocha, Nord, Tokyo Night, Dracula + couleurs d'accentuation.
 - **Vrai glassmorphism** : opacité du fond des cartes (`0 %` à `100 %`) et flou configurables globalement **et par tuile**.
 - **Onglets contextuels** (glisser-déposer pour réordonner ou déplacer un widget entre onglets) et **Mode Kiosque** (`Alt+K`).
-- **PWA installable** (`manifest.json`, icône vectorielle, service worker).
+- **PWA installable**
 
 ### Widgets inclus
 | Widget | Description |
