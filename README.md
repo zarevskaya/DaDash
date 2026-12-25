@@ -62,26 +62,23 @@ Jellyfin, Immich, Komga, Plex, Emby, Overseerr, Jellyseerr, Tautulli, Audiobooks
 
 Prérequis : **Docker** et **Docker Compose** (image multi-arch `linux/amd64` & `linux/arm64` publiée automatiquement sur GHCR).
 
-1. Créez un dossier, téléchargez les fichiers de configuration et préparez le dossier de données :
+1. Créez un dossier, téléchargez les fichiers de configuration, générez la clé maître et préparez le dossier de données :
    ```bash
    mkdir -p dadash && cd dadash
    curl -fsSLO https://raw.githubusercontent.com/zarevskaya/DaDash/main/docker-compose.yml
    curl -fsSLO https://raw.githubusercontent.com/zarevskaya/DaDash/main/.env.example
    cp -n .env.example .env && chmod 600 .env
+   sed -i "s|^DASHBOARD_MASTER_KEY=.*|DASHBOARD_MASTER_KEY=$(openssl rand -hex 32)|" .env
    mkdir -p data/icons data/backups && chown -R 10001:10001 data
    ```
-2. *(Recommandé)* Générez une clé maître pour chiffrer vos clés API sans la stocker séparément sur disque :
-   ```bash
-   sed -i "s|^DASHBOARD_MASTER_KEY=.*|DASHBOARD_MASTER_KEY=$(openssl rand -hex 32)|" .env
-   ```
-   *(Si la variable reste vide, DaDash en génère automatiquement une dans `data/.master.key`.)*
-3. Téléchargez l'image et démarrez DaDash :
+   *(Sans `DASHBOARD_MASTER_KEY`, DaDash en génère automatiquement une dans `data/.master.key`.)*
+2. Téléchargez l'image et démarrez DaDash :
    ```bash
    docker compose pull
    docker compose up -d
    docker compose logs --tail=30 dashdash
    ```
-4. Ouvrez `http://<IP-du-serveur>:8085` dans votre navigateur (port configurable via `DASHBOARD_PORT` dans `.env`).
+3. Ouvrez `http://<IP-du-serveur>:8085` dans votre navigateur (port configurable via `DASHBOARD_PORT` dans `.env`).
 
 > **Important :** conservez une copie de `.env` (au moins `DASHBOARD_MASTER_KEY=`) ou de `data/.master.key`. Sans elle, vos clés API chiffrées deviennent illisibles.  
 > **Construire localement** : `git clone https://github.com/zarevskaya/DaDash.git && cd DaDash`, décommentez `build: .` dans `docker-compose.yml`, puis `docker compose up -d --build`.  
