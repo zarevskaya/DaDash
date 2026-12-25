@@ -109,6 +109,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		AlertsChatID          *string `json:"alerts_chat_id"`
 		LayoutMode            *string `json:"layout_mode"`
 		BentoSizes            *string `json:"bento_sizes"`
+		CanvasLayout          *string `json:"canvas_layout"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "JSON invalide")
@@ -264,11 +265,14 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	if body.AlertsChatID != nil {
 		_ = s.store.SetSetting("alerts_chat_id", strings.TrimSpace(*body.AlertsChatID))
 	}
-	if body.LayoutMode != nil && (*body.LayoutMode == "bento" || *body.LayoutMode == "classic") {
+	if body.LayoutMode != nil && (*body.LayoutMode == "canvas" || *body.LayoutMode == "bento" || *body.LayoutMode == "classic") {
 		_ = s.store.SetSetting("layout_mode", *body.LayoutMode)
 	}
 	if body.BentoSizes != nil {
 		_ = s.store.SetSetting("bento_sizes", strings.TrimSpace(*body.BentoSizes))
+	}
+	if body.CanvasLayout != nil {
+		_ = s.store.SetSetting("canvas_layout", strings.TrimSpace(*body.CanvasLayout))
 	}
 
 	if body.NewPassword != nil && strings.TrimSpace(*body.NewPassword) != "" {
@@ -546,7 +550,7 @@ func (s *Server) handleImportConfig(w http.ResponseWriter, r *http.Request) {
 		"infobar_enabled": true, "infobar_config": true,
 		"search_engine": true, "search_custom_url": true, "search_prefixes": true,
 		"custom_css": true, "card_radius": true, "card_opacity": true, "theme_preset": true, "readonly_mode": true,
-		"layout_mode": true, "bento_sizes": true,
+		"layout_mode": true, "bento_sizes": true, "canvas_layout": true,
 	}
 	for k, v := range in.Settings {
 		if allowedSettings[k] {

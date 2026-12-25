@@ -938,6 +938,516 @@ function buildBentoSizeBar(curSize, onSize, onEdit, onDelete) {
   return bar;
 }
 
+function getCanvasLayout() {
+  try {
+    const parsed = JSON.parse(state.settings.canvas_layout || "{}");
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+async function saveCanvasLayout(map) {
+  const raw = JSON.stringify(map);
+  state.settings.canvas_layout = raw;
+  try {
+    await api.updateSettings({ canvas_layout: raw });
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+function canvasRectsOverlap(a, b) {
+  return (
+    a.x < b.x + b.w &&
+    a.x + a.w > b.x &&
+    a.y < b.y + b.h &&
+    a.y + a.h > b.y
+  );
+}
+
+function findFreeCanvasSlot(placed, w, h, startY = 1) {
+  const cw = Math.max(1, Math.min(12, w));
+  const ch = Math.max(1, Math.min(12, h));
+  for (let y = Math.max(1, startY); y < 500; y++) {
+    for (let x = 1; x <= 13 - cw; x++) {
+      const candidate = { x, y, w: cw, h: ch };
+      if (!placed.some((p) => canvasRectsOverlap(candidate, p))) {
+        return candidate;
+      }
+    }
+  }
+  return { x: 1, y: 1, w: cw, h: ch };
+}
+
+function defaultCanvasSizeForWidget(w) {
+  switch (w.type) {
+    case "clock": return { w: 2, h: 1 };
+    case "weather": return { w: 3, h: 2 };
+    case "iframe": return { w: 6, h: 3 };
+    case "uptime":
+    case "docker": return { w: 4, h: 2 };
+    default: return { w: 3, h: 2 };
+  }
+}
+
+function buildCornerResizeHandle() {
+  const h = document.createElement("div");
+  h.className = "canvas-resize-se";
+  h.title = "Glisser pour redimensionner";
+  h.innerHTML = `<svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M11 3L3 11M11 7.5L7.5 11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`;
+  return h;
+}
+
+function applyCanvasTileRect(el, rect) {
+  el.style.setProperty("--cx", String(rect.x));
+  el.style.setProperty("--cy", String(rect.y));
+  el.style.setProperty("--cw", String(rect.w));
+  el.style.setProperty("--ch", String(rect.h));
+}
+
+async function renderCanvasGrid(grid, visibleWidgets) {
+  grid.classList.remove("editing-grid");
+
+  const bmWidgets = visibleWidgets.filter((w) => w.type === "bookmarks");
+  const otherWidgets = visibleWidgets.filter((w) => w.type !== "bookmarks");
+
+  const bmPayloads = await Promise.all(
+    bmWidgets.map((w) =>
+      api.widgetData(w.id, false).then((p) => ({ w, p })).catch(() => ({ w, p: { data: { categories: [] } } }))
+    )
+  );
+
+  // Barre d'outils en mode Édition
+  if (state.editMode) {
+    const bar = document.createElement("div");
+    bar.className = "canvas-toolbar";
+    bar.innerHTML = `
+      <button type="button" class="btn btn-primary btn-sm" id="canvas-add-app">${iconSVG("plus", 14)} App</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="canvas-add-widget">${iconSVG("plus", 14)} Widget</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="canvas-add-section">${iconSVG("plus", 14)} Section</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="canvas-check-health">${iconSVG("activity", 14)} Vérifier statuts</button>
+      <span class="muted" style="font-size:0.78rem;margin-left:auto;">Glissez librement · Redimensionnez via le coin bas-droit</span>
+    `;
+    const ensureBookmarksWidget = async () => {
+      let targetBM = bmWidgets[0];
+      if (!targetBM) {
+        const created = await api.createWidget({
+          tab_id: isTabsEnabled() ? state.activeTabId : (state.tabs[0]?.id || "tab-default"),
+          type: "bookmarks",
+          title: "Applications",
+          col_span: 12,
+        });
+        state.widgets = await api.listWidgets();
+        targetBM = state.widgets.find((x) => x.id === created.id) || state.widgets.find((x) => x.type === "bookmarks");
+      }
+      return targetBM;
+    };
+    bar.querySelector("#canvas-add-app").addEventListener("click", async () => {
+      const targetBM = await ensureBookmarksWidget();
+      if (!targetBM) return;
+      const payload = bmPayloads.find((x) => x.w.id === targetBM.id)?.p;
+      const categories = payload?.data?.categories || [];
+      if (categories.length === 0) {
+        openCategoryModal(targetBM.id);
+        return;
+      }
+      openBookmarkModal(targetBM.id, categories, { category_id: categories[0].id });
+    });
+    bar.querySelector("#canvas-add-widget").addEventListener("click", openAddWidgetModal);
+    bar.querySelector("#canvas-add-section").addEventListener("click", async () => {
+      const targetBM = await ensureBookmarksWidget();
+      if (targetBM) openCategoryModal(targetBM.id);
+    });
+    bar.querySelector("#canvas-check-health").addEventListener("click", async () => {
+      await api.refreshServicesHealth().catch(() => {});
+      toast("Vérification des statuts lancée");
+    });
+    grid.appendChild(bar);
+  }
+
+  const canvas = document.createElement("div");
+  canvas.className = `canvas-grid${state.editMode ? " canvas-editing" : ""}`;
+  grid.appendChild(canvas);
+
+  // Construire la liste unifiée des tuiles visibles (widgets + titres de section + apps)
+  const items = [];
+  otherWidgets.forEach((w) => {
+    items.push({ key: `w:${w.id}`, kind: "widget", widget: w, def: defaultCanvasSizeForWidget(w) });
+  });
+  bmPayloads.forEach(({ w, p }) => {
+    const categories = p?.data?.categories || [];
+    categories.forEach((cat) => {
+      items.push({ key: `t:${cat.id}`, kind: "section", widget: w, category: cat, def: { w: 12, h: 1 } });
+      (cat.items || []).forEach((item) => {
+        if (String(item.url || "").startsWith("spacer://")) return; // Les vrais espaces sont natifs dans le canvas
+        items.push({ key: `b:${item.id}`, kind: "app", widget: w, categories, category: cat, bookmark: item, def: { w: 2, h: 1 } });
+      });
+    });
+  });
+
+  if (items.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "glass-card widget-card";
+    empty.style.cssText = "grid-column:1 / -1;text-align:center;padding:42px;";
+    empty.innerHTML = `
+      <p class="muted" style="margin-bottom:14px;">${isTabsEnabled() ? "Cet onglet est vide. Ajoutez une application ou un widget." : "Votre dashboard est vide. Ajoutez votre première application ou widget."}</p>
+      <button id="canvas-empty-add" class="btn btn-primary" style="margin:0 auto;">Ajouter un widget</button>
+    `;
+    canvas.appendChild(empty);
+    empty.querySelector("#canvas-empty-add")?.addEventListener("click", openAddWidgetModal);
+    return;
+  }
+
+  // Charger les coordonnées connues et placer automatiquement les nouveaux éléments sans chevauchement
+  const layout = getCanvasLayout();
+  const placed = [];
+  let dirty = false;
+
+  items.forEach((it) => {
+    const r = layout[it.key];
+    if (r && Number.isFinite(Number(r.x)) && Number.isFinite(Number(r.y)) && Number.isFinite(Number(r.w)) && Number.isFinite(Number(r.h))) {
+      const w = Math.max(1, Math.min(12, Math.round(Number(r.w))));
+      const h = Math.max(1, Math.min(12, Math.round(Number(r.h))));
+      const x = Math.max(1, Math.min(13 - w, Math.round(Number(r.x))));
+      const y = Math.max(1, Math.round(Number(r.y)));
+      it.rect = { x, y, w, h };
+      if (x !== r.x || y !== r.y || w !== r.w || h !== r.h) {
+        layout[it.key] = it.rect;
+        dirty = true;
+      }
+      placed.push(it.rect);
+    }
+  });
+
+  items.forEach((it) => {
+    if (it.rect) return;
+    const slot = findFreeCanvasSlot(placed, it.def.w, it.def.h);
+    it.rect = slot;
+    layout[it.key] = slot;
+    placed.push(slot);
+    dirty = true;
+  });
+
+  if (dirty) {
+    saveCanvasLayout(layout);
+  }
+
+  // Calcul métrique de la grille (colonnes, lignes, gap) pour drag & resize fluide
+  const getGridMetrics = () => {
+    const cs = getComputedStyle(canvas);
+    const gap = parseFloat(cs.columnGap || cs.gap || "12") || 12;
+    const rowH = parseFloat(cs.gridAutoRows || "78") || 78;
+    const width = canvas.getBoundingClientRect().width;
+    const colW = Math.max(24, (width - gap * 11) / 12);
+    return { colW, rowH, gap };
+  };
+
+  // Drag-to-move et Resize coin bas-droit en mode Édition (zéro auto-compaction : trous libres)
+  const attachCanvasInteractions = (tile, it) => {
+    if (!state.editMode) return;
+
+    // 1. Move libre par glisser-déposer
+    tile.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      if (e.target.closest("button, a, input, select, textarea, .canvas-resize-se")) return;
+      e.preventDefault();
+
+      const { colW, rowH, gap } = getGridMetrics();
+      const stepX = colW + gap;
+      const stepY = rowH + gap;
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const orig = { ...it.rect };
+      let target = { ...orig };
+      let moved = false;
+
+      const ghost = document.createElement("div");
+      ghost.className = "canvas-drop-ghost";
+      applyCanvasTileRect(ghost, target);
+      ghost.textContent = `Col ${target.x} · Lig ${target.y} (${target.w}×${target.h})`;
+
+      const onMove = (ev) => {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        if (!moved && Math.hypot(dx, dy) < 5) return;
+        if (!moved) {
+          moved = true;
+          tile.classList.add("canvas-dragging");
+          canvas.appendChild(ghost);
+        }
+        tile.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+        const nx = Math.max(1, Math.min(13 - orig.w, Math.round(orig.x + dx / stepX)));
+        const ny = Math.max(1, Math.round(orig.y + dy / stepY));
+        if (nx !== target.x || ny !== target.y) {
+          target = { x: nx, y: ny, w: orig.w, h: orig.h };
+          applyCanvasTileRect(ghost, target);
+          ghost.textContent = `Col ${target.x} · Lig ${target.y} (${target.w}×${target.h})`;
+        }
+      };
+
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        tile.style.transform = "";
+        tile.classList.remove("canvas-dragging");
+        ghost.remove();
+        if (moved && (target.x !== orig.x || target.y !== orig.y)) {
+          it.rect = target;
+          layout[it.key] = target;
+          applyCanvasTileRect(tile, target);
+          saveCanvasLayout(layout);
+        }
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    });
+
+    // 2. Resize unique par le coin bas-droit
+    const handle = buildCornerResizeHandle();
+    handle.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const { colW, rowH, gap } = getGridMetrics();
+      const stepX = colW + gap;
+      const stepY = rowH + gap;
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const orig = { ...it.rect };
+      let target = { ...orig };
+
+      tile.classList.add("canvas-resizing");
+      const badge = document.createElement("div");
+      badge.className = "canvas-resize-badge";
+      badge.textContent = `${target.w}×${target.h}`;
+      tile.appendChild(badge);
+
+      const onMove = (ev) => {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        const nw = Math.max(1, Math.min(13 - orig.x, Math.round(orig.w + dx / stepX)));
+        const nh = Math.max(1, Math.min(12, Math.round(orig.h + dy / stepY)));
+        if (nw !== target.w || nh !== target.h) {
+          target = { x: orig.x, y: orig.y, w: nw, h: nh };
+          applyCanvasTileRect(tile, target);
+          badge.textContent = `${target.w}×${target.h}`;
+        }
+      };
+
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        tile.classList.remove("canvas-resizing");
+        badge.remove();
+        if (target.w !== orig.w || target.h !== orig.h) {
+          it.rect = target;
+          layout[it.key] = target;
+          applyCanvasTileRect(tile, target);
+          saveCanvasLayout(layout);
+        }
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    });
+    tile.appendChild(handle);
+  };
+
+  // Rendu de chaque tuile
+  const allDots = new Map();
+  items.forEach((it) => {
+    const tile = document.createElement("div");
+    tile.className = `canvas-tile${state.editMode ? " canvas-editing" : ""}`;
+    applyCanvasTileRect(tile, it.rect);
+
+    if (it.kind === "widget") {
+      const w = it.widget;
+      const meta = state.catalog.find((c) => c.type === w.type) || { icon: "layout-grid", name: w.type };
+      tile.classList.add("canvas-widget-tile", "widget-card");
+      tile.dataset.widgetId = w.id;
+      tile.dataset.widgetType = w.type;
+      tile.dataset.widgetTitle = w.title;
+
+      if (w.config?.card_opacity !== undefined && w.config?.card_opacity !== null && w.config?.card_opacity !== "") {
+        tile.style.setProperty("--card-opacity", String(Number(w.config.card_opacity) / 100));
+      }
+      if (w.config?.card_radius !== undefined && w.config?.card_radius !== null && w.config?.card_radius !== "") {
+        tile.style.borderRadius = `${Number(w.config.card_radius)}px`;
+      }
+      if (w.config?.card_blur !== undefined && w.config?.card_blur !== null && w.config?.card_blur !== "") {
+        const b = Number(w.config.card_blur);
+        tile.style.backdropFilter = b > 0 ? `blur(${b}px)` : "none";
+        tile.style.webkitBackdropFilter = b > 0 ? `blur(${b}px)` : "none";
+      }
+
+      tile.innerHTML = `
+        <div class="widget-header">
+          <div class="widget-title-group">
+            <div class="widget-title-icon">${iconSVG(meta.icon, 14)}</div>
+            <h2 class="widget-title">${w.title}</h2>
+          </div>
+          <div class="widget-controls">
+            <button class="widget-ctrl-btn" data-action="refresh" title="Rafraîchir">${iconSVG("refresh", 13)}</button>
+            <button class="widget-ctrl-btn" data-action="edit" title="Configurer">${iconSVG("edit", 13)}</button>
+            ${state.editMode ? `<button class="widget-ctrl-btn danger" data-action="delete" title="Supprimer">${iconSVG("trash", 13)}</button>` : ""}
+          </div>
+        </div>
+        <div class="widget-body" data-body-for="${w.id}"><span class="muted">Chargement...</span></div>
+      `;
+
+      tile.querySelector('[data-action="refresh"]')?.addEventListener("click", () => refreshWidget(w.id, true));
+      tile.querySelector('[data-action="edit"]')?.addEventListener("click", () => openEditWidgetModal(w));
+      tile.querySelector('[data-action="delete"]')?.addEventListener("click", async () => {
+        if (!confirm(`Supprimer le widget "${w.title}" ?`)) return;
+        await api.deleteWidget(w.id);
+        toast("Widget supprimé");
+        await loadDashboard();
+      });
+
+      attachCanvasInteractions(tile, it);
+      canvas.appendChild(tile);
+
+      const bodyEl = tile.querySelector(`[data-body-for="${w.id}"]`);
+      if (bodyEl) {
+        if (w.type === "clock") {
+          mountWidgetPayload(w, bodyEl, { status: "ok", data: { tz: w.config?.custom_tz || w.config?.tz || "Europe/Paris" } });
+        } else if (w.type === "notes") {
+          mountWidgetPayload(w, bodyEl, { status: "ok", data: { content: w.config?.content || "" } });
+        } else if (state.payloadObjects?.has(w.id)) {
+          mountWidgetPayload(w, bodyEl, state.payloadObjects.get(w.id));
+        }
+      }
+      refreshWidget(w.id, false);
+      return;
+    }
+
+    if (it.kind === "section") {
+      const cat = it.category;
+      tile.classList.add("canvas-section-label");
+      tile.dataset.catId = cat.id;
+      tile.dataset.catName = (cat.name || "").toLowerCase();
+      tile.innerHTML = `<span class="canvas-section-text">${cat.name}</span>`;
+      if (state.editMode) {
+        const actions = document.createElement("div");
+        actions.className = "canvas-tile-actions";
+        actions.innerHTML = `
+          <button type="button" class="widget-ctrl-btn" data-sec-add-app title="Ajouter une app dans cette section">${iconSVG("plus", 12)}</button>
+          <button type="button" class="widget-ctrl-btn" data-sec-edit title="Renommer">${iconSVG("edit", 12)}</button>
+          <button type="button" class="widget-ctrl-btn danger" data-sec-del title="Supprimer">${iconSVG("trash", 12)}</button>
+        `;
+        actions.querySelector("[data-sec-add-app]").addEventListener("click", (e) => {
+          e.stopPropagation();
+          const payload = bmPayloads.find((x) => x.w.id === it.widget.id)?.p;
+          openBookmarkModal(it.widget.id, payload?.data?.categories || [], { category_id: cat.id });
+        });
+        actions.querySelector("[data-sec-edit]").addEventListener("click", (e) => {
+          e.stopPropagation();
+          openCategoryModal(it.widget.id, cat);
+        });
+        actions.querySelector("[data-sec-del]").addEventListener("click", async (e) => {
+          e.stopPropagation();
+          if (!confirm(`Supprimer la section "${cat.name}" et ses liens ?`)) return;
+          await api.deleteCategory(cat.id);
+          renderGrid();
+        });
+        tile.appendChild(actions);
+      }
+      attachCanvasInteractions(tile, it);
+      canvas.appendChild(tile);
+      return;
+    }
+
+    // kind === "app"
+    const item = it.bookmark;
+    tile.classList.add("bm-card");
+    tile.dataset.bmId = item.id;
+    tile.dataset.bmName = (item.name || "").toLowerCase();
+    tile.dataset.bmUrl = (item.url || "").toLowerCase();
+    tile.dataset.bmHref = item.url || "";
+
+    let host = item.url;
+    try { host = new URL(item.url).host; } catch {}
+    const iconURL = resolveAppIconURL(item.name, item.icon_override);
+    const link = document.createElement(state.editMode ? "div" : "a");
+    link.className = "canvas-app";
+    link.title = `${item.name} — ${host}`;
+    if (!state.editMode) {
+      link.href = item.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+    }
+    link.innerHTML = `
+      <div class="canvas-app-icon"><img src="${iconURL}" alt="${item.name}" loading="lazy" /></div>
+      <div class="canvas-app-info">
+        <div class="canvas-app-name">${item.name}</div>
+        <div class="canvas-app-host">${host}</div>
+      </div>
+    `;
+    tile.appendChild(link);
+
+    if (item.ping_enabled && !state.editMode) {
+      const dot = document.createElement("span");
+      dot.className = "ping-dot";
+      dot.dataset.pingId = item.id;
+      dot.title = "Vérification...";
+      tile.appendChild(dot);
+      allDots.set(item.id, dot);
+    }
+
+    if (state.editMode) {
+      const actions = document.createElement("div");
+      actions.className = "canvas-tile-actions";
+      actions.innerHTML = `
+        <button type="button" class="widget-ctrl-btn" data-app-edit title="Modifier">${iconSVG("edit", 12)}</button>
+        <button type="button" class="widget-ctrl-btn danger" data-app-del title="Supprimer">${iconSVG("trash", 12)}</button>
+      `;
+      actions.querySelector("[data-app-edit]").addEventListener("click", (e) => {
+        e.stopPropagation();
+        openBookmarkModal(it.widget.id, it.categories, item);
+      });
+      actions.querySelector("[data-app-del]").addEventListener("click", async (e) => {
+        e.stopPropagation();
+        await api.deleteBookmark(item.id);
+        renderGrid();
+      });
+      tile.appendChild(actions);
+    }
+
+    attachCanvasInteractions(tile, it);
+    canvas.appendChild(tile);
+  });
+
+  // Polling léger des pastilles de statut (/api/services/health)
+  if (allDots.size > 0) {
+    const applyHealth = (services = {}) => {
+      Object.entries(services).forEach(([id, st]) => {
+        const dot = allDots.get(id);
+        if (!dot || !st) return;
+        const isUp = st.status === "up";
+        dot.classList.remove("online", "offline");
+        dot.classList.add(isUp ? "online" : "offline");
+        dot.title = isUp
+          ? `En ligne · HTTP ${st.http_code || 200} · ${st.latency_ms} ms`
+          : `Hors ligne · ${st.error || "Injoignable"}`;
+      });
+    };
+    const poll = () => {
+      if (document.hidden) return;
+      api.servicesHealth().then((r) => applyHealth(r?.services)).catch(() => {});
+    };
+    poll();
+    const t = setInterval(poll, 30000);
+    state.refreshTimers.set("__canvas_health__", t);
+  }
+}
+
 async function renderBentoGrid(grid, visibleWidgets) {
   grid.classList.remove("editing-grid");
   const board = document.createElement("div");
@@ -1272,7 +1782,12 @@ function renderGrid() {
     ? state.widgets.filter((w) => (w.tab_id || "tab-default") === state.activeTabId)
     : state.widgets;
 
-  if ((state.settings.layout_mode || "bento") === "bento") {
+  if ((state.settings.layout_mode || "canvas") === "canvas") {
+    renderCanvasGrid(grid, visibleWidgets);
+    return;
+  }
+
+  if (state.settings.layout_mode === "bento") {
     renderBentoGrid(grid, visibleWidgets);
     return;
   }
@@ -2759,7 +3274,8 @@ function openSettingsModal() {
       <div class="field">
         <label>Mode de mise en page</label>
         <select class="select" name="layout_mode">
-          <option value="bento" ${(state.settings.layout_mode || "bento") === "bento" ? "selected" : ""}>Bento fluide (S / M / L / XL — recommandé)</option>
+          <option value="canvas" ${(state.settings.layout_mode || "canvas") === "canvas" ? "selected" : ""}>Grille libre 2D unifiée (façon Homarr — recommandé)</option>
+          <option value="bento" ${state.settings.layout_mode === "bento" ? "selected" : ""}>Bento fluide (S / M / L / XL)</option>
           <option value="classic" ${state.settings.layout_mode === "classic" ? "selected" : ""}>Grille classique (12 colonnes libres)</option>
         </select>
       </div>
@@ -3418,7 +3934,7 @@ function openSettingsModal() {
         alerts_token: fd.get("alerts_token") || "",
         alerts_chat_id: fd.get("alerts_chat_id") || "",
         theme_preset: fd.get("theme_preset") || "default",
-        layout_mode: fd.get("layout_mode") || "bento",
+        layout_mode: fd.get("layout_mode") || "canvas",
         card_radius: Number(fd.get("card_radius") ?? 18),
         card_opacity: Number(fd.get("card_opacity") ?? 92),
         custom_css: fd.get("custom_css") || "",

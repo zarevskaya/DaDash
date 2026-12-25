@@ -2891,3 +2891,315 @@ body.readonly-mode .widget-controls [data-action="delete"] {
     display: none;
   }
 }
+
+/* ==========================================================================
+   DaDash Freeform 2D Canvas (Homarr-style: 1 grid, apps + widgets mixed,
+   true (x,y,w,h) gaps, single bottom-right resize corner handle)
+   ========================================================================== */
+.canvas-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-auto-rows: 78px;
+  gap: 12px;
+  position: relative;
+  grid-column: 1 / -1;
+}
+.canvas-grid.canvas-editing {
+  min-height: 460px;
+  padding-bottom: 180px;
+}
+.canvas-tile {
+  position: relative;
+  grid-column: var(--cx, 1) / span var(--cw, 2);
+  grid-row: var(--cy, 1) / span var(--ch, 1);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  container-type: size;
+  container-name: tile;
+  transition: border-color var(--transition), box-shadow var(--transition), background var(--transition);
+}
+[data-glass="on"] .canvas-tile {
+  backdrop-filter: blur(var(--glass-blur, 12px));
+  -webkit-backdrop-filter: blur(var(--glass-blur, 12px));
+}
+.canvas-tile:hover {
+  border-color: var(--border-strong);
+}
+.canvas-tile.canvas-editing {
+  border-style: dashed;
+  border-color: rgba(99, 102, 241, 0.55);
+  cursor: grab;
+  user-select: none;
+}
+.canvas-tile.canvas-editing:active {
+  cursor: grabbing;
+}
+.canvas-tile.canvas-dragging {
+  opacity: 0.82;
+  z-index: 40;
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  transition: none !important;
+}
+.canvas-tile.canvas-resizing {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+  z-index: 35;
+  user-select: none;
+}
+.canvas-drop-ghost {
+  grid-column: var(--cx, 1) / span var(--cw, 2);
+  grid-row: var(--cy, 1) / span var(--ch, 1);
+  border-radius: var(--radius-lg);
+  border: 2px dashed var(--accent);
+  background: var(--accent-soft);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--accent-hover);
+  pointer-events: none;
+  z-index: 5;
+}
+
+/* Single bottom-right corner resize handle */
+.canvas-resize-se {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 22px;
+  height: 22px;
+  cursor: nwse-resize;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 4px;
+  color: var(--text-muted);
+  z-index: 12;
+  border-bottom-right-radius: inherit;
+  transition: color 120ms ease, background 120ms ease;
+}
+.canvas-resize-se:hover {
+  color: var(--accent-hover);
+  background: var(--accent-soft);
+}
+.canvas-resize-badge {
+  position: absolute;
+  right: 24px;
+  bottom: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  pointer-events: none;
+  z-index: 14;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+/* Quick floating edit/delete buttons on app tiles in Edit Mode */
+.canvas-tile-actions {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--surface-solid);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32);
+  z-index: 12;
+}
+
+/* Section title strip (optional frameless label placed anywhere on the grid) */
+.canvas-tile.canvas-section-label {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  justify-content: flex-end;
+  padding: 0 4px 4px;
+}
+.canvas-tile.canvas-section-label.canvas-editing {
+  border: 1px dashed rgba(99, 102, 241, 0.45);
+  background: rgba(99, 102, 241, 0.05);
+}
+.canvas-section-text {
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* App tile inside freeform canvas (container-query responsive) */
+.canvas-app {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  width: 100%;
+  height: 100%;
+  padding: clamp(6px, 6cqmin, 14px) clamp(8px, 6cqmin, 16px);
+  text-decoration: none;
+  color: var(--text);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.canvas-app:hover {
+  background: var(--surface-hover);
+}
+.canvas-app-icon {
+  width: clamp(28px, min(38cqw, 52cqh), 52px);
+  height: clamp(28px, min(38cqw, 52cqh), 52px);
+  border-radius: 11px;
+  background: rgba(148, 163, 184, 0.12);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+.canvas-app-icon img {
+  width: 68%;
+  height: 68%;
+  object-fit: contain;
+}
+.canvas-app-info {
+  min-width: 0;
+  flex: 1;
+}
+.canvas-app-name {
+  font-size: clamp(0.7rem, min(9cqw, 20cqh), 0.96rem);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.2;
+}
+.canvas-app-host {
+  font-size: clamp(0.64rem, min(6.5cqw, 14cqh), 0.76rem);
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.canvas-tile .ping-dot {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 4;
+}
+
+/* Narrow / compact canvas app tile (e.g. 1x1) -> stack icon above name */
+@container tile (max-width: 155px) {
+  .canvas-app {
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+    gap: 5px;
+  }
+  .canvas-app-info {
+    width: 100%;
+    flex: 0 1 auto;
+  }
+  .canvas-app-host {
+    display: none;
+  }
+  .canvas-app-name {
+    font-size: clamp(0.66rem, 11cqw, 0.78rem);
+  }
+}
+@container tile (max-width: 82px) {
+  .canvas-app-info {
+    display: none;
+  }
+  .canvas-app {
+    gap: 0;
+  }
+}
+
+/* Widget content inside freeform canvas tile */
+.canvas-tile.canvas-widget-tile > .widget-header {
+  padding: 10px 12px 0;
+  margin-bottom: 4px;
+  flex-shrink: 0;
+}
+.canvas-tile.canvas-widget-tile > .widget-body {
+  padding: 6px 12px 10px;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  container-type: size;
+  container-name: widget-content;
+}
+.canvas-tile.canvas-widget-tile[data-widget-type="clock"] > .widget-body,
+.canvas-tile.canvas-widget-tile[data-widget-type="weather"] > .widget-body {
+  justify-content: center;
+  align-items: center;
+}
+@container tile (max-height: 110px) {
+  .canvas-tile.canvas-widget-tile > .widget-header {
+    position: absolute;
+    top: 4px;
+    right: 6px;
+    left: 6px;
+    padding: 0;
+    margin: 0;
+    z-index: 6;
+    opacity: 0;
+    pointer-events: none;
+    justify-content: flex-end;
+    transition: opacity 140ms ease;
+  }
+  .canvas-tile.canvas-widget-tile > .widget-header .widget-title-group {
+    display: none;
+  }
+  .canvas-tile.canvas-widget-tile:hover > .widget-header,
+  .canvas-tile.canvas-widget-tile.canvas-editing > .widget-header {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.canvas-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 720px) {
+  .canvas-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: 84px;
+  }
+  .canvas-tile {
+    grid-column: auto / span min(var(--cw, 2), 2) !important;
+    grid-row: auto / span var(--ch, 1) !important;
+  }
+  .canvas-tile.canvas-section-label {
+    grid-column: 1 / -1 !important;
+  }
+}
