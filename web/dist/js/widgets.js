@@ -1109,11 +1109,16 @@ export const widgetRenderers = {
       return;
     }
     const allOk = Number(d.offline || 0) === 0;
+    let histHours = Number(widget.config?.history_hours || 24) === 168 ? 168 : 24;
     container.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;gap:8px;">
         <span class="status-pill ${allOk ? "" : "degraded"}">
           <span class="status-dot"></span>${d.online ?? 0} / ${d.total ?? 0} en ligne
         </span>
+        <div class="mode-switch" style="padding:2px;" role="group" aria-label="Période d'historique">
+          <button type="button" data-up-h="24" class="${histHours === 24 ? "active" : ""}" style="padding:2px 8px;font-size:0.7rem;">24h</button>
+          <button type="button" data-up-h="168" class="${histHours === 168 ? "active" : ""}" style="padding:2px 8px;font-size:0.7rem;">7j</button>
+        </div>
       </div>
       <div class="rss-list">
         ${services.map((s) => {
@@ -1138,18 +1143,31 @@ export const widgetRenderers = {
       </div>
     `;
     const barEls = container.querySelectorAll("[data-uptime-id]");
-    if (barEls.length > 0) {
-      api.servicesHealthHistory(24).then((hist) => {
+    const loadBars = (hrs) => {
+      if (!barEls.length) return;
+      api.servicesHealthHistory(hrs).then((hist) => {
+        const label = hrs === 168 ? "7j" : "24h";
         barEls.forEach((el) => {
           const pts = hist?.[el.dataset.uptimeId] || [];
-          if (!pts.length) return;
+          if (!pts.length) {
+            el.innerHTML = "";
+            return;
+          }
           const upCount = pts.filter((p) => p.status === "up").length;
           const pct = Math.round((upCount / pts.length) * 100);
-          el.title = `Disponibilité 24h : ${pct}% (${pts.length} relevés)`;
+          el.title = `Disponibilité ${label} : ${pct}% (${pts.length} relevés)`;
           el.innerHTML = pts.slice(-24).map((p) => `<span class="uptime-bar ${p.status === "up" ? "up" : "down"}"></span>`).join("");
         });
       }).catch(() => {});
-    }
+    };
+    loadBars(histHours);
+    container.querySelectorAll("[data-up-h]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        histHours = Number(btn.dataset.upH);
+        container.querySelectorAll("[data-up-h]").forEach((b) => b.classList.toggle("active", b === btn));
+        loadBars(histHours);
+      });
+    });
   },
 
   docker(container, widget, payload, ctx) {

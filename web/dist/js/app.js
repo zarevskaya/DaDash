@@ -474,6 +474,52 @@ function applyUnifiedSearch(rawInput) {
     return;
   }
 
+  // Cas 0 : Palette de commandes rapide (préfixe ">")
+  if (q.startsWith(">")) {
+    const term = q.slice(1).trim().toLowerCase();
+    const cmds = [
+      { id: "edit", label: state.editMode ? "Quitter le mode édition" : "Activer le mode édition", keys: "edition edit modifier grille", run: () => $("btn-edit-mode")?.click() },
+      { id: "add", label: "Ajouter un widget", keys: "ajouter widget nouveau creer", run: () => openAddWidgetModal() },
+      { id: "settings", label: "Ouvrir les paramètres", keys: "parametres config settings reglages theme", run: () => openSettingsModal() },
+      { id: "integrations", label: "Gérer les intégrations API", keys: "integrations api cles services", run: () => openIntegrationsModal() },
+      { id: "health", label: "Vérifier tous les statuts (ping)", keys: "ping health statuts verifier refresh", run: () => api.refreshServicesHealth().then(() => toast("Vérification des statuts lancée")).catch((e) => toast(e.message)) },
+      { id: "kiosk", label: state.kioskMode ? "Quitter le mode Kiosque" : "Activer le mode Kiosque", keys: "kiosque kiosk plein ecran", run: () => setKioskMode(!state.kioskMode) },
+      { id: "theme", label: "Basculer thème clair / sombre", keys: "theme clair sombre dark light", run: () => $("btn-theme")?.click() },
+      ...state.tabs.map((t, i) => ({
+        id: "tab-" + t.id,
+        label: `Aller à l'onglet : ${t.name}`,
+        keys: `onglet tab ${t.name.toLowerCase()} ${i + 1}`,
+        run: () => {
+          state.activeTabId = t.id;
+          localStorage.setItem("dashdash_active_tab", t.id);
+          renderTabsBar();
+          renderGrid();
+        },
+      })),
+    ].filter((c) => !term || `${c.label} ${c.keys}`.toLowerCase().includes(term));
+
+    if (hint) {
+      hint.innerHTML = `
+        <div class="search-hint-bar">
+          <span><strong>Palette de commandes</strong> (${cmds.length})</span>
+          <span class="mono">Échap fermer</span>
+        </div>
+        <div class="search-res-list">
+          ${cmds.map((c) => `<button type="button" class="search-res-item" data-cmd-id="${c.id}" style="width:100%;text-align:left;background:transparent;"><span>${c.label}</span><span class="search-pill">Action</span></button>`).join("") || `<div class="muted" style="padding:6px 9px;">Aucune commande correspondante.</div>`}
+        </div>
+      `;
+      hint.querySelectorAll("[data-cmd-id]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const cmd = cmds.find((x) => x.id === btn.dataset.cmdId);
+          clearUnifiedSearch(true);
+          cmd?.run();
+        });
+      });
+      hint.classList.remove("hidden");
+    }
+    return;
+  }
+
   // Cas 1 : Préfixe rapide détecté (ex: "gh react", "w linux", "yt musique")
   const prefixMatch = detectSearchPrefix(q);
   if (prefixMatch) {
