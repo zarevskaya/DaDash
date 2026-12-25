@@ -664,13 +664,6 @@ body.kiosk-mode .edit-banner {
   min-height: 540px;
   padding-bottom: 240px;
 }
-.grid-bg-cell {
-  border-radius: 12px;
-  border: 1px dashed rgba(148, 163, 184, 0.14);
-  background: rgba(148, 163, 184, 0.025);
-  pointer-events: none;
-  z-index: 0;
-}
 
 /* Glass Card — backdrop-filter activé uniquement si l'utilisateur règle glass_blur > 0 */
 .glass-card {
@@ -2485,7 +2478,6 @@ body.readonly-mode .widget-controls [data-action="delete"] {
     grid-column: auto / span min(var(--col-span, 6), 6) !important;
     grid-row: auto / span var(--row-span, 3) !important;
   }
-  .grid-bg-cell { display: none; }
   .bm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 900px) {
@@ -2511,7 +2503,6 @@ body.readonly-mode .widget-controls [data-action="delete"] {
     height: auto;
     min-height: 76px;
   }
-  .grid-bg-cell { display: none; }
   .bm-grid { grid-template-columns: 1fr; }
   .catalog-grid { grid-template-columns: 1fr; }
   .preset-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

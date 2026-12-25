@@ -904,21 +904,6 @@ function renderGrid() {
 
   ensure2DLayout(visibleWidgets);
 
-  // En Mode Édition, affiche une trame visuelle libre (maxRow + 4 rangées vides en bas)
-  if (state.editMode) {
-    const maxRow = visibleWidgets.reduce((acc, w) => Math.max(acc, w.grid_y + w.row_span - 1), 1);
-    const guideRows = maxRow + 4;
-    for (let r = 1; r <= guideRows; r++) {
-      for (let c = 1; c <= 12; c++) {
-        const cell = document.createElement("div");
-        cell.className = "grid-bg-cell";
-        cell.style.gridColumn = `${c} / span 1`;
-        cell.style.gridRow = `${r} / span 1`;
-        grid.appendChild(cell);
-      }
-    }
-  }
-
   visibleWidgets.forEach((w) => {
     const meta = state.catalog.find((c) => c.type === w.type) || { icon: "layout-grid", name: w.type };
     const card = document.createElement("section");
