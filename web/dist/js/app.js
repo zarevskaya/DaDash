@@ -873,6 +873,387 @@ function mountWidgetPayload(widget, body, payload) {
   }
 }
 
+function getBentoSizes() {
+  try {
+    const parsed = JSON.parse(state.settings.bento_sizes || "{}");
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+async function setBentoBookmarkSize(bmId, size) {
+  const sizes = { ...getBentoSizes(), [bmId]: size };
+  state.settings.bento_sizes = JSON.stringify(sizes);
+  try {
+    await api.updateSettings({ bento_sizes: state.settings.bento_sizes });
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+function defaultWidgetBentoSize(w) {
+  if (w.config?.bento_size && ["S", "M", "L", "XL"].includes(w.config.bento_size)) {
+    return w.config.bento_size;
+  }
+  if (w.type === "clock") return "M";
+  if (w.type === "iframe") return "XL";
+  return "L";
+}
+
+function buildBentoSizeBar(curSize, onSize, onEdit, onDelete) {
+  const bar = document.createElement("div");
+  bar.className = "bento-edit-bar";
+  ["S", "M", "L", "XL"].forEach((sz) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = `bento-size-btn${curSize === sz ? " active" : ""}`;
+    b.textContent = sz;
+    b.title = `Format ${sz}`;
+    b.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      onSize(sz);
+    });
+    bar.appendChild(b);
+  });
+  if (onEdit) {
+    const eb = document.createElement("button");
+    eb.type = "button";
+    eb.className = "bento-mini-btn";
+    eb.title = "Modifier";
+    eb.innerHTML = iconSVG("edit", 11);
+    eb.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); onEdit(); });
+    bar.appendChild(eb);
+  }
+  if (onDelete) {
+    const db = document.createElement("button");
+    db.type = "button";
+    db.className = "bento-mini-btn danger";
+    db.title = "Supprimer";
+    db.innerHTML = iconSVG("trash", 11);
+    db.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); onDelete(); });
+    bar.appendChild(db);
+  }
+  return bar;
+}
+
+async function renderBentoGrid(grid, visibleWidgets) {
+  grid.classList.remove("editing-grid");
+  const board = document.createElement("div");
+  board.className = "bento-board";
+  grid.appendChild(board);
+
+  const bmWidgets = visibleWidgets.filter((w) => w.type === "bookmarks");
+  const otherWidgets = visibleWidgets.filter((w) => w.type !== "bookmarks");
+  const sizes = getBentoSizes();
+  let draggedBm = null;
+
+  // 1. Section Widgets (horloge, météo, stats, docker, uptime, etc.)
+  if (otherWidgets.length > 0) {
+    const sec = document.createElement("section");
+    sec.className = "bento-section";
+    sec.innerHTML = `
+      <div class="bento-section-head">
+        <span class="bento-section-title">Widgets</span>
+        <div class="bento-section-actions">
+          ${state.editMode ? `<button type="button" class="btn btn-ghost btn-sm" data-bento-add-widget>${iconSVG("plus", 13)} Widget</button>` : ""}
+        </div>
+      </div>
+      <div class="bento-grid"></div>
+    `;
+    sec.querySelector("[data-bento-add-widget]")?.addEventListener("click", openAddWidgetModal);
+    const wGrid = sec.querySelector(".bento-grid");
+
+    otherWidgets.forEach((w) => {
+      const meta = state.catalog.find((c) => c.type === w.type) || { icon: "layout-grid", name: w.type };
+      const curSize = defaultWidgetBentoSize(w);
+      const tile = document.createElement("div");
+      tile.className = `bento-tile bento-widget-tile widget-card size-${curSize}${state.editMode ? " bento-editing" : ""}`;
+      tile.dataset.widgetId = w.id;
+      tile.dataset.widgetType = w.type;
+      tile.dataset.widgetTitle = w.title;
+
+      tile.innerHTML = `
+        <div class="widget-header">
+          <div class="widget-title-group">
+            <div class="widget-title-icon">${iconSVG(meta.icon, 14)}</div>
+            <h2 class="widget-title">${w.title}</h2>
+          </div>
+          <div class="widget-controls">
+            <button class="widget-ctrl-btn" data-action="refresh" title="Rafraîchir">${iconSVG("refresh", 13)}</button>
+            <button class="widget-ctrl-btn" data-action="edit" title="Configurer">${iconSVG("edit", 13)}</button>
+          </div>
+        </div>
+        <div class="widget-body" data-body-for="${w.id}"><span class="muted">Chargement...</span></div>
+      `;
+
+      tile.querySelector('[data-action="refresh"]')?.addEventListener("click", () => refreshWidget(w.id, true));
+      tile.querySelector('[data-action="edit"]')?.addEventListener("click", () => openEditWidgetModal(w));
+
+      if (state.editMode) {
+        tile.appendChild(buildBentoSizeBar(
+          curSize,
+          async (nextSz) => {
+            w.config = { ...(w.config || {}), bento_size: nextSz };
+            tile.className = tile.className.replace(/\bsize-(S|M|L|XL)\b/, `size-${nextSz}`);
+            tile.querySelectorAll(".bento-size-btn").forEach((b) => b.classList.toggle("active", b.textContent === nextSz));
+            try {
+              await api.updateWidget(w.id, {
+                tab_id: w.tab_id || "tab-default",
+                title: w.title,
+                col_span: w.col_span || 4,
+                row_span: w.row_span || 3,
+                integration_id: w.integration_id || null,
+                config: w.config,
+              });
+            } catch (err) {
+              toast(err.message);
+            }
+          },
+          () => openEditWidgetModal(w),
+          async () => {
+            if (!confirm(`Supprimer le widget "${w.title}" ?`)) return;
+            await api.deleteWidget(w.id);
+            toast("Widget supprimé");
+            await loadDashboard();
+          }
+        ));
+      }
+
+      wGrid.appendChild(tile);
+      const bodyEl = tile.querySelector(`[data-body-for="${w.id}"]`);
+      if (bodyEl) {
+        if (w.type === "clock") {
+          mountWidgetPayload(w, bodyEl, { status: "ok", data: { tz: w.config?.custom_tz || w.config?.tz || "Europe/Paris" } });
+        } else if (w.type === "notes") {
+          mountWidgetPayload(w, bodyEl, { status: "ok", data: { content: w.config?.content || "" } });
+        } else if (state.payloadObjects?.has(w.id)) {
+          mountWidgetPayload(w, bodyEl, state.payloadObjects.get(w.id));
+        }
+      }
+      refreshWidget(w.id, false);
+    });
+    board.appendChild(sec);
+  }
+
+  // 2. Sections de favoris (1 catégorie = 1 section Bento fluide sans double cadre)
+  const bmPayloads = await Promise.all(
+    bmWidgets.map((w) => api.widgetData(w.id, false).then((p) => ({ w, p })).catch(() => ({ w, p: { data: { categories: [] } } })))
+  );
+
+  const allDots = new Map();
+  bmPayloads.forEach(({ w, p }) => {
+    const categories = p?.data?.categories || [];
+    categories.forEach((cat) => {
+      const sec = document.createElement("section");
+      sec.className = "bento-section bm-cat-section";
+      sec.dataset.catName = (cat.name || "").toLowerCase();
+      sec.dataset.catId = cat.id;
+
+      sec.innerHTML = `
+        <div class="bento-section-head">
+          <span class="bento-section-title">${cat.name}</span>
+          <div class="bento-section-actions">
+            ${state.editMode ? `
+              <button type="button" class="btn btn-ghost btn-sm" data-b-add-app>${iconSVG("plus", 13)} App</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-b-add-spacer title="Ajouter une case vide">${iconSVG("square", 11)} Vide</button>
+              <button type="button" class="widget-ctrl-btn" data-b-edit-cat title="Renommer">${iconSVG("edit", 13)}</button>
+              <button type="button" class="widget-ctrl-btn danger" data-b-del-cat title="Supprimer">${iconSVG("trash", 13)}</button>
+            ` : ""}
+          </div>
+        </div>
+        <div class="bento-grid"></div>
+      `;
+
+      const bGrid = sec.querySelector(".bento-grid");
+      sec.querySelector("[data-b-add-app]")?.addEventListener("click", () => openBookmarkModal(w.id, categories, { category_id: cat.id }));
+      sec.querySelector("[data-b-add-spacer]")?.addEventListener("click", async () => {
+        await api.createBookmark({ category_id: cat.id, name: "Espace", url: "spacer://blank", icon_override: "", ping_enabled: false });
+        renderGrid();
+      });
+      sec.querySelector("[data-b-edit-cat]")?.addEventListener("click", () => openCategoryModal(w.id, cat));
+      sec.querySelector("[data-b-del-cat]")?.addEventListener("click", async () => {
+        if (!confirm(`Supprimer la section "${cat.name}" et ses liens ?`)) return;
+        await api.deleteCategory(cat.id);
+        renderGrid();
+      });
+
+      const bindDropOnGrid = (el) => {
+        if (!state.editMode) return;
+        el.addEventListener("dragover", (e) => {
+          if (!draggedBm) return;
+          e.preventDefault();
+          el.classList.add("bento-drag-over");
+        });
+        el.addEventListener("dragleave", () => el.classList.remove("bento-drag-over"));
+        el.addEventListener("drop", async (e) => {
+          if (!draggedBm) return;
+          e.preventDefault();
+          e.stopPropagation();
+          el.classList.remove("bento-drag-over");
+          const movedId = draggedBm.id;
+          draggedBm = null;
+          const ids = Array.from(bGrid.querySelectorAll("[data-bm-id]")).map((x) => x.dataset.bmId).filter((id) => id && id !== movedId);
+          const targetId = el.dataset.bmId;
+          const idx = targetId ? ids.indexOf(targetId) : -1;
+          if (idx >= 0) ids.splice(idx, 0, movedId);
+          else ids.push(movedId);
+          await api.reorderBookmarks({ category_id: cat.id, order: ids });
+          renderGrid();
+        });
+      };
+
+      (cat.items || []).forEach((item) => {
+        const isSpacer = String(item.url || "").startsWith("spacer://");
+        const curSize = ["S", "M", "L", "XL"].includes(sizes[item.id]) ? sizes[item.id] : (isSpacer ? "S" : "M");
+        const tile = document.createElement("div");
+        tile.className = `bento-tile bm-card size-${curSize}${isSpacer ? " bento-spacer bm-spacer" : ""}${state.editMode ? " bento-editing" : ""}`;
+        tile.dataset.bmId = item.id;
+        tile.dataset.bmName = isSpacer ? "" : (item.name || "").toLowerCase();
+        tile.dataset.bmUrl = isSpacer ? "" : (item.url || "").toLowerCase();
+        tile.dataset.bmHref = isSpacer ? "" : (item.url || "");
+
+        if (state.editMode) {
+          tile.draggable = true;
+          tile.addEventListener("dragstart", (e) => {
+            if (e.target.closest("button")) { e.preventDefault(); return; }
+            draggedBm = { id: item.id };
+            tile.classList.add("bento-dragging");
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", item.id);
+          });
+          tile.addEventListener("dragend", () => {
+            draggedBm = null;
+            tile.classList.remove("bento-dragging");
+            document.querySelectorAll(".bento-drag-over").forEach((el) => el.classList.remove("bento-drag-over"));
+          });
+          bindDropOnGrid(tile);
+        }
+
+        if (isSpacer) {
+          if (state.editMode) {
+            tile.textContent = "Vide";
+            tile.appendChild(buildBentoSizeBar(
+              curSize,
+              async (nextSz) => {
+                tile.className = tile.className.replace(/\bsize-(S|M|L|XL)\b/, `size-${nextSz}`);
+                tile.querySelectorAll(".bento-size-btn").forEach((b) => b.classList.toggle("active", b.textContent === nextSz));
+                await setBentoBookmarkSize(item.id, nextSz);
+              },
+              null,
+              async () => { await api.deleteBookmark(item.id); renderGrid(); }
+            ));
+          }
+          bGrid.appendChild(tile);
+          return;
+        }
+
+        let host = item.url;
+        try { host = new URL(item.url).host; } catch {}
+        const iconURL = resolveAppIconURL(item.name, item.icon_override);
+        const link = document.createElement(state.editMode ? "div" : "a");
+        link.className = "bento-app";
+        link.title = `${item.name} — ${host}`;
+        if (!state.editMode) {
+          link.href = item.url;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+        }
+        link.innerHTML = `
+          <div class="bento-app-icon"><img src="${iconURL}" alt="${item.name}" loading="lazy" /></div>
+          <div class="bento-app-info">
+            <div class="bento-app-name">${item.name}</div>
+            <div class="bento-app-host">${host}</div>
+          </div>
+        `;
+        tile.appendChild(link);
+
+        if (item.ping_enabled && !state.editMode) {
+          const dot = document.createElement("span");
+          dot.className = "ping-dot";
+          dot.dataset.pingId = item.id;
+          dot.title = "Vérification...";
+          tile.appendChild(dot);
+          allDots.set(item.id, dot);
+        }
+
+        if (state.editMode) {
+          tile.appendChild(buildBentoSizeBar(
+            curSize,
+            async (nextSz) => {
+              tile.className = tile.className.replace(/\bsize-(S|M|L|XL)\b/, `size-${nextSz}`);
+              tile.querySelectorAll(".bento-size-btn").forEach((b) => b.classList.toggle("active", b.textContent === nextSz));
+              await setBentoBookmarkSize(item.id, nextSz);
+            },
+            () => openBookmarkModal(w.id, categories, item),
+            async () => { await api.deleteBookmark(item.id); renderGrid(); }
+          ));
+        }
+
+        bGrid.appendChild(tile);
+      });
+
+      bindDropOnGrid(bGrid);
+      board.appendChild(sec);
+    });
+  });
+
+  // 3. Barre de création rapide en mode Édition
+  if (state.editMode) {
+    const foot = document.createElement("div");
+    foot.className = "bento-footer-actions";
+    foot.innerHTML = `
+      <button type="button" class="btn btn-primary btn-sm" id="bento-new-section">${iconSVG("plus", 14)} Nouvelle section</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="bento-new-widget">${iconSVG("plus", 14)} Ajouter un widget</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="bento-check-health">${iconSVG("activity", 14)} Vérifier statuts</button>
+    `;
+    foot.querySelector("#bento-new-section").addEventListener("click", async () => {
+      let targetBM = bmWidgets[0];
+      if (!targetBM) {
+        const created = await api.createWidget({
+          tab_id: isTabsEnabled() ? state.activeTabId : (state.tabs[0]?.id || "tab-default"),
+          type: "bookmarks",
+          title: "Applications",
+          col_span: 12,
+        });
+        state.widgets = await api.listWidgets();
+        targetBM = state.widgets.find((x) => x.id === created.id) || state.widgets.find((x) => x.type === "bookmarks");
+      }
+      if (targetBM) openCategoryModal(targetBM.id);
+    });
+    foot.querySelector("#bento-new-widget").addEventListener("click", openAddWidgetModal);
+    foot.querySelector("#bento-check-health").addEventListener("click", async () => {
+      await api.refreshServicesHealth().catch(() => {});
+      toast("Vérification des statuts lancée");
+    });
+    board.appendChild(foot);
+  }
+
+  // 4. Polling léger instantané des pastilles de statut (/api/services/health)
+  if (allDots.size > 0) {
+    const applyHealth = (services = {}) => {
+      Object.entries(services).forEach(([id, st]) => {
+        const dot = allDots.get(id);
+        if (!dot || !st) return;
+        const isUp = st.status === "up";
+        dot.classList.remove("online", "offline");
+        dot.classList.add(isUp ? "online" : "offline");
+        dot.title = isUp
+          ? `En ligne · HTTP ${st.http_code || 200} · ${st.latency_ms} ms`
+          : `Hors ligne · ${st.error || "Injoignable"}`;
+      });
+    };
+    const poll = () => {
+      if (document.hidden) return;
+      api.servicesHealth().then((r) => applyHealth(r?.services)).catch(() => {});
+    };
+    poll();
+    const t = setInterval(poll, 30000);
+    state.refreshTimers.set("__bento_health__", t);
+  }
+}
+
 function renderGrid() {
   state.cleanups.forEach((fn) => fn());
   state.cleanups.clear();
@@ -890,6 +1271,11 @@ function renderGrid() {
   const visibleWidgets = isTabsEnabled()
     ? state.widgets.filter((w) => (w.tab_id || "tab-default") === state.activeTabId)
     : state.widgets;
+
+  if ((state.settings.layout_mode || "bento") === "bento") {
+    renderBentoGrid(grid, visibleWidgets);
+    return;
+  }
 
   if (visibleWidgets.length === 0) {
     grid.innerHTML = `
@@ -2370,6 +2756,13 @@ function openSettingsModal() {
           <input class="input" name="subtitle" value="${state.settings.subtitle || ""}" />
         </div>
       </div>
+      <div class="field">
+        <label>Mode de mise en page</label>
+        <select class="select" name="layout_mode">
+          <option value="bento" ${(state.settings.layout_mode || "bento") === "bento" ? "selected" : ""}>Bento fluide (S / M / L / XL — recommandé)</option>
+          <option value="classic" ${state.settings.layout_mode === "classic" ? "selected" : ""}>Grille classique (12 colonnes libres)</option>
+        </select>
+      </div>
       <div class="form-row">
         <div class="field" style="flex:1;">
           <label>Thème prêt à l'emploi</label>
@@ -3025,6 +3418,7 @@ function openSettingsModal() {
         alerts_token: fd.get("alerts_token") || "",
         alerts_chat_id: fd.get("alerts_chat_id") || "",
         theme_preset: fd.get("theme_preset") || "default",
+        layout_mode: fd.get("layout_mode") || "bento",
         card_radius: Number(fd.get("card_radius") ?? 18),
         card_opacity: Number(fd.get("card_opacity") ?? 92),
         custom_css: fd.get("custom_css") || "",

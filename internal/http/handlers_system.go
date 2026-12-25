@@ -107,6 +107,8 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		AlertsWebhookURL      *string `json:"alerts_webhook_url"`
 		AlertsToken           *string `json:"alerts_token"`
 		AlertsChatID          *string `json:"alerts_chat_id"`
+		LayoutMode            *string `json:"layout_mode"`
+		BentoSizes            *string `json:"bento_sizes"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "JSON invalide")
@@ -261,6 +263,12 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.AlertsChatID != nil {
 		_ = s.store.SetSetting("alerts_chat_id", strings.TrimSpace(*body.AlertsChatID))
+	}
+	if body.LayoutMode != nil && (*body.LayoutMode == "bento" || *body.LayoutMode == "classic") {
+		_ = s.store.SetSetting("layout_mode", *body.LayoutMode)
+	}
+	if body.BentoSizes != nil {
+		_ = s.store.SetSetting("bento_sizes", strings.TrimSpace(*body.BentoSizes))
 	}
 
 	if body.NewPassword != nil && strings.TrimSpace(*body.NewPassword) != "" {
@@ -538,6 +546,7 @@ func (s *Server) handleImportConfig(w http.ResponseWriter, r *http.Request) {
 		"infobar_enabled": true, "infobar_config": true,
 		"search_engine": true, "search_custom_url": true, "search_prefixes": true,
 		"custom_css": true, "card_radius": true, "card_opacity": true, "theme_preset": true, "readonly_mode": true,
+		"layout_mode": true, "bento_sizes": true,
 	}
 	for k, v := range in.Settings {
 		if allowedSettings[k] {
