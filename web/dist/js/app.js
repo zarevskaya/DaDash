@@ -1370,7 +1370,7 @@ function openEditWidgetModal(widget) {
       <div class="field" style="flex:1;">
         <label>Largeur (sur 12 colonnes)</label>
         <select class="select" name="col_span">
-          ${(minColsForWidget(widget) === 1 ? [1, 2, 3, 4, 6, 8, 12] : [2, 3, 4, 6, 8, 12]).map((n) => `<option value="${n}" ${widget.col_span === n ? "selected" : ""}>${n} colonne${n > 1 ? "s" : ""}</option>`).join("")}
+          ${Array.from({ length: 13 - minColsForWidget(widget) }, (_, i) => i + minColsForWidget(widget)).map((n) => `<option value="${n}" ${Number(widget.col_span) === n ? "selected" : ""}>${n} colonne${n > 1 ? "s" : ""}</option>`).join("")}
         </select>
       </div>
       <div class="field" style="flex:1;">
