@@ -3024,7 +3024,117 @@ body.readonly-mode .widget-controls [data-action="delete"] {
   z-index: 12;
 }
 
-/* Section title strip (optional frameless label placed anywhere on the grid) */
+/* Category window with top-left folder tab (contains its own freeform 2D grid) */
+.canvas-tile.canvas-category-tile {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  overflow: visible;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  container-type: normal;
+}
+.canvas-tile.canvas-category-tile.canvas-editing {
+  border: none;
+}
+.canvas-cat-tab-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+  min-height: 28px;
+  position: relative;
+  z-index: 2;
+}
+.canvas-cat-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 5px 14px 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-bottom: none;
+  border-radius: 11px 11px 0 0;
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: -1px;
+  position: relative;
+  z-index: 2;
+}
+[data-glass="on"] .canvas-cat-tab {
+  backdrop-filter: blur(var(--glass-blur, 12px));
+  -webkit-backdrop-filter: blur(var(--glass-blur, 12px));
+}
+.canvas-tile.canvas-category-tile.canvas-editing .canvas-cat-tab {
+  border-style: dashed;
+  border-bottom-style: none;
+  border-color: rgba(99, 102, 241, 0.55);
+}
+.canvas-cat-panel {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0 var(--radius-lg) var(--radius-lg) var(--radius-lg);
+  box-shadow: var(--shadow);
+  padding: 10px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+[data-glass="on"] .canvas-cat-panel {
+  backdrop-filter: blur(var(--glass-blur, 12px));
+  -webkit-backdrop-filter: blur(var(--glass-blur, 12px));
+}
+.canvas-tile.canvas-category-tile.canvas-editing .canvas-cat-panel {
+  border-style: dashed;
+  border-color: rgba(99, 102, 241, 0.55);
+}
+.canvas-cat-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--cat-cols, 6), minmax(0, 1fr));
+  grid-auto-rows: 68px;
+  gap: 10px;
+  position: relative;
+  min-height: 68px;
+}
+.canvas-cat-grid.canvas-editing {
+  padding-bottom: 44px;
+}
+.canvas-cat-empty {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 54px;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+.canvas-cat-tab-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  margin-bottom: 3px;
+  border-radius: 8px;
+  background: var(--surface-solid);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32);
+}
+
+/* Section title strip (legacy helper kept for compatibility) */
 .canvas-tile.canvas-section-label {
   background: transparent;
   border-color: transparent;
@@ -3199,7 +3309,14 @@ body.readonly-mode .widget-controls [data-action="delete"] {
     grid-column: auto / span min(var(--cw, 2), 2) !important;
     grid-row: auto / span var(--ch, 1) !important;
   }
-  .canvas-tile.canvas-section-label {
+  .canvas-tile.canvas-section-label,
+  .canvas-tile.canvas-category-tile {
     grid-column: 1 / -1 !important;
+  }
+  .canvas-cat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  .canvas-cat-grid .canvas-tile {
+    grid-column: auto / span min(var(--cw, 2), 2) !important;
   }
 }

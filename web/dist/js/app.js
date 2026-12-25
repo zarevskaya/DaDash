@@ -966,11 +966,12 @@ function canvasRectsOverlap(a, b) {
   );
 }
 
-function findFreeCanvasSlot(placed, w, h, startY = 1) {
-  const cw = Math.max(1, Math.min(12, w));
+function findFreeCanvasSlot(placed, w, h, startY = 1, maxCols = 12) {
+  const cols = Math.max(1, maxCols);
+  const cw = Math.max(1, Math.min(cols, w));
   const ch = Math.max(1, Math.min(12, h));
   for (let y = Math.max(1, startY); y < 500; y++) {
-    for (let x = 1; x <= 13 - cw; x++) {
+    for (let x = 1; x <= cols + 1 - cw; x++) {
       const candidate = { x, y, w: cw, h: ch };
       if (!placed.some((p) => canvasRectsOverlap(candidate, p))) {
         return candidate;
@@ -999,11 +1000,145 @@ function buildCornerResizeHandle() {
   return h;
 }
 
-function applyCanvasTileRect(el, rect) {
-  el.style.setProperty("--cx", String(rect.x));
-  el.style.setProperty("--cy", String(rect.y));
-  el.style.setProperty("--cw", String(rect.w));
-  el.style.setProperty("--ch", String(rect.h));
+function applyCanvasTileRect(el, rect, maxCols = 12) {
+  const cols = Math.max(1, maxCols);
+  const cw = Math.max(1, Math.min(cols, rect.w));
+  const cx = Math.max(1, Math.min(cols + 1 - cw, rect.x));
+  el.style.setProperty("--cx", String(cx));
+  el.style.setProperty("--cy", String(Math.max(1, rect.y)));
+  el.style.setProperty("--cw", String(cw));
+  el.style.setProperty("--ch", String(Math.max(1, rect.h)));
+}
+
+function makeCanvasMetricsGetter(containerEl, getCols) {
+  return () => {
+    const cols = Math.max(1, typeof getCols === "function" ? getCols() : getCols);
+    const cs = getComputedStyle(containerEl);
+    const gap = parseFloat(cs.columnGap || cs.gap || "10") || 10;
+    const rowH = parseFloat(cs.gridAutoRows || "78") || 78;
+    const width = containerEl.getBoundingClientRect().width;
+    const colW = Math.max(24, (width - gap * (cols - 1)) / cols);
+    return { colW, rowH, gap, cols };
+  };
+}
+
+function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, onLiveResize) {
+  if (!state.editMode) return;
+
+  // 1. Move libre par glisser-déposer (sans auto-compaction : vrais espaces vides possibles)
+  tile.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    if (e.target.closest("button, a, input, select, textarea, .canvas-resize-se")) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const { colW, rowH, gap, cols } = getMetrics();
+    const stepX = colW + gap;
+    const stepY = rowH + gap;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const cw = Math.max(1, Math.min(cols, it.rect.w));
+    const orig = { ...it.rect, x: Math.max(1, Math.min(cols + 1 - cw, it.rect.x)), w: cw };
+    let target = { ...orig };
+    let moved = false;
+
+    const ghost = document.createElement("div");
+    ghost.className = "canvas-drop-ghost";
+    applyCanvasTileRect(ghost, target, cols);
+    ghost.textContent = `Col ${target.x} · Lig ${target.y} (${target.w}×${target.h})`;
+
+    const onMove = (ev) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) < 5) return;
+      if (!moved) {
+        moved = true;
+        tile.classList.add("canvas-dragging");
+        containerEl.appendChild(ghost);
+      }
+      tile.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+      const nx = Math.max(1, Math.min(cols + 1 - orig.w, Math.round(orig.x + dx / stepX)));
+      const ny = Math.max(1, Math.round(orig.y + dy / stepY));
+      if (nx !== target.x || ny !== target.y) {
+        target = { x: nx, y: ny, w: orig.w, h: orig.h };
+        applyCanvasTileRect(ghost, target, cols);
+        ghost.textContent = `Col ${target.x} · Lig ${target.y} (${target.w}×${target.h})`;
+      }
+    };
+
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      tile.style.transform = "";
+      tile.classList.remove("canvas-dragging");
+      ghost.remove();
+      if (moved && (target.x !== orig.x || target.y !== orig.y)) {
+        it.rect = target;
+        applyCanvasTileRect(tile, target, cols);
+        onSave(target);
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  });
+
+  // 2. Resize unique par le coin bas-droit
+  const handle = buildCornerResizeHandle();
+  handle.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const { colW, rowH, gap, cols } = getMetrics();
+    const stepX = colW + gap;
+    const stepY = rowH + gap;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const cw = Math.max(1, Math.min(cols, it.rect.w));
+    const orig = { ...it.rect, x: Math.max(1, Math.min(cols + 1 - cw, it.rect.x)), w: cw };
+    let target = { ...orig };
+
+    tile.classList.add("canvas-resizing");
+    const badge = document.createElement("div");
+    badge.className = "canvas-resize-badge";
+    badge.textContent = `${target.w}×${target.h}`;
+    tile.appendChild(badge);
+
+    const onMove = (ev) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      const nw = Math.max(1, Math.min(cols + 1 - orig.x, Math.round(orig.w + dx / stepX)));
+      const nh = Math.max(1, Math.min(12, Math.round(orig.h + dy / stepY)));
+      if (nw !== target.w || nh !== target.h) {
+        target = { x: orig.x, y: orig.y, w: nw, h: nh };
+        applyCanvasTileRect(tile, target, cols);
+        badge.textContent = `${target.w}×${target.h}`;
+        if (onLiveResize) onLiveResize(target);
+      }
+    };
+
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      tile.classList.remove("canvas-resizing");
+      badge.remove();
+      if (target.w !== orig.w || target.h !== orig.h) {
+        it.rect = target;
+        applyCanvasTileRect(tile, target, cols);
+        if (onLiveResize) onLiveResize(target);
+        onSave(target);
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  });
+  tile.appendChild(handle);
 }
 
 async function renderCanvasGrid(grid, visibleWidgets) {
@@ -1025,7 +1160,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     bar.innerHTML = `
       <button type="button" class="btn btn-primary btn-sm" id="canvas-add-app">${iconSVG("plus", 14)} App</button>
       <button type="button" class="btn btn-ghost btn-sm" id="canvas-add-widget">${iconSVG("plus", 14)} Widget</button>
-      <button type="button" class="btn btn-ghost btn-sm" id="canvas-add-section">${iconSVG("plus", 14)} Section</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="canvas-add-section">${iconSVG("plus", 14)} Catégorie</button>
       <button type="button" class="btn btn-ghost btn-sm" id="canvas-check-health">${iconSVG("activity", 14)} Vérifier statuts</button>
       <span class="muted" style="font-size:0.78rem;margin-left:auto;">Glissez librement · Redimensionnez via le coin bas-droit</span>
     `;
@@ -1070,7 +1205,8 @@ async function renderCanvasGrid(grid, visibleWidgets) {
   canvas.className = `canvas-grid${state.editMode ? " canvas-editing" : ""}`;
   grid.appendChild(canvas);
 
-  // Construire la liste unifiée des tuiles visibles (widgets + titres de section + apps)
+  // Construire la liste des tuiles de niveau supérieur :
+  // widgets (w:<id>) + fenêtres de catégorie avec onglet haut-gauche (c:<catId>)
   const items = [];
   otherWidgets.forEach((w) => {
     items.push({ key: `w:${w.id}`, kind: "widget", widget: w, def: defaultCanvasSizeForWidget(w) });
@@ -1078,10 +1214,19 @@ async function renderCanvasGrid(grid, visibleWidgets) {
   bmPayloads.forEach(({ w, p }) => {
     const categories = p?.data?.categories || [];
     categories.forEach((cat) => {
-      items.push({ key: `t:${cat.id}`, kind: "section", widget: w, category: cat, def: { w: 12, h: 1 } });
-      (cat.items || []).forEach((item) => {
-        if (String(item.url || "").startsWith("spacer://")) return; // Les vrais espaces sont natifs dans le canvas
-        items.push({ key: `b:${item.id}`, kind: "app", widget: w, categories, category: cat, bookmark: item, def: { w: 2, h: 1 } });
+      const appItems = (cat.items || []).filter((item) => !String(item.url || "").startsWith("spacer://"));
+      const defW = appItems.length > 3 ? 12 : 6;
+      const perRow = Math.max(1, Math.floor(defW / 2));
+      const rowsNeeded = Math.max(1, Math.ceil(appItems.length / perRow));
+      const defH = Math.max(2, Math.min(8, rowsNeeded + 1));
+      items.push({
+        key: `c:${cat.id}`,
+        kind: "category",
+        widget: w,
+        categories,
+        category: cat,
+        appItems,
+        def: { w: defW, h: defH },
       });
     });
   });
@@ -1091,7 +1236,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     empty.className = "glass-card widget-card";
     empty.style.cssText = "grid-column:1 / -1;text-align:center;padding:42px;";
     empty.innerHTML = `
-      <p class="muted" style="margin-bottom:14px;">${isTabsEnabled() ? "Cet onglet est vide. Ajoutez une application ou un widget." : "Votre dashboard est vide. Ajoutez votre première application ou widget."}</p>
+      <p class="muted" style="margin-bottom:14px;">${isTabsEnabled() ? "Cet onglet est vide. Ajoutez une catégorie ou un widget." : "Votre dashboard est vide. Ajoutez votre première catégorie ou widget."}</p>
       <button id="canvas-empty-add" class="btn btn-primary" style="margin:0 auto;">Ajouter un widget</button>
     `;
     canvas.appendChild(empty);
@@ -1122,150 +1267,20 @@ async function renderCanvasGrid(grid, visibleWidgets) {
 
   items.forEach((it) => {
     if (it.rect) return;
-    const slot = findFreeCanvasSlot(placed, it.def.w, it.def.h);
+    const slot = findFreeCanvasSlot(placed, it.def.w, it.def.h, 1, 12);
     it.rect = slot;
     layout[it.key] = slot;
     placed.push(slot);
     dirty = true;
   });
 
-  if (dirty) {
-    saveCanvasLayout(layout);
-  }
-
-  // Calcul métrique de la grille (colonnes, lignes, gap) pour drag & resize fluide
-  const getGridMetrics = () => {
-    const cs = getComputedStyle(canvas);
-    const gap = parseFloat(cs.columnGap || cs.gap || "12") || 12;
-    const rowH = parseFloat(cs.gridAutoRows || "78") || 78;
-    const width = canvas.getBoundingClientRect().width;
-    const colW = Math.max(24, (width - gap * 11) / 12);
-    return { colW, rowH, gap };
-  };
-
-  // Drag-to-move et Resize coin bas-droit en mode Édition (zéro auto-compaction : trous libres)
-  const attachCanvasInteractions = (tile, it) => {
-    if (!state.editMode) return;
-
-    // 1. Move libre par glisser-déposer
-    tile.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0) return;
-      if (e.target.closest("button, a, input, select, textarea, .canvas-resize-se")) return;
-      e.preventDefault();
-
-      const { colW, rowH, gap } = getGridMetrics();
-      const stepX = colW + gap;
-      const stepY = rowH + gap;
-      const startX = e.clientX;
-      const startY = e.clientY;
-      const orig = { ...it.rect };
-      let target = { ...orig };
-      let moved = false;
-
-      const ghost = document.createElement("div");
-      ghost.className = "canvas-drop-ghost";
-      applyCanvasTileRect(ghost, target);
-      ghost.textContent = `Col ${target.x} · Lig ${target.y} (${target.w}×${target.h})`;
-
-      const onMove = (ev) => {
-        const dx = ev.clientX - startX;
-        const dy = ev.clientY - startY;
-        if (!moved && Math.hypot(dx, dy) < 5) return;
-        if (!moved) {
-          moved = true;
-          tile.classList.add("canvas-dragging");
-          canvas.appendChild(ghost);
-        }
-        tile.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
-        const nx = Math.max(1, Math.min(13 - orig.w, Math.round(orig.x + dx / stepX)));
-        const ny = Math.max(1, Math.round(orig.y + dy / stepY));
-        if (nx !== target.x || ny !== target.y) {
-          target = { x: nx, y: ny, w: orig.w, h: orig.h };
-          applyCanvasTileRect(ghost, target);
-          ghost.textContent = `Col ${target.x} · Lig ${target.y} (${target.w}×${target.h})`;
-        }
-      };
-
-      const onUp = () => {
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-        window.removeEventListener("pointercancel", onUp);
-        tile.style.transform = "";
-        tile.classList.remove("canvas-dragging");
-        ghost.remove();
-        if (moved && (target.x !== orig.x || target.y !== orig.y)) {
-          it.rect = target;
-          layout[it.key] = target;
-          applyCanvasTileRect(tile, target);
-          saveCanvasLayout(layout);
-        }
-      };
-
-      window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", onUp);
-      window.addEventListener("pointercancel", onUp);
-    });
-
-    // 2. Resize unique par le coin bas-droit
-    const handle = buildCornerResizeHandle();
-    handle.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0) return;
-      e.preventDefault();
-      e.stopPropagation();
-
-      const { colW, rowH, gap } = getGridMetrics();
-      const stepX = colW + gap;
-      const stepY = rowH + gap;
-      const startX = e.clientX;
-      const startY = e.clientY;
-      const orig = { ...it.rect };
-      let target = { ...orig };
-
-      tile.classList.add("canvas-resizing");
-      const badge = document.createElement("div");
-      badge.className = "canvas-resize-badge";
-      badge.textContent = `${target.w}×${target.h}`;
-      tile.appendChild(badge);
-
-      const onMove = (ev) => {
-        const dx = ev.clientX - startX;
-        const dy = ev.clientY - startY;
-        const nw = Math.max(1, Math.min(13 - orig.x, Math.round(orig.w + dx / stepX)));
-        const nh = Math.max(1, Math.min(12, Math.round(orig.h + dy / stepY)));
-        if (nw !== target.w || nh !== target.h) {
-          target = { x: orig.x, y: orig.y, w: nw, h: nh };
-          applyCanvasTileRect(tile, target);
-          badge.textContent = `${target.w}×${target.h}`;
-        }
-      };
-
-      const onUp = () => {
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-        window.removeEventListener("pointercancel", onUp);
-        tile.classList.remove("canvas-resizing");
-        badge.remove();
-        if (target.w !== orig.w || target.h !== orig.h) {
-          it.rect = target;
-          layout[it.key] = target;
-          applyCanvasTileRect(tile, target);
-          saveCanvasLayout(layout);
-        }
-      };
-
-      window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", onUp);
-      window.addEventListener("pointercancel", onUp);
-    });
-    tile.appendChild(handle);
-  };
-
-  // Rendu de chaque tuile
+  const getOuterMetrics = makeCanvasMetricsGetter(canvas, 12);
   const allDots = new Map();
+
   items.forEach((it) => {
     const tile = document.createElement("div");
     tile.className = `canvas-tile${state.editMode ? " canvas-editing" : ""}`;
-    applyCanvasTileRect(tile, it.rect);
+    applyCanvasTileRect(tile, it.rect, 12);
 
     if (it.kind === "widget") {
       const w = it.widget;
@@ -1311,7 +1326,10 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         await loadDashboard();
       });
 
-      attachCanvasInteractions(tile, it);
+      attachFreeformInteractions(canvas, tile, it, getOuterMetrics, (rect) => {
+        layout[it.key] = rect;
+        saveCanvasLayout(layout);
+      });
       canvas.appendChild(tile);
 
       const bodyEl = tile.querySelector(`[data-body-for="${w.id}"]`);
@@ -1328,101 +1346,188 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       return;
     }
 
-    if (it.kind === "section") {
-      const cat = it.category;
-      tile.classList.add("canvas-section-label");
-      tile.dataset.catId = cat.id;
-      tile.dataset.catName = (cat.name || "").toLowerCase();
-      tile.innerHTML = `<span class="canvas-section-text">${cat.name}</span>`;
+    // kind === "category" : fenêtre avec onglet en haut à gauche + grille libre 2D interne
+    const cat = it.category;
+    tile.classList.add("canvas-category-tile", "bm-cat-section");
+    tile.dataset.catId = cat.id;
+    tile.dataset.catName = (cat.name || "").toLowerCase();
+
+    const tabRow = document.createElement("div");
+    tabRow.className = "canvas-cat-tab-row";
+    const tabEl = document.createElement("div");
+    tabEl.className = "canvas-cat-tab";
+    tabEl.textContent = cat.name || "Catégorie";
+    tabRow.appendChild(tabEl);
+
+    if (state.editMode) {
+      const actions = document.createElement("div");
+      actions.className = "canvas-cat-tab-actions";
+      actions.innerHTML = `
+        <button type="button" class="widget-ctrl-btn" data-cat-add-app title="Ajouter une app dans cette catégorie">${iconSVG("plus", 12)}</button>
+        <button type="button" class="widget-ctrl-btn" data-cat-edit title="Renommer">${iconSVG("edit", 12)}</button>
+        <button type="button" class="widget-ctrl-btn danger" data-cat-del title="Supprimer">${iconSVG("trash", 12)}</button>
+      `;
+      actions.querySelector("[data-cat-add-app]").addEventListener("click", (e) => {
+        e.stopPropagation();
+        openBookmarkModal(it.widget.id, it.categories, { category_id: cat.id });
+      });
+      actions.querySelector("[data-cat-edit]").addEventListener("click", (e) => {
+        e.stopPropagation();
+        openCategoryModal(it.widget.id, cat);
+      });
+      actions.querySelector("[data-cat-del]").addEventListener("click", async (e) => {
+        e.stopPropagation();
+        if (!confirm(`Supprimer la catégorie "${cat.name}" et ses liens ?`)) return;
+        await api.deleteCategory(cat.id);
+        renderGrid();
+      });
+      tabRow.appendChild(actions);
+    }
+
+    const panel = document.createElement("div");
+    panel.className = "canvas-cat-panel";
+    const innerGrid = document.createElement("div");
+    innerGrid.className = `canvas-cat-grid${state.editMode ? " canvas-editing" : ""}`;
+    const getCatCols = () => Math.max(1, it.rect.w);
+    innerGrid.style.setProperty("--cat-cols", String(getCatCols()));
+    panel.appendChild(innerGrid);
+
+    tile.appendChild(tabRow);
+    tile.appendChild(panel);
+
+    // Placer les icônes à l'intérieur de la catégorie (même grille libre 2D + coin bas-droit)
+    const appEntries = it.appItems.map((bm) => ({
+      key: `b:${bm.id}`,
+      bookmark: bm,
+      def: { w: Math.min(2, getCatCols()), h: 1 },
+    }));
+    const catPlaced = [];
+    const childRefs = [];
+
+    appEntries.forEach((ae) => {
+      const r = layout[ae.key];
+      if (r && Number.isFinite(Number(r.x)) && Number.isFinite(Number(r.y)) && Number.isFinite(Number(r.w)) && Number.isFinite(Number(r.h))) {
+        ae.rect = {
+          x: Math.max(1, Math.round(Number(r.x))),
+          y: Math.max(1, Math.round(Number(r.y))),
+          w: Math.max(1, Math.min(12, Math.round(Number(r.w)))),
+          h: Math.max(1, Math.min(12, Math.round(Number(r.h)))),
+        };
+        catPlaced.push({
+          ...ae.rect,
+          w: Math.min(getCatCols(), ae.rect.w),
+          x: Math.max(1, Math.min(getCatCols() + 1 - Math.min(getCatCols(), ae.rect.w), ae.rect.x)),
+        });
+      }
+    });
+
+    appEntries.forEach((ae) => {
+      if (ae.rect) return;
+      const slot = findFreeCanvasSlot(catPlaced, ae.def.w, ae.def.h, 1, getCatCols());
+      ae.rect = slot;
+      layout[ae.key] = slot;
+      catPlaced.push(slot);
+      dirty = true;
+    });
+
+    const getInnerMetrics = makeCanvasMetricsGetter(innerGrid, getCatCols);
+
+    if (appEntries.length === 0) {
+      const emptyCat = document.createElement("div");
+      emptyCat.className = "canvas-cat-empty";
+      emptyCat.textContent = state.editMode ? "Cliquez sur + dans l'onglet pour ajouter une app" : "Aucune application";
+      innerGrid.appendChild(emptyCat);
+    }
+
+    appEntries.forEach((ae) => {
+      const item = ae.bookmark;
+      const appTile = document.createElement("div");
+      appTile.className = `canvas-tile bm-card${state.editMode ? " canvas-editing" : ""}`;
+      applyCanvasTileRect(appTile, ae.rect, getCatCols());
+      appTile.dataset.bmId = item.id;
+      appTile.dataset.bmName = (item.name || "").toLowerCase();
+      appTile.dataset.bmUrl = (item.url || "").toLowerCase();
+      appTile.dataset.bmHref = item.url || "";
+
+      let host = item.url;
+      try { host = new URL(item.url).host; } catch {}
+      const iconURL = resolveAppIconURL(item.name, item.icon_override);
+      const link = document.createElement(state.editMode ? "div" : "a");
+      link.className = "canvas-app";
+      link.title = `${item.name} — ${host}`;
+      if (!state.editMode) {
+        link.href = item.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+      }
+      link.innerHTML = `
+        <div class="canvas-app-icon"><img src="${iconURL}" alt="${item.name}" loading="lazy" /></div>
+        <div class="canvas-app-info">
+          <div class="canvas-app-name">${item.name}</div>
+          <div class="canvas-app-host">${host}</div>
+        </div>
+      `;
+      appTile.appendChild(link);
+
+      if (item.ping_enabled && !state.editMode) {
+        const dot = document.createElement("span");
+        dot.className = "ping-dot";
+        dot.dataset.pingId = item.id;
+        dot.title = "Vérification...";
+        appTile.appendChild(dot);
+        allDots.set(item.id, dot);
+      }
+
       if (state.editMode) {
         const actions = document.createElement("div");
         actions.className = "canvas-tile-actions";
         actions.innerHTML = `
-          <button type="button" class="widget-ctrl-btn" data-sec-add-app title="Ajouter une app dans cette section">${iconSVG("plus", 12)}</button>
-          <button type="button" class="widget-ctrl-btn" data-sec-edit title="Renommer">${iconSVG("edit", 12)}</button>
-          <button type="button" class="widget-ctrl-btn danger" data-sec-del title="Supprimer">${iconSVG("trash", 12)}</button>
+          <button type="button" class="widget-ctrl-btn" data-app-edit title="Modifier">${iconSVG("edit", 12)}</button>
+          <button type="button" class="widget-ctrl-btn danger" data-app-del title="Supprimer">${iconSVG("trash", 12)}</button>
         `;
-        actions.querySelector("[data-sec-add-app]").addEventListener("click", (e) => {
+        actions.querySelector("[data-app-edit]").addEventListener("click", (e) => {
           e.stopPropagation();
-          const payload = bmPayloads.find((x) => x.w.id === it.widget.id)?.p;
-          openBookmarkModal(it.widget.id, payload?.data?.categories || [], { category_id: cat.id });
+          openBookmarkModal(it.widget.id, it.categories, item);
         });
-        actions.querySelector("[data-sec-edit]").addEventListener("click", (e) => {
+        actions.querySelector("[data-app-del]").addEventListener("click", async (e) => {
           e.stopPropagation();
-          openCategoryModal(it.widget.id, cat);
-        });
-        actions.querySelector("[data-sec-del]").addEventListener("click", async (e) => {
-          e.stopPropagation();
-          if (!confirm(`Supprimer la section "${cat.name}" et ses liens ?`)) return;
-          await api.deleteCategory(cat.id);
+          await api.deleteBookmark(item.id);
           renderGrid();
         });
-        tile.appendChild(actions);
+        appTile.appendChild(actions);
       }
-      attachCanvasInteractions(tile, it);
-      canvas.appendChild(tile);
-      return;
-    }
 
-    // kind === "app"
-    const item = it.bookmark;
-    tile.classList.add("bm-card");
-    tile.dataset.bmId = item.id;
-    tile.dataset.bmName = (item.name || "").toLowerCase();
-    tile.dataset.bmUrl = (item.url || "").toLowerCase();
-    tile.dataset.bmHref = item.url || "";
-
-    let host = item.url;
-    try { host = new URL(item.url).host; } catch {}
-    const iconURL = resolveAppIconURL(item.name, item.icon_override);
-    const link = document.createElement(state.editMode ? "div" : "a");
-    link.className = "canvas-app";
-    link.title = `${item.name} — ${host}`;
-    if (!state.editMode) {
-      link.href = item.url;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-    }
-    link.innerHTML = `
-      <div class="canvas-app-icon"><img src="${iconURL}" alt="${item.name}" loading="lazy" /></div>
-      <div class="canvas-app-info">
-        <div class="canvas-app-name">${item.name}</div>
-        <div class="canvas-app-host">${host}</div>
-      </div>
-    `;
-    tile.appendChild(link);
-
-    if (item.ping_enabled && !state.editMode) {
-      const dot = document.createElement("span");
-      dot.className = "ping-dot";
-      dot.dataset.pingId = item.id;
-      dot.title = "Vérification...";
-      tile.appendChild(dot);
-      allDots.set(item.id, dot);
-    }
-
-    if (state.editMode) {
-      const actions = document.createElement("div");
-      actions.className = "canvas-tile-actions";
-      actions.innerHTML = `
-        <button type="button" class="widget-ctrl-btn" data-app-edit title="Modifier">${iconSVG("edit", 12)}</button>
-        <button type="button" class="widget-ctrl-btn danger" data-app-del title="Supprimer">${iconSVG("trash", 12)}</button>
-      `;
-      actions.querySelector("[data-app-edit]").addEventListener("click", (e) => {
-        e.stopPropagation();
-        openBookmarkModal(it.widget.id, it.categories, item);
+      attachFreeformInteractions(innerGrid, appTile, ae, getInnerMetrics, (rect) => {
+        layout[ae.key] = rect;
+        saveCanvasLayout(layout);
       });
-      actions.querySelector("[data-app-del]").addEventListener("click", async (e) => {
-        e.stopPropagation();
-        await api.deleteBookmark(item.id);
-        renderGrid();
-      });
-      tile.appendChild(actions);
-    }
+      innerGrid.appendChild(appTile);
+      childRefs.push({ el: appTile, ae });
+    });
 
-    attachCanvasInteractions(tile, it);
+    // Quand on redimensionne la fenêtre de catégorie, adapter en direct le nombre de colonnes internes
+    attachFreeformInteractions(
+      canvas,
+      tile,
+      it,
+      getOuterMetrics,
+      (rect) => {
+        layout[it.key] = rect;
+        saveCanvasLayout(layout);
+      },
+      (rect) => {
+        const nextCols = Math.max(1, rect.w);
+        innerGrid.style.setProperty("--cat-cols", String(nextCols));
+        childRefs.forEach(({ el, ae }) => applyCanvasTileRect(el, ae.rect, nextCols));
+      }
+    );
+
     canvas.appendChild(tile);
   });
+
+  if (dirty) {
+    saveCanvasLayout(layout);
+  }
 
   // Polling léger des pastilles de statut (/api/services/health)
   if (allDots.size > 0) {
