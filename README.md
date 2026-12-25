@@ -5,8 +5,8 @@
 <h1 align="center">DaDash</h1>
 
 <p align="center">
-  <strong>Tableau de bord homelab ultra-léger, rapide et auto-hébergé en Go.</strong><br />
-  Binaire statique avec frontend embarqué, SQLite, healthchecks asynchrones, 50+ presets d'intégrations API, alertes, SSO & PWA.
+  <strong>Un tableau de bord simple et rapide pour regrouper vos services auto-hébergés.</strong><br />
+  Tout tient dans un seul conteneur Docker : raccourcis, widgets modulaires, suivi de disponibilité, alertes et 50+ intégrations prêtes à l'emploi.
 </p>
 
 ---
