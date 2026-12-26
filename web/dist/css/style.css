@@ -199,6 +199,21 @@
   padding: 0;
 }
 
+/* --surface est résolue à l'endroit où elle est déclarée : on la recalcule sur chaque carte
+   pour que une transparence propre à un widget ou une catégorie (--card-opacity locale) soit prise en compte */
+.glass-card,
+.widget-card,
+.canvas-tile {
+  --surface: rgba(var(--surface-rgb), var(--card-opacity, 0.90));
+  --surface-hover: rgba(var(--surface-hover-rgb), min(1, calc(var(--card-opacity, 0.90) + 0.05)));
+}
+[data-theme="light"] .glass-card,
+[data-theme="light"] .widget-card,
+[data-theme="light"] .canvas-tile {
+  --surface: rgba(var(--surface-rgb), var(--card-opacity, 0.92));
+  --surface-hover: rgba(var(--surface-hover-rgb), min(1, calc(var(--card-opacity, 0.92) + 0.06)));
+}
+
 html, body {
   min-height: 100%;
   font-family: var(--font-sans);

@@ -2,6 +2,10 @@ import { api } from "./api.js";
 import { hydrateIcons, iconSVG, resolveAppIconURL, appInitials } from "./icons.js";
 import { widgetRenderers } from "./widgets.js";
 
+function escHTML(str = "") {
+  return String(str ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
 const state = {
   version: "",
   settings: {},
@@ -488,7 +492,7 @@ function renderTabsBar() {
     btn.title = `${tab.name} (Alt+${idx + 1}) — glisser pour réordonner`;
     btn.innerHTML = `
       ${iconSVG(tab.icon || "folder", 14)}
-      <span>${tab.name}</span>
+      <span>${escHTML(tab.name)}</span>
     `;
     btn.addEventListener("click", () => {
       if (isSettingsPanelOpen()) closeSettingsPanel(true);
@@ -757,9 +761,9 @@ function applyUnifiedSearch(rawInput) {
     const otherHTML = otherTabMatches.length > 0
       ? `<div class="search-res-list">
           ${otherTabMatches.slice(0, 5).map((b) => `
-            <a class="search-res-item" href="${b.url}" target="_blank" rel="noopener noreferrer" data-other-tab="${b.tab_id}">
-              <span><strong>${b.name}</strong> <span class="muted">· ${b.category_name}</span></span>
-              <span class="search-pill">${b.tab_name}</span>
+            <a class="search-res-item" href="${escHTML(b.url)}" target="_blank" rel="noopener noreferrer" data-other-tab="${escHTML(b.tab_id)}">
+              <span><strong>${escHTML(b.name)}</strong> <span class="muted">· ${escHTML(b.category_name)}</span></span>
+              <span class="search-pill">${escHTML(b.tab_name)}</span>
             </a>
           `).join("")}
         </div>`
@@ -1338,7 +1342,7 @@ function openCategoryDisplayModal(cat, widget, layout) {
         <div class="field">
           <label>Appliquer ce réglage à</label>
           <select class="select" name="scope">
-            <option value="category" selected>Cette catégorie uniquement (${cat.name})</option>
+            <option value="category" selected>Cette catégorie uniquement (${escHTML(cat.name)})</option>
             <option value="global">Toutes les catégories (défaut global)</option>
           </select>
         </div>
@@ -1966,7 +1970,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
           (fresh?.data?.categories || []).forEach((c) => allCategories.push(c));
         }
         if (allCategories.length === 0) {
-          const createdCat = await api.createCategory(targetBM.id, { name: "Applications" });
+          const createdCat = await api.createCategory({ widget_id: targetBM.id, name: "Applications" });
           if (createdCat?.id) {
             allCategories.push({ id: createdCat.id, name: createdCat.name || "Applications", items: [] });
           } else {
@@ -2139,8 +2143,8 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     }
     const infoHTML = isIconOnly
       ? ""
-      : `<div class="canvas-app-info">${showName ? `<div class="canvas-app-name">${item.name}</div>` : ""}${showURL ? `<div class="canvas-app-host">${host}</div>` : ""}</div>`;
-    link.innerHTML = `<div class="canvas-app-icon"><img src="${iconURL}" alt="${item.name}" loading="lazy" /></div>${infoHTML}`;
+      : `<div class="canvas-app-info">${showName ? `<div class="canvas-app-name">${escHTML(item.name)}</div>` : ""}${showURL ? `<div class="canvas-app-host">${escHTML(host)}</div>` : ""}</div>`;
+    link.innerHTML = `<div class="canvas-app-icon"><img src="${escHTML(iconURL)}" alt="${escHTML(item.name)}" loading="lazy" /></div>${infoHTML}`;
     appTile.appendChild(link);
 
     if (disp.show_ping && item.ping_enabled && !state.editMode) {
@@ -2225,13 +2229,13 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       const linkedInt = w.integration_id ? state.integrations.find((i) => i.id === w.integration_id) : null;
       const titleHref = !state.editMode && linkedInt?.base_url ? linkedInt.base_url : "";
       const titleGroupHTML = titleHref
-        ? `<a class="widget-title-group widget-title-link" href="${titleHref}" target="_blank" rel="noopener noreferrer" title="Ouvrir ${w.title}">
+        ? `<a class="widget-title-group widget-title-link" href="${escHTML(titleHref)}" target="_blank" rel="noopener noreferrer" title="Ouvrir ${escHTML(w.title)}">
             <div class="widget-title-icon">${iconSVG(meta.icon, 14)}</div>
-            <h2 class="widget-title">${w.title}</h2>
+            <h2 class="widget-title">${escHTML(w.title)}</h2>
           </a>`
         : `<div class="widget-title-group">
             <div class="widget-title-icon">${iconSVG(meta.icon, 14)}</div>
-            <h2 class="widget-title">${w.title}</h2>
+            <h2 class="widget-title">${escHTML(w.title)}</h2>
           </div>`;
 
       tile.innerHTML = `
@@ -2332,7 +2336,8 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     // kind === "category" : fenêtre avec onglet en haut à gauche + grille libre 2D interne
     const cat = it.category;
     const collapsedSet = getCollapsedCategories();
-    const isCollapsed = collapsedSet.has(cat.id);
+    const canCollapseNow = () => !state.editMode && window.innerWidth > 720;
+    const isCollapsed = collapsedSet.has(cat.id) && canCollapseNow();
     tile.classList.add("canvas-category-tile", "bm-cat-section");
     if (isCollapsed) tile.classList.add("cat-collapsed");
     tile.dataset.catId = cat.id;
@@ -2358,6 +2363,8 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       tabDownPos = { x: e.clientX, y: e.clientY };
     });
     const toggleCollapse = () => {
+      // Replier n'a de sens qu'en affichage normal sur grand écran (en édition ou sur mobile, la catégorie reste dépliée)
+      if (!canCollapseNow()) return;
       const next = getCollapsedCategories();
       const willCollapse = !next.has(cat.id);
       if (willCollapse) next.add(cat.id);
@@ -2611,8 +2618,15 @@ async function renderCanvasGrid(grid, visibleWidgets) {
   // Ajustement visuel des catégories repliées (hauteur d'onglet uniquement, sans espace vide ni modification de la base)
   applyCollapsedVisualLayout = () => {
     const collapsedSet = getCollapsedCategories();
+    const canCollapse = !state.editMode && window.innerWidth > 720;
+    // Synchronise la classe repliée (désactivée en édition, sur mobile, ou si le titre est masqué)
+    items.forEach((it) => {
+      if (it.kind !== "category" || !it.el) return;
+      const hidden = it.el.classList.contains("cat-hide-title");
+      it.el.classList.toggle("cat-collapsed", canCollapse && !hidden && collapsedSet.has(it.category.id));
+    });
     const hasCollapsed = items.some((it) => it.kind === "category" && it.el?.classList.contains("cat-collapsed"));
-    if (!hasCollapsed || state.editMode || window.innerWidth <= 720) {
+    if (!hasCollapsed || !canCollapse) {
       canvas.style.gridTemplateRows = "";
       items.forEach((it) => {
         if (it.el && it.rect) applyCanvasTileRect(it.el, it.rect, 12);
@@ -2763,13 +2777,13 @@ async function renderBentoGrid(grid, visibleWidgets) {
       const linkedInt = w.integration_id ? state.integrations.find((i) => i.id === w.integration_id) : null;
       const titleHref = !state.editMode && linkedInt?.base_url ? linkedInt.base_url : "";
       const titleGroupHTML = titleHref
-        ? `<a class="widget-title-group widget-title-link" href="${titleHref}" target="_blank" rel="noopener noreferrer" title="Ouvrir ${w.title}">
+        ? `<a class="widget-title-group widget-title-link" href="${escHTML(titleHref)}" target="_blank" rel="noopener noreferrer" title="Ouvrir ${escHTML(w.title)}">
             <div class="widget-title-icon">${iconSVG(meta.icon, 14)}</div>
-            <h2 class="widget-title">${w.title}</h2>
+            <h2 class="widget-title">${escHTML(w.title)}</h2>
           </a>`
         : `<div class="widget-title-group">
             <div class="widget-title-icon">${iconSVG(meta.icon, 14)}</div>
-            <h2 class="widget-title">${w.title}</h2>
+            <h2 class="widget-title">${escHTML(w.title)}</h2>
           </div>`;
 
       tile.innerHTML = `
@@ -2848,9 +2862,9 @@ async function renderBentoGrid(grid, visibleWidgets) {
 
       sec.innerHTML = `
         <div class="bento-section-head">
-          <span class="bento-section-title">${cat.name}</span>
+          <span class="bento-section-title">${escHTML(cat.name)}</span>
           <div class="bento-section-actions">
-            <button type="button" class="btn btn-ghost btn-sm cat-health-btn" data-b-health title="Vérifier le statut des services de ${cat.name}">${iconSVG("activity", 13)} Vérifier le statut</button>
+            <button type="button" class="btn btn-ghost btn-sm cat-health-btn" data-b-health title="Vérifier le statut des services de ${escHTML(cat.name)}">${iconSVG("activity", 13)} Vérifier le statut</button>
             ${state.editMode ? `
               <button type="button" class="btn btn-ghost btn-sm" data-b-add-app>${iconSVG("plus", 13)} App</button>
               <button type="button" class="btn btn-ghost btn-sm" data-b-add-spacer title="Ajouter une case vide">${iconSVG("square", 11)} Vide</button>
@@ -2971,10 +2985,10 @@ async function renderBentoGrid(grid, visibleWidgets) {
           link.rel = "noopener noreferrer";
         }
         link.innerHTML = `
-          <div class="bento-app-icon"><img src="${iconURL}" alt="${item.name}" loading="lazy" /></div>
+          <div class="bento-app-icon"><img src="${escHTML(iconURL)}" alt="${escHTML(item.name)}" loading="lazy" /></div>
           <div class="bento-app-info">
-            <div class="bento-app-name">${item.name}</div>
-            <div class="bento-app-host">${host}</div>
+            <div class="bento-app-name">${escHTML(item.name)}</div>
+            <div class="bento-app-host">${escHTML(host)}</div>
           </div>
         `;
         tile.appendChild(link);
@@ -3132,7 +3146,7 @@ function renderGrid() {
       <div class="widget-header">
         <div class="widget-title-group">
           <div class="widget-title-icon">${iconSVG(meta.icon, 15)}</div>
-          <h2 class="widget-title">${w.title}</h2>
+          <h2 class="widget-title">${escHTML(w.title)}</h2>
         </div>
         <div class="widget-controls">
           <button class="widget-ctrl-btn" data-action="refresh" title="Rafraîchir">${iconSVG("refresh", 14)}</button>
@@ -3540,8 +3554,8 @@ function openAddWidgetModal() {
           <div class="wg-icon">${iconHTML}</div>
           <span class="wg-badge">${badgeText}</span>
         </div>
-        <div class="wg-title">${meta.name}</div>
-        <div class="wg-desc">${meta.description}</div>
+        <div class="wg-title">${escHTML(meta.name)}</div>
+        <div class="wg-desc">${escHTML(meta.description)}</div>
         <div class="wg-cta">${iconSVG("plus", 13)} Ajouter</div>
       `;
       btn.addEventListener("click", async () => {
@@ -3625,7 +3639,7 @@ function openEditWidgetModal(widget) {
   let fieldsHTML = `
     <div class="field">
       <label>Titre du widget</label>
-      <input class="input" name="title" value="${widget.title}" required />
+      <input class="input" name="title" value="${escHTML(widget.title)}" required />
     </div>
     <div class="form-row">
       <div class="field" style="flex:1;">
@@ -3648,7 +3662,7 @@ function openEditWidgetModal(widget) {
       <div class="field">
         <label>Onglet du dashboard</label>
         <select class="select" name="tab_id">
-          ${state.tabs.map((t) => `<option value="${t.id}" ${(widget.tab_id || "tab-default") === t.id ? "selected" : ""}>${t.name}</option>`).join("")}
+          ${state.tabs.map((t) => `<option value="${t.id}" ${(widget.tab_id || "tab-default") === t.id ? "selected" : ""}>${escHTML(t.name)}</option>`).join("")}
         </select>
       </div>
     ` : ""}
@@ -3663,7 +3677,7 @@ function openEditWidgetModal(widget) {
         <label>Intégration ${meta.integration_type === "any" ? "(toutes API)" : `(${meta.integration_type})`}</label>
         <select class="select" name="integration_id">
           <option value="">— Aucune —</option>
-          ${compatible.map((i) => `<option value="${i.id}" ${widget.integration_id === i.id ? "selected" : ""}>${i.name} (${i.type} · ${i.base_url})</option>`).join("")}
+          ${compatible.map((i) => `<option value="${i.id}" ${widget.integration_id === i.id ? "selected" : ""}>${escHTML(i.name)} (${escHTML(i.type)} · ${escHTML(i.base_url)})</option>`).join("")}
         </select>
       </div>
     `;
@@ -4327,8 +4341,8 @@ function openIntegrationsModal() {
               <img src="${resolveAppIconURL(i.type)}" alt="" style="width:20px;height:20px;" onerror="this.style.display='none'" />
             </div>
             <div style="min-width:0;">
-              <strong>${i.name}</strong> <span class="muted" style="font-size:0.76rem;">(${i.type})</span>
-              <div class="muted" style="font-size:0.76rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${i.base_url}</div>
+              <strong>${escHTML(i.name)}</strong> <span class="muted" style="font-size:0.76rem;">(${escHTML(i.type)})</span>
+              <div class="muted" style="font-size:0.76rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHTML(i.base_url)}</div>
             </div>
           </div>
           <div style="display:flex;gap:6px;flex-shrink:0;">
@@ -4545,16 +4559,16 @@ function openBookmarkModal(widgetId, categories, existing = {}) {
     <div class="field">
       <label>Catégorie</label>
       <select class="select" name="category_id">
-        ${categories.map((c) => `<option value="${c.id}" ${c.id === existing.category_id ? "selected" : ""}>${c.name}</option>`).join("")}
+        ${categories.map((c) => `<option value="${c.id}" ${c.id === existing.category_id ? "selected" : ""}>${escHTML(c.name)}</option>`).join("")}
       </select>
     </div>
     <div class="field">
       <label>Nom de l'application</label>
-      <input class="input" name="name" value="${existing.name || ""}" placeholder="Ex: Immich, Komga, Proxmox VE" required />
+      <input class="input" name="name" value="${escHTML(existing.name || "")}" placeholder="Ex: Immich, Komga, Proxmox VE" required />
     </div>
     <div class="field">
       <label>URL</label>
-      <input class="input" name="url" value="${existing.url || ""}" placeholder="https://..." required />
+      <input class="input" name="url" value="${escHTML(existing.url || "")}" placeholder="https://..." required />
     </div>
     <div class="field">
       <label>Icône (auto-match dashboard-icons, slug, URL ou upload local PNG/SVG/WebP)</label>
@@ -4563,7 +4577,7 @@ function openBookmarkModal(widgetId, categories, existing = {}) {
           <img id="bm-preview-img" src="" alt="" />
           <span id="bm-preview-init" class="bm-initials hidden"></span>
         </div>
-        <input class="input" name="icon_override" value="${existing.icon_override || ""}" placeholder="ex: proxmox ou https://..." />
+        <input class="input" name="icon_override" value="${escHTML(existing.icon_override || "")}" placeholder="ex: proxmox ou https://..." />
         <label class="btn btn-ghost btn-sm" style="cursor:pointer;white-space:nowrap;" title="Uploader un fichier SVG, PNG ou WebP">
           ${iconSVG("upload", 14)} Upload
           <input type="file" id="bm-icon-upload" accept=".svg,.png,.webp,image/svg+xml,image/png,image/webp" class="hidden" />
@@ -4928,7 +4942,7 @@ function openSettingsModal() {
               ${pinnableWidgets.map((w) => `
                 <label class="checkbox-row">
                   <input type="checkbox" name="ib_pin_widget" value="${w.id}" ${(infobarCfg.pinned_widgets || []).includes(w.id) ? "checked" : ""} />
-                  <span>${w.title} <span class="muted">(${w.type})</span></span>
+                  <span>${escHTML(w.title)} <span class="muted">(${escHTML(w.type)})</span></span>
                 </label>
               `).join("")}
             </div>
@@ -5321,7 +5335,7 @@ function openSettingsModal() {
           <button type="button" class="widget-ctrl-btn" data-move-up="${t.id}" title="Monter" ${idx === 0 ? "disabled" : ""}>▲</button>
           <button type="button" class="widget-ctrl-btn" data-move-down="${t.id}" title="Descendre" ${idx === state.tabs.length - 1 ? "disabled" : ""}>▼</button>
         </div>
-        <input class="input" value="${t.name}" data-tab-name="${t.id}" />
+        <input class="input" value="${escHTML(t.name)}" data-tab-name="${t.id}" />
         <button type="button" class="btn btn-ghost btn-sm" data-save-tab="${t.id}">Renommer</button>
         ${state.tabs.length > 1 ? `<button type="button" class="widget-ctrl-btn danger" data-del-tab="${t.id}" title="Supprimer">${iconSVG("trash", 14)}</button>` : ""}
       `;
@@ -5462,7 +5476,7 @@ function openSettingsModal() {
       }
       bl.innerHTML = list.slice(0, 6).map((b) => `
         <div class="rss-item" style="cursor:default;font-size:0.78rem;">
-          <span class="mono">${b.name}</span>
+          <span class="mono">${escHTML(b.name)}</span>
           <a href="/api/system/backups/${encodeURIComponent(b.name)}" class="muted" style="text-decoration:none;">${Math.round(b.size / 1024)} Ko · Télécharger</a>
         </div>
       `).join("");
