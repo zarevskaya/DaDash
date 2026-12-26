@@ -1182,6 +1182,7 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
     let target = { ...orig };
     let targetInvalid = false;
     let moved = false;
+    let dragClone = null;
     let hoveredCatGrid = null;
     let hoveringOuter = false;
     let outerTarget = null;
@@ -1213,23 +1214,39 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       if (!moved && Math.hypot(dx, dy) < 5) return;
       if (!moved) {
         moved = true;
-        tile.classList.add("canvas-dragging");
         if (appDrag) {
-          tile.style.position = "fixed";
-          tile.style.left = `${startRect.left}px`;
-          tile.style.top = `${startRect.top}px`;
-          tile.style.width = `${startRect.width}px`;
-          tile.style.height = `${startRect.height}px`;
-          tile.style.margin = "0";
-          tile.style.zIndex = "60";
+          // Clone monté directement dans document.body pour échapper à backdrop-filter / overflow:hidden
+          dragClone = tile.cloneNode(true);
+          dragClone.classList.add("canvas-drag-clone");
+          dragClone.style.left = `${startRect.left}px`;
+          dragClone.style.top = `${startRect.top}px`;
+          dragClone.style.width = `${startRect.width}px`;
+          dragClone.style.height = `${startRect.height}px`;
+          document.body.appendChild(dragClone);
+          tile.classList.add("canvas-drag-origin");
+        } else {
+          tile.classList.add("canvas-dragging");
         }
         containerEl.appendChild(ghost);
       }
-      tile.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+
+      if (dragClone) {
+        dragClone.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+      } else {
+        tile.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+      }
 
       if (appDrag) {
-        const els = document.elementsFromPoint(ev.clientX, ev.clientY);
-        const hitCatGrid = els.find((el) => el.classList && el.classList.contains("canvas-cat-grid"));
+        // Détection fiable par rectangles (insensible aux backdrop-filter / z-index)
+        const catPanels = Array.from(document.querySelectorAll(".canvas-cat-panel"));
+        let hitCatGrid = null;
+        for (const panel of catPanels) {
+          const r = panel.getBoundingClientRect();
+          if (ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom) {
+            hitCatGrid = panel.querySelector(".canvas-cat-grid");
+            break;
+          }
+        }
         if (hitCatGrid && hitCatGrid !== containerEl) {
           if (hoveredCatGrid !== hitCatGrid) {
             clearHoverTargets();
@@ -1239,8 +1256,9 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
           ghost.style.display = "none";
           return;
         }
-        const hitOuter = appDrag.outerCanvas && els.includes(appDrag.outerCanvas) && !hitCatGrid;
-        if (hitOuter && appDrag.outerCanvas !== containerEl) {
+        const oRect = appDrag.outerCanvas ? appDrag.outerCanvas.getBoundingClientRect() : null;
+        const inOuter = oRect && ev.clientX >= oRect.left && ev.clientX <= oRect.right && ev.clientY >= oRect.top && ev.clientY <= oRect.bottom + 260;
+        if (!hitCatGrid && inOuter && appDrag.outerCanvas !== containerEl) {
           if (!hoveringOuter) {
             clearHoverTargets();
             hoveringOuter = true;
@@ -1248,7 +1266,6 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
             appDrag.outerCanvas.appendChild(outerGhost);
           }
           const om = appDrag.getOuterMetrics();
-          const oRect = appDrag.outerCanvas.getBoundingClientRect();
           const ow = Math.max(1, Math.min(12, orig.w));
           const ox = Math.max(1, Math.min(13 - ow, Math.floor((ev.clientX - oRect.left) / (om.colW + om.gap)) + 1));
           const oy = Math.max(1, Math.floor((ev.clientY - oRect.top) / (om.rowH + om.gap)) + 1);
@@ -1285,17 +1302,12 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       const wasOuterInvalid = outerInvalid;
       clearHoverTargets();
 
-      if (appDrag && moved) {
-        tile.style.position = "";
-        tile.style.left = "";
-        tile.style.top = "";
-        tile.style.width = "";
-        tile.style.height = "";
-        tile.style.margin = "";
-        tile.style.zIndex = "";
+      if (dragClone) {
+        dragClone.remove();
+        dragClone = null;
       }
+      tile.classList.remove("canvas-drag-origin", "canvas-dragging");
       tile.style.transform = "";
-      tile.classList.remove("canvas-dragging");
       ghost.remove();
 
       if (destCatGrid) {
@@ -1864,7 +1876,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       dirty = true;
     });
 
-    // Garantir qu'aucune icône ne déborde ni ne crée de scrollbar (en poussant les voisins vers le bas si besoin)
+    // Garantir qu'aucune icône ne déborde ni ne laisse de grande zone vide en bas de catégorie
     const syncCatMinHeight = (saveIfChanged = false) => {
       const minH = computeCategoryMinHeight(appEntries);
       if (it.rect.h < minH) {
@@ -1875,6 +1887,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         if (saveIfChanged) saveCanvasLayout(layout);
         else dirty = true;
       }
+      tile.classList.toggle("cat-fit-content", it.rect.h <= minH);
     };
     syncCatMinHeight(false);
 
@@ -1939,6 +1952,8 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       getOuterMetrics,
       (rect) => {
         layout[it.key] = rect;
+        const minH = computeCategoryMinHeight(appEntries);
+        tile.classList.toggle("cat-fit-content", rect.h <= minH);
         saveCanvasLayout(layout);
       },
       (rect) => {

@@ -3073,6 +3073,26 @@ body.readonly-mode .widget-controls [data-action="delete"] {
   padding: 0;
   container-type: normal;
 }
+.canvas-tile.canvas-category-tile.cat-fit-content {
+  align-self: start;
+  height: auto;
+}
+.canvas-tile.canvas-category-tile.cat-fit-content .canvas-cat-panel {
+  flex: 0 0 auto;
+}
+.canvas-drag-clone {
+  position: fixed !important;
+  margin: 0 !important;
+  pointer-events: none !important;
+  z-index: 9999 !important;
+  opacity: 0.92;
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.55) !important;
+  border-color: var(--accent) !important;
+  transition: none !important;
+}
+.canvas-tile.canvas-drag-origin {
+  opacity: 0.25 !important;
+}
 .canvas-tile.canvas-category-tile.canvas-editing {
   border: none;
 }
