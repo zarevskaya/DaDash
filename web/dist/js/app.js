@@ -1249,10 +1249,9 @@ function getCategoryContentRows(appEntries) {
   );
 }
 
-function computeCategoryMinHeight(appEntries, outerRowH = 78, outerGap = 12, _innerRowH = 68, innerGap = 8) {
+function computeCategoryMinHeight(appEntries, outerRowH = 78, outerGap = 12, _innerRowH = 68, innerGap = 8, chromePx = 37) {
   const maxRow = getCategoryContentRows(appEntries);
-  // Chrome catégorie : onglet (24px) + padding panel (12px) + bordures (2px) - chevauchement (1px) ≈ 37px
-  const chromePx = 37;
+  // Chrome catégorie : onglet (24px) + padding panel (12px) + bordures (2px) - chevauchement (1px) ≈ 37px (14px si le titre est masqué)
   const minUsableRowH = 54;
   let h = maxRow;
   while (h < 24) {
@@ -1264,8 +1263,7 @@ function computeCategoryMinHeight(appEntries, outerRowH = 78, outerGap = 12, _in
   return Math.max(1, h);
 }
 
-function computeCategoryInnerRowHeight(catH, maxRow, outerRowH = 78, outerGap = 12, innerGap = 8) {
-  const chromePx = 37;
+function computeCategoryInnerRowHeight(catH, maxRow, outerRowH = 78, outerGap = 12, innerGap = 8, chromePx = 37) {
   const rows = Math.max(1, maxRow);
   const totalTileH = Math.max(1, catH) * outerRowH + Math.max(0, catH - 1) * outerGap;
   const availForRows = totalTileH - chromePx - Math.max(0, rows - 1) * innerGap;
@@ -2502,10 +2500,11 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     });
 
     // Appliquer une hauteur interne qui épouse exactement la hauteur de la catégorie (sans espace vide entre catégories)
-    const getCatMinH = () => computeCategoryMinHeight(appEntries, liveSquareSize, 12, liveSquareSize, 8);
+    const getCatChrome = () => (!state.editMode && getEffectiveCategoryDisplay(cat.id, it.widget, layout).hide_title ? 14 : 37);
+    const getCatMinH = () => computeCategoryMinHeight(appEntries, liveSquareSize, 12, liveSquareSize, 8, getCatChrome());
     const syncInnerRowHeight = () => {
       const maxRow = getCategoryContentRows(appEntries);
-      const rowH = computeCategoryInnerRowHeight(it.rect.h, maxRow, liveSquareSize, 12, 8);
+      const rowH = computeCategoryInnerRowHeight(it.rect.h, maxRow, liveSquareSize, 12, 8, getCatChrome());
       innerGrid.style.gridAutoRows = `${rowH}px`;
     };
     catRowSyncers.push(syncInnerRowHeight);
@@ -2603,7 +2602,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         innerGrid.style.setProperty("--cat-cols", String(nextCols));
         childRefs.forEach(({ el, ae }) => applyCanvasTileRect(el, ae.rect, nextCols));
         const maxRow = getCategoryContentRows(appEntries);
-        innerGrid.style.gridAutoRows = `${computeCategoryInnerRowHeight(rect.h, maxRow, liveSquareSize, 12, 8)}px`;
+        innerGrid.style.gridAutoRows = `${computeCategoryInnerRowHeight(rect.h, maxRow, liveSquareSize, 12, 8, getCatChrome())}px`;
       },
       {
         getMinHeight: () => getCatMinH(),
@@ -3695,16 +3694,16 @@ function openEditWidgetModal(widget) {
         row.className = "action-editor-card";
         row.innerHTML = `
           <div class="endpoint-row" style="grid-template-columns:110px 76px 1fr auto;">
-            <input class="input" data-k="label" value="${b.label || ""}" placeholder="Backup" />
+            <input class="input" data-k="label" value="${escHTML(b.label || "")}" placeholder="Backup" />
             <select class="select" data-k="method">
               ${["POST", "GET", "PUT", "DELETE"].map((m) => `<option value="${m}" ${(b.method || "POST") === m ? "selected" : ""}>${m}</option>`).join("")}
             </select>
-            <input class="input" data-k="url" value="${b.url || ""}" placeholder="http://n8n.local/webhook/..." />
+            <input class="input" data-k="url" value="${escHTML(b.url || "")}" placeholder="http://n8n.local/webhook/..." />
             <button type="button" class="widget-ctrl-btn danger" title="Supprimer">${iconSVG("trash", 14)}</button>
           </div>
           <div class="form-row">
-            <input class="input" data-k="header" value="${(b.header || "").replace(/"/g, "&quot;")}" placeholder="Header (ex: Authorization: Bearer xxx)" />
-            <input class="input mono" data-k="payload" value="${(b.payload || "").replace(/"/g, "&quot;")}" placeholder='Corps JSON (ex: {"force":true})' />
+            <input class="input" data-k="header" value="${escHTML(b.header || "")}" placeholder="Header (ex: Authorization: Bearer xxx)" />
+            <input class="input mono" data-k="payload" value="${escHTML(b.payload || "")}" placeholder='Corps JSON (ex: {"force":true})' />
           </div>
         `;
         row.querySelectorAll("input,select").forEach((inp) => inp.addEventListener("input", () => { actionButtons[idx][inp.dataset.k] = inp.value; }));
@@ -3739,7 +3738,7 @@ function openEditWidgetModal(widget) {
         </div>
         <div class="field" style="flex:1;">
           <label>Icône (slug)</label>
-          <input class="input" name="cfg_icon" value="${widget.config?.icon || ""}" placeholder="jellyfin" />
+          <input class="input" name="cfg_icon" value="${escHTML(widget.config?.icon || "")}" placeholder="jellyfin" />
         </div>
       </div>
       <div class="field">
@@ -3839,7 +3838,7 @@ function openEditWidgetModal(widget) {
         <div class="field">
           <label>${f.label}</label>
           <select class="select" name="cfg_${f.key}">
-            ${(f.options || []).map((o) => `<option value="${o}" ${String(val) === String(o) ? "selected" : ""}>${labelFor(o)}</option>`).join("")}
+            ${(f.options || []).map((o) => `<option value="${escHTML(o)}" ${String(val) === String(o) ? "selected" : ""}>${escHTML(labelFor(o))}</option>`).join("")}
           </select>
         </div>
       `;
@@ -3847,14 +3846,14 @@ function openEditWidgetModal(widget) {
       fieldsHTML += `
         <div class="field">
           <label>${f.label}</label>
-          <textarea class="notes-textarea" name="cfg_${f.key}" placeholder="${f.placeholder || ""}">${val}</textarea>
+          <textarea class="notes-textarea" name="cfg_${f.key}" placeholder="${escHTML(f.placeholder || "")}">${escHTML(val)}</textarea>
         </div>
       `;
     } else {
       fieldsHTML += `
         <div class="field">
           <label>${f.label}</label>
-          <input class="input" type="${f.type === "number" ? "number" : "text"}" step="any" name="cfg_${f.key}" value="${val}" placeholder="${f.placeholder || ""}" />
+          <input class="input" type="${f.type === "number" ? "number" : "text"}" step="any" name="cfg_${f.key}" value="${escHTML(val)}" placeholder="${escHTML(f.placeholder || "")}" />
         </div>
       `;
     }
@@ -3948,16 +3947,16 @@ function openEditWidgetModal(widget) {
         row.className = "action-editor-card";
         row.innerHTML = `
           <div class="endpoint-row" style="grid-template-columns:110px 76px 1fr auto;">
-            <input class="input" data-k="label" value="${b.label || ""}" placeholder="Backup" />
+            <input class="input" data-k="label" value="${escHTML(b.label || "")}" placeholder="Backup" />
             <select class="select" data-k="method">
               ${["POST", "GET", "PUT", "DELETE"].map((m) => `<option value="${m}" ${(b.method || "POST") === m ? "selected" : ""}>${m}</option>`).join("")}
             </select>
-            <input class="input" data-k="url" value="${b.url || ""}" placeholder="http://n8n.local/webhook/..." />
+            <input class="input" data-k="url" value="${escHTML(b.url || "")}" placeholder="http://n8n.local/webhook/..." />
             <button type="button" class="widget-ctrl-btn danger" title="Supprimer">${iconSVG("trash", 14)}</button>
           </div>
           <div class="form-row">
-            <input class="input" data-k="header" value="${(b.header || "").replace(/"/g, "&quot;")}" placeholder="Header (ex: Authorization: Bearer xxx)" />
-            <input class="input mono" data-k="payload" value="${(b.payload || "").replace(/"/g, "&quot;")}" placeholder='Corps JSON (ex: {"force":true})' />
+            <input class="input" data-k="header" value="${escHTML(b.header || "")}" placeholder="Header (ex: Authorization: Bearer xxx)" />
+            <input class="input mono" data-k="payload" value="${escHTML(b.payload || "")}" placeholder='Corps JSON (ex: {"force":true})' />
           </div>
         `;
         row.querySelectorAll("input,select").forEach((inp) => inp.addEventListener("input", () => { actionButtons[idx][inp.dataset.k] = inp.value; }));
@@ -3981,8 +3980,8 @@ function openEditWidgetModal(widget) {
         const row = document.createElement("div");
         row.className = "endpoint-row";
         row.innerHTML = `
-          <input class="input" data-k="key" value="${ep.key || ""}" placeholder="counts" />
-          <input class="input" data-k="path" value="${ep.path || ""}" placeholder="/Items/Counts" />
+          <input class="input" data-k="key" value="${escHTML(ep.key || "")}" placeholder="counts" />
+          <input class="input" data-k="path" value="${escHTML(ep.path || "")}" placeholder="/Items/Counts" />
           <button type="button" class="widget-ctrl-btn danger" title="Supprimer">${iconSVG("trash", 14)}</button>
         `;
         row.querySelectorAll("input").forEach((inp) => inp.addEventListener("input", () => { customEndpoints[idx][inp.dataset.k] = inp.value; }));
@@ -3995,9 +3994,9 @@ function openEditWidgetModal(widget) {
         const row = document.createElement("div");
         row.className = "metric-row";
         row.innerHTML = `
-          <input class="input" data-k="label" value="${m.label || ""}" placeholder="Films" />
-          <input class="input" data-k="endpoint" value="${m.endpoint || ""}" placeholder="counts" />
-          <input class="input" data-k="path" value="${m.path || ""}" placeholder="MovieCount" />
+          <input class="input" data-k="label" value="${escHTML(m.label || "")}" placeholder="Films" />
+          <input class="input" data-k="endpoint" value="${escHTML(m.endpoint || "")}" placeholder="counts" />
+          <input class="input" data-k="path" value="${escHTML(m.path || "")}" placeholder="MovieCount" />
           <select class="select" data-k="format">
             ${["number", "bytes", "percent", "progress", "decimal", "text"].map((fmt) => `<option value="${fmt}" ${(m.format || "number") === fmt ? "selected" : ""}>${fmt}</option>`).join("")}
           </select>
@@ -4039,9 +4038,9 @@ function openEditWidgetModal(widget) {
         row.className = "prefix-row";
         row.style.gridTemplateColumns = "1fr 1.2fr 1fr auto";
         row.innerHTML = `
-          <input class="input" data-k="name" value="${m.name || ""}" placeholder="NAS" />
-          <input class="input mono" data-k="mac" value="${m.mac || ""}" placeholder="AA:BB:CC:DD:EE:FF" />
-          <input class="input mono" data-k="broadcast" value="${m.broadcast || "255.255.255.255"}" placeholder="255.255.255.255" />
+          <input class="input" data-k="name" value="${escHTML(m.name || "")}" placeholder="NAS" />
+          <input class="input mono" data-k="mac" value="${escHTML(m.mac || "")}" placeholder="AA:BB:CC:DD:EE:FF" />
+          <input class="input mono" data-k="broadcast" value="${escHTML(m.broadcast || "255.255.255.255")}" placeholder="255.255.255.255" />
           <button type="button" class="widget-ctrl-btn danger" title="Supprimer">${iconSVG("trash", 14)}</button>
         `;
         row.querySelectorAll("input").forEach((inp) => inp.addEventListener("input", () => { wolMachines[idx][inp.dataset.k] = inp.value; }));
@@ -4079,16 +4078,16 @@ function openEditWidgetModal(widget) {
         row.className = "action-editor-card";
         row.innerHTML = `
           <div class="endpoint-row" style="grid-template-columns:110px 76px 1fr auto;">
-            <input class="input" data-k="label" value="${b.label || ""}" placeholder="Backup" />
+            <input class="input" data-k="label" value="${escHTML(b.label || "")}" placeholder="Backup" />
             <select class="select" data-k="method">
               ${["POST", "GET", "PUT", "DELETE"].map((m) => `<option value="${m}" ${(b.method || "POST") === m ? "selected" : ""}>${m}</option>`).join("")}
             </select>
-            <input class="input" data-k="url" value="${b.url || ""}" placeholder="http://n8n.local/webhook/..." />
+            <input class="input" data-k="url" value="${escHTML(b.url || "")}" placeholder="http://n8n.local/webhook/..." />
             <button type="button" class="widget-ctrl-btn danger" title="Supprimer">${iconSVG("trash", 14)}</button>
           </div>
           <div class="form-row">
-            <input class="input" data-k="header" value="${(b.header || "").replace(/"/g, "&quot;")}" placeholder="Header (ex: Authorization: Bearer xxx)" />
-            <input class="input mono" data-k="payload" value="${(b.payload || "").replace(/"/g, "&quot;")}" placeholder='Corps JSON (ex: {"force":true})' />
+            <input class="input" data-k="header" value="${escHTML(b.header || "")}" placeholder="Header (ex: Authorization: Bearer xxx)" />
+            <input class="input mono" data-k="payload" value="${escHTML(b.payload || "")}" placeholder='Corps JSON (ex: {"force":true})' />
           </div>
         `;
         row.querySelectorAll("input,select").forEach((inp) => inp.addEventListener("input", () => { actionButtons[idx][inp.dataset.k] = inp.value; }));
@@ -4252,7 +4251,7 @@ function openIntegrationsModal() {
         <form id="int-form" class="form-stack">
           <div class="field">
             <label>URL de votre serveur ${curName || ""}</label>
-            <input class="input" name="base_url" value="${curURL}" placeholder="http://192.168.1.x:8096" required />
+            <input class="input" name="base_url" value="${escHTML(curURL)}" placeholder="http://192.168.1.x:8096" required />
           </div>
 
           <div class="field">
@@ -4264,11 +4263,11 @@ function openIntegrationsModal() {
             <div class="form-row">
               <div class="field" style="flex:1;">
                 <label>Type / Identifiant</label>
-                <input class="input" name="type" value="${curType}" ${editing ? "readonly" : ""} required />
+                <input class="input" name="type" value="${escHTML(curType)}" ${editing ? "readonly" : ""} required />
               </div>
               <div class="field" style="flex:1;">
                 <label>Nom affiché</label>
-                <input class="input" name="name" value="${curName}" required />
+                <input class="input" name="name" value="${escHTML(curName)}" required />
               </div>
             </div>
             <div class="form-row">
@@ -4281,29 +4280,29 @@ function openIntegrationsModal() {
                     ["basic", "Basic Auth (user:pass)"],
                     ["query", "Paramètre d'URL (?key=...)"],
                     ["none", "Aucune"],
-                  ].map(([k, lbl]) => `<option value="${k}" ${curAuthType === k ? "selected" : ""}>${lbl}</option>`).join("")}
+                  ].map(([k, lbl]) => `<option value="${escHTML(k)}" ${curAuthType === k ? "selected" : ""}>${lbl}</option>`).join("")}
                 </select>
               </div>
               <div class="field" style="flex:1;">
                 <label>Header / Param</label>
-                <input class="input" name="auth_header" value="${curAuthHeader}" />
+                <input class="input" name="auth_header" value="${escHTML(curAuthHeader)}" />
               </div>
               <div class="field" style="flex:1;">
                 <label>Préfixe</label>
-                <input class="input" name="auth_prefix" value="${String(curAuthPrefix).replaceAll('"', "&quot;")}" />
+                <input class="input" name="auth_prefix" value="${escHTML(curAuthPrefix)}" />
               </div>
             </div>
             <div class="form-row">
               <div class="field" style="flex:2;">
                 <label>Endpoint de test</label>
-                <input class="input" name="test_path" value="${curTestPath}" />
+                <input class="input" name="test_path" value="${escHTML(curTestPath)}" />
               </div>
               <div class="field" style="flex:1;">
                 <div class="range-head">
                   <label>Cache</label>
                   <span class="range-val" id="lbl-int-ttl">${curTTL} s</span>
                 </div>
-                <input class="range-slider" type="range" name="cache_ttl_sec" value="${curTTL}" min="5" max="300" step="5" oninput="document.getElementById('lbl-int-ttl').textContent=this.value+' s'" />
+                <input class="range-slider" type="range" name="cache_ttl_sec" value="${escHTML(curTTL)}" min="5" max="300" step="5" oninput="document.getElementById('lbl-int-ttl').textContent=this.value+' s'" />
                 <div class="range-scale"><span>5 s</span><span>300 s</span></div>
               </div>
             </div>
@@ -4529,7 +4528,7 @@ function openCategoryModal(widgetId, existing = null) {
   form.innerHTML = `
     <div class="field">
       <label>Nom de la catégorie</label>
-      <input class="input" name="name" value="${existing?.name || ""}" placeholder="Infrastructure, Médias, Domotique..." required />
+      <input class="input" name="name" value="${escHTML(existing?.name || "")}" placeholder="Infrastructure, Médias, Domotique..." required />
     </div>
     <div class="form-actions">
       <button type="submit" class="btn btn-primary">${isEdit ? "Renommer" : "Créer"}</button>
@@ -4707,11 +4706,11 @@ function openSettingsModal() {
       <div class="form-row">
         <div class="field" style="flex:1;">
           <label>Nom du dashboard</label>
-          <input class="input" name="title" value="${state.settings.title || "DaDash"}" required />
+          <input class="input" name="title" value="${escHTML(state.settings.title || "DaDash")}" required />
         </div>
         <div class="field" style="flex:1;">
           <label>Sous-titre</label>
-          <input class="input" name="subtitle" value="${state.settings.subtitle || ""}" />
+          <input class="input" name="subtitle" value="${escHTML(state.settings.subtitle || "")}" />
         </div>
       </div>
       <div class="field">
@@ -4812,7 +4811,7 @@ function openSettingsModal() {
       <div id="set-bg-image-opts" class="form-stack ${state.settings.bg_mode === "image" ? "" : "hidden"}" style="gap:8px;">
         <div class="field">
           <label>URL de l'image de fond</label>
-          <input class="input" name="bg_image_url" value="${state.settings.bg_image_url || ""}" placeholder="https://... ou /api/icons/..." />
+          <input class="input" name="bg_image_url" value="${escHTML(state.settings.bg_image_url || "")}" placeholder="https://... ou /api/icons/..." />
         </div>
         <div class="form-row">
           <div class="field" style="flex:1;">
@@ -4924,11 +4923,11 @@ function openSettingsModal() {
         <div class="form-row">
           <div class="field" style="flex:1;">
             <label>Fuseau horaire (ou pays)</label>
-            <input class="input" name="ib_clock_tz" value="${infobarCfg.clock_tz || "Europe/Paris"}" placeholder="Europe/Paris, Japon..." />
+            <input class="input" name="ib_clock_tz" value="${escHTML(infobarCfg.clock_tz || "Europe/Paris")}" placeholder="Europe/Paris, Japon..." />
           </div>
           <div class="field" style="flex:1;">
             <label>Météo — Ville</label>
-            <input class="input" name="ib_weather_city" value="${infobarCfg.weather_city || "Paris"}" placeholder="Paris, Lyon..." />
+            <input class="input" name="ib_weather_city" value="${escHTML(infobarCfg.weather_city || "Paris")}" placeholder="Paris, Lyon..." />
           </div>
         </div>
         <label class="checkbox-row">
@@ -4968,7 +4967,7 @@ function openSettingsModal() {
       </div>
       <div class="field ${currentEngine === "custom" || currentEngine === "searxng" ? "" : "hidden"}" id="set-custom-url-wrap">
         <label>URL de recherche (utiliser {query})</label>
-        <input class="input" name="search_custom_url" value="${customURL}" placeholder="https://searx.local/search?q={query}" />
+        <input class="input" name="search_custom_url" value="${escHTML(customURL)}" placeholder="https://searx.local/search?q={query}" />
       </div>
       <div class="field">
         <div style="display:flex;align-items:center;justify-content:space-between;">
@@ -5006,21 +5005,21 @@ function openSettingsModal() {
           <div class="form-row">
             <div class="field" style="flex:1;">
               <label>En-tête utilisateur</label>
-              <input class="input" name="forward_auth_user_header" value="${state.settings.forward_auth_user_header || "Remote-User"}" />
+              <input class="input" name="forward_auth_user_header" value="${escHTML(state.settings.forward_auth_user_header || "Remote-User")}" />
             </div>
             <div class="field" style="flex:1;">
               <label>En-tête groupes</label>
-              <input class="input" name="forward_auth_groups_header" value="${state.settings.forward_auth_groups_header || "Remote-Groups"}" />
+              <input class="input" name="forward_auth_groups_header" value="${escHTML(state.settings.forward_auth_groups_header || "Remote-Groups")}" />
             </div>
           </div>
           <div class="form-row">
             <div class="field" style="flex:1;">
               <label>Comptes admin (séparés par virgule)</label>
-              <input class="input" name="forward_auth_admin_users" value="${state.settings.forward_auth_admin_users || ""}" placeholder="admin, alice" />
+              <input class="input" name="forward_auth_admin_users" value="${escHTML(state.settings.forward_auth_admin_users || "")}" placeholder="admin, alice" />
             </div>
             <div class="field" style="flex:1;">
               <label>Groupes admin (séparés par virgule)</label>
-              <input class="input" name="forward_auth_admin_groups" value="${state.settings.forward_auth_admin_groups || ""}" placeholder="admins, homelab-admin" />
+              <input class="input" name="forward_auth_admin_groups" value="${escHTML(state.settings.forward_auth_admin_groups || "")}" placeholder="admins, homelab-admin" />
             </div>
           </div>
         </div>
@@ -5047,16 +5046,16 @@ function openSettingsModal() {
       </div>
       <div class="field">
         <label>URL (topic ntfy, webhook Discord, base URL Gotify)</label>
-        <input class="input" name="alerts_webhook_url" value="${state.settings.alerts_webhook_url || ""}" placeholder="https://ntfy.local/dadash-alerts" />
+        <input class="input" name="alerts_webhook_url" value="${escHTML(state.settings.alerts_webhook_url || "")}" placeholder="https://ntfy.local/dadash-alerts" />
       </div>
       <div class="form-row">
         <div class="field" style="flex:1;">
           <label>Token (ntfy Bearer / Gotify / Telegram Bot Token)</label>
-          <input class="input" type="password" name="alerts_token" value="${state.settings.alerts_token || ""}" placeholder="Optionnel selon le service" />
+          <input class="input" type="password" name="alerts_token" value="${escHTML(state.settings.alerts_token || "")}" placeholder="Optionnel selon le service" />
         </div>
         <div class="field" style="flex:1;">
           <label>Chat ID (Telegram uniquement)</label>
-          <input class="input" name="alerts_chat_id" value="${state.settings.alerts_chat_id || ""}" placeholder="123456789" />
+          <input class="input" name="alerts_chat_id" value="${escHTML(state.settings.alerts_chat_id || "")}" placeholder="123456789" />
         </div>
       </div>
       <div>
@@ -5100,6 +5099,7 @@ function openSettingsModal() {
             <input type="file" id="input-import-cfg" accept="application/json" class="hidden" />
           </label>
           <a href="/api/system/backup" class="btn btn-ghost btn-sm" style="text-decoration:none;">${iconSVG("download", 14)} Télécharger la base (.db)</a>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-prune-layout" title="Supprime de la disposition les positions de widgets, catégories et apps qui n'existent plus">${iconSVG("trash", 14)} Nettoyer la disposition</button>
         </div>
       </div>
       <div class="field">
@@ -5438,9 +5438,9 @@ function openSettingsModal() {
       const row = document.createElement("div");
       row.className = "prefix-row";
       row.innerHTML = `
-        <input class="input" data-k="prefix" value="${p.prefix || ""}" placeholder="gh" />
-        <input class="input" data-k="name" value="${p.name || ""}" placeholder="GitHub" />
-        <input class="input" data-k="url" value="${p.url || ""}" placeholder="https://...?q={query}" />
+        <input class="input" data-k="prefix" value="${escHTML(p.prefix || "")}" placeholder="gh" />
+        <input class="input" data-k="name" value="${escHTML(p.name || "")}" placeholder="GitHub" />
+        <input class="input" data-k="url" value="${escHTML(p.url || "")}" placeholder="https://...?q={query}" />
         <button type="button" class="widget-ctrl-btn danger" title="Supprimer">${iconSVG("trash", 14)}</button>
       `;
       row.querySelectorAll("input").forEach((inp) => {
@@ -5490,6 +5490,43 @@ function openSettingsModal() {
       renderBackupsList();
     } catch (err) {
       toast(err.message);
+    }
+  });
+
+  form.querySelector("#btn-prune-layout")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const layoutMap = getCanvasLayout();
+      const widgets = await api.listWidgets();
+      const live = new Set(["cd:null"]);
+      for (const w of widgets) {
+        live.add(`w:${w.id}`);
+        if (w.type !== "bookmarks") continue;
+        // En cas d'échec de lecture d'un widget de favoris, on annule tout pour ne rien supprimer par erreur
+        const payload = await api.widgetData(w.id, false);
+        const cats = payload?.data?.categories;
+        if (!Array.isArray(cats)) throw new Error(`Lecture des catégories impossible pour "${w.title}", nettoyage annulé`);
+        for (const c of cats) {
+          live.add(`c:${c.id}`);
+          live.add(`cd:${c.id}`);
+          (c.items || []).forEach((i) => live.add(`b:${i.id}`));
+        }
+      }
+      const prunable = new Set(["w", "c", "cd", "b"]);
+      const orphans = Object.keys(layoutMap).filter((k) => prunable.has(k.split(":")[0]) && !live.has(k));
+      if (orphans.length === 0) {
+        toast("Disposition déjà propre : aucune entrée obsolète");
+        return;
+      }
+      if (!confirm(`${orphans.length} entrée(s) obsolète(s) sur ${Object.keys(layoutMap).length} seront supprimées de la disposition (elles correspondent à des éléments déjà supprimés). Continuer ?`)) return;
+      orphans.forEach((k) => delete layoutMap[k]);
+      await saveCanvasLayout(layoutMap);
+      toast(`${orphans.length} entrée(s) obsolète(s) supprimée(s)`);
+    } catch (err) {
+      toast(err.message || "Nettoyage impossible");
+    } finally {
+      btn.disabled = false;
     }
   });
 
