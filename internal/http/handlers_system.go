@@ -20,7 +20,7 @@ import (
 )
 
 // Version est la version applicative exposée par /api/health (injectable via -ldflags).
-var Version = "2.3.0"
+var Version = "2.3.1"
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
