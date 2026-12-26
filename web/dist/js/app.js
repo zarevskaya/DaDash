@@ -1048,8 +1048,10 @@ function getEffectiveCategoryDisplay(catId, widget, layout) {
 function openCategoryDisplayModal(cat, widget, layout) {
   const cur = getEffectiveCategoryDisplay(cat ? cat.id : null, widget, layout);
   const title = cat ? `Affichage — ${cat.name}` : "Affichage par défaut des applications";
-  openModal(title, `
-    <form id="cat-display-form" style="display:flex;flex-direction:column;gap:14px;">
+  const form = document.createElement("form");
+  form.id = "cat-display-form";
+  form.style.cssText = "display:flex;flex-direction:column;gap:14px;";
+  form.innerHTML = `
       ${cat ? `
         <div class="field">
           <label>Appliquer ce réglage à</label>
@@ -1085,23 +1087,22 @@ function openCategoryDisplayModal(cat, widget, layout) {
         <button type="button" class="btn btn-ghost" id="cat-display-cancel">Annuler</button>
         <button type="submit" class="btn btn-primary">Enregistrer</button>
       </div>
-    </form>
-  `);
-  $("cat-display-cancel")?.addEventListener("click", closeModal);
-  $("cat-display-reset")?.addEventListener("click", async () => {
+  `;
+  form.querySelector("#cat-display-cancel")?.addEventListener("click", closeModal);
+  form.querySelector("#cat-display-reset")?.addEventListener("click", async () => {
     delete layout[`cd:${cat.id}`];
     await saveCanvasLayout(layout);
     closeModal();
     toast("Réglage de la catégorie réinitialisé");
     renderGrid();
   });
-  $("cat-display-form").addEventListener("submit", async (e) => {
+  form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const fd = new FormData(e.target);
+    const fd = new FormData(form);
     const scope = fd.get("scope");
     const display_mode = fd.get("display_mode") || "icon_name_url";
     const card_layout = fd.get("card_layout") || "auto";
-    const show_ping = e.target.querySelector('[name="show_ping"]').checked;
+    const show_ping = form.querySelector('[name="show_ping"]').checked;
     try {
       if (scope === "category" && cat) {
         layout[`cd:${cat.id}`] = { display_mode, card_layout, show_ping };
@@ -1125,6 +1126,7 @@ function openCategoryDisplayModal(cat, widget, layout) {
       toast(err.message);
     }
   });
+  openModal(title, form);
 }
 
 function collidesWithAny(candidate, items, selfKey) {
