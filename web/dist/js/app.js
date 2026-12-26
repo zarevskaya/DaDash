@@ -506,21 +506,28 @@ function renderTabsBar() {
     });
     btn.addEventListener("dragend", () => {
       draggedTabId = null;
-      bar.querySelectorAll(".tab-btn").forEach((el) => el.classList.remove("tab-dragging", "tab-drag-over"));
+      bar.querySelectorAll(".tab-btn").forEach((el) => el.classList.remove("tab-dragging", "tab-drag-over", "tab-drag-before", "tab-drag-after"));
     });
     btn.addEventListener("dragover", (e) => {
       if (!draggedTabId || draggedTabId === tab.id) return;
       e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      const r = btn.getBoundingClientRect();
+      const after = e.clientX > r.left + r.width / 2;
       btn.classList.add("tab-drag-over");
+      btn.classList.toggle("tab-drag-after", after);
+      btn.classList.toggle("tab-drag-before", !after);
     });
-    btn.addEventListener("dragleave", () => btn.classList.remove("tab-drag-over"));
+    btn.addEventListener("dragleave", () => btn.classList.remove("tab-drag-over", "tab-drag-before", "tab-drag-after"));
     btn.addEventListener("drop", async (e) => {
       if (!draggedTabId || draggedTabId === tab.id) return;
       e.preventDefault();
-      btn.classList.remove("tab-drag-over");
+      const r = btn.getBoundingClientRect();
+      const after = e.clientX > r.left + r.width / 2;
+      btn.classList.remove("tab-drag-over", "tab-drag-before", "tab-drag-after");
       const order = state.tabs.map((t) => t.id).filter((id) => id !== draggedTabId);
       const targetIdx = order.indexOf(tab.id);
-      if (targetIdx >= 0) order.splice(targetIdx, 0, draggedTabId);
+      if (targetIdx >= 0) order.splice(after ? targetIdx + 1 : targetIdx, 0, draggedTabId);
       else order.push(draggedTabId);
       draggedTabId = null;
       try {
@@ -5293,16 +5300,80 @@ function openSettingsModal() {
   ibChk.addEventListener("change", () => ibMgr.classList.toggle("hidden", !ibChk.checked));
 
   const tabsListEl = form.querySelector("#tabs-list");
+  let draggedSettingsTabId = null;
+  const moveTabOrder = async (order) => {
+    await api.reorderTabs(order);
+    state.tabs = await api.listTabs();
+    renderTabsBar();
+    renderTabsList();
+    toast("Ordre des onglets enregistré");
+  };
   const renderTabsList = () => {
     tabsListEl.innerHTML = "";
-    state.tabs.forEach((t) => {
+    state.tabs.forEach((t, idx) => {
       const row = document.createElement("div");
-      row.className = "form-row";
+      row.className = "form-row tab-mgr-row";
+      row.draggable = true;
+      row.dataset.tabId = t.id;
       row.innerHTML = `
+        <span class="tab-drag-handle" title="Glisser pour réordonner" aria-hidden="true">⋮⋮</span>
+        <div class="tab-move-btns">
+          <button type="button" class="widget-ctrl-btn" data-move-up="${t.id}" title="Monter" ${idx === 0 ? "disabled" : ""}>▲</button>
+          <button type="button" class="widget-ctrl-btn" data-move-down="${t.id}" title="Descendre" ${idx === state.tabs.length - 1 ? "disabled" : ""}>▼</button>
+        </div>
         <input class="input" value="${t.name}" data-tab-name="${t.id}" />
         <button type="button" class="btn btn-ghost btn-sm" data-save-tab="${t.id}">Renommer</button>
         ${state.tabs.length > 1 ? `<button type="button" class="widget-ctrl-btn danger" data-del-tab="${t.id}" title="Supprimer">${iconSVG("trash", 14)}</button>` : ""}
       `;
+      row.addEventListener("dragstart", (e) => {
+        if (e.target.closest("input, button")) {
+          e.preventDefault();
+          return;
+        }
+        draggedSettingsTabId = t.id;
+        row.classList.add("tab-dragging");
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", t.id);
+      });
+      row.addEventListener("dragend", () => {
+        draggedSettingsTabId = null;
+        tabsListEl.querySelectorAll(".tab-mgr-row").forEach((r) => r.classList.remove("tab-dragging", "tab-drag-over"));
+      });
+      row.addEventListener("dragover", (e) => {
+        if (!draggedSettingsTabId || draggedSettingsTabId === t.id) return;
+        e.preventDefault();
+        row.classList.add("tab-drag-over");
+      });
+      row.addEventListener("dragleave", () => row.classList.remove("tab-drag-over"));
+      row.addEventListener("drop", async (e) => {
+        if (!draggedSettingsTabId || draggedSettingsTabId === t.id) return;
+        e.preventDefault();
+        row.classList.remove("tab-drag-over");
+        const rect = row.getBoundingClientRect();
+        const after = e.clientY > rect.top + rect.height / 2;
+        const order = state.tabs.map((x) => x.id).filter((id) => id !== draggedSettingsTabId);
+        const targetIdx = order.indexOf(t.id);
+        if (targetIdx >= 0) order.splice(after ? targetIdx + 1 : targetIdx, 0, draggedSettingsTabId);
+        else order.push(draggedSettingsTabId);
+        draggedSettingsTabId = null;
+        try {
+          await moveTabOrder(order);
+        } catch (err) {
+          toast(err.message);
+        }
+      });
+      row.querySelector("[data-move-up]")?.addEventListener("click", async () => {
+        if (idx <= 0) return;
+        const order = state.tabs.map((x) => x.id);
+        [order[idx - 1], order[idx]] = [order[idx], order[idx - 1]];
+        await moveTabOrder(order);
+      });
+      row.querySelector("[data-move-down]")?.addEventListener("click", async () => {
+        if (idx >= state.tabs.length - 1) return;
+        const order = state.tabs.map((x) => x.id);
+        [order[idx], order[idx + 1]] = [order[idx + 1], order[idx]];
+        await moveTabOrder(order);
+      });
       row.querySelector("[data-save-tab]").addEventListener("click", async () => {
         const newName = row.querySelector(`[data-tab-name="${t.id}"]`).value.trim();
         if (!newName) return;

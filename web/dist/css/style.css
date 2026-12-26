@@ -3905,6 +3905,52 @@ select option:checked, .select option:checked {
   background: var(--accent-soft);
   color: var(--text);
 }
+.tab-btn.tab-drag-before {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.tab-btn.tab-drag-after {
+  box-shadow: inset -3px 0 0 var(--accent);
+}
+.tab-mgr-row {
+  align-items: center;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  transition: border-color var(--transition), background var(--transition), opacity var(--transition);
+}
+.tab-mgr-row.tab-dragging {
+  opacity: 0.45;
+}
+.tab-mgr-row.tab-drag-over {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.tab-drag-handle {
+  cursor: grab;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  letter-spacing: -1px;
+  padding: 4px 3px;
+  user-select: none;
+  flex-shrink: 0;
+}
+.tab-drag-handle:active {
+  cursor: grabbing;
+}
+.tab-move-btns {
+  display: inline-flex;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.tab-move-btns .widget-ctrl-btn {
+  width: 24px;
+  height: 24px;
+  font-size: 0.65rem;
+}
+.tab-move-btns .widget-ctrl-btn:disabled {
+  opacity: 0.25;
+  pointer-events: none;
+}
 .widget-card.hide-tile-header .widget-header {
   position: absolute;
   top: 6px;
