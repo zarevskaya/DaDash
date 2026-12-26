@@ -3224,23 +3224,47 @@ body.readonly-mode .widget-controls [data-action="delete"] {
   z-index: 4;
 }
 
+/* Display mode & layout overrides for canvas app tiles */
+.canvas-app.layout-icon-only {
+  justify-content: center;
+  align-items: center;
+  gap: 0;
+}
+.canvas-app.layout-stacked {
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  gap: 5px;
+}
+.canvas-app.layout-stacked .canvas-app-info {
+  width: 100%;
+  flex: 0 1 auto;
+}
+.canvas-app.layout-horizontal {
+  flex-direction: row;
+  justify-content: flex-start;
+  align-items: center;
+  text-align: left;
+}
+
 /* Narrow / compact canvas app tile (e.g. 1x1) -> stack icon above name */
 @container tile (max-width: 155px) {
-  .canvas-app {
+  .canvas-app:not(.layout-horizontal):not(.layout-icon-only) {
     flex-direction: column;
     justify-content: center;
     align-items: center;
     text-align: center;
     gap: 5px;
   }
-  .canvas-app-info {
+  .canvas-app:not(.layout-horizontal):not(.layout-icon-only) .canvas-app-info {
     width: 100%;
     flex: 0 1 auto;
   }
-  .canvas-app-host {
+  .canvas-app:not(.layout-horizontal):not(.layout-icon-only) .canvas-app-host {
     display: none;
   }
-  .canvas-app-name {
+  .canvas-app:not(.layout-horizontal):not(.layout-icon-only) .canvas-app-name {
     font-size: clamp(0.66rem, 11cqw, 0.78rem);
   }
 }

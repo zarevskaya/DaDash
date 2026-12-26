@@ -1442,12 +1442,17 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       actions.className = "canvas-cat-tab-actions";
       actions.innerHTML = `
         <button type="button" class="widget-ctrl-btn" data-cat-add-app title="Ajouter une app dans cette catégorie">${iconSVG("plus", 12)}</button>
+        <button type="button" class="widget-ctrl-btn" data-cat-display title="Affichage des icônes (nom, URL, disposition...)">${iconSVG("sliders", 12)}</button>
         <button type="button" class="widget-ctrl-btn" data-cat-edit title="Renommer">${iconSVG("edit", 12)}</button>
         <button type="button" class="widget-ctrl-btn danger" data-cat-del title="Supprimer">${iconSVG("trash", 12)}</button>
       `;
       actions.querySelector("[data-cat-add-app]").addEventListener("click", (e) => {
         e.stopPropagation();
         openBookmarkModal(it.widget.id, it.categories, { category_id: cat.id });
+      });
+      actions.querySelector("[data-cat-display]").addEventListener("click", (e) => {
+        e.stopPropagation();
+        openEditWidgetModal(it.widget);
       });
       actions.querySelector("[data-cat-edit]").addEventListener("click", (e) => {
         e.stopPropagation();
@@ -1531,6 +1536,13 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       innerGrid.appendChild(emptyCat);
     }
 
+    const displayMode = it.widget.config?.display_mode || "icon_name_url";
+    const cardLayout = it.widget.config?.card_layout || "auto";
+    const showPingGlobally = it.widget.config?.show_ping !== false;
+    const showName = displayMode === "icon_name_url" || displayMode === "icon_name";
+    const showURL = displayMode === "icon_name_url" || displayMode === "icon_url";
+    const isIconOnly = displayMode === "icon_only";
+
     appEntries.forEach((ae) => {
       const item = ae.bookmark;
       const appTile = document.createElement("div");
@@ -1545,23 +1557,23 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       try { host = new URL(item.url).host; } catch {}
       const iconURL = resolveAppIconURL(item.name, item.icon_override);
       const link = document.createElement(state.editMode ? "div" : "a");
-      link.className = "canvas-app";
+      const layoutCls = isIconOnly
+        ? " layout-icon-only"
+        : (cardLayout === "stacked" ? " layout-stacked" : (cardLayout === "horizontal" ? " layout-horizontal" : ""));
+      link.className = `canvas-app${layoutCls}`;
       link.title = `${item.name} — ${host}`;
       if (!state.editMode) {
         link.href = item.url;
         link.target = "_blank";
         link.rel = "noopener noreferrer";
       }
-      link.innerHTML = `
-        <div class="canvas-app-icon"><img src="${iconURL}" alt="${item.name}" loading="lazy" /></div>
-        <div class="canvas-app-info">
-          <div class="canvas-app-name">${item.name}</div>
-          <div class="canvas-app-host">${host}</div>
-        </div>
-      `;
+      const infoHTML = isIconOnly
+        ? ""
+        : `<div class="canvas-app-info">${showName ? `<div class="canvas-app-name">${item.name}</div>` : ""}${showURL ? `<div class="canvas-app-host">${host}</div>` : ""}</div>`;
+      link.innerHTML = `<div class="canvas-app-icon"><img src="${iconURL}" alt="${item.name}" loading="lazy" /></div>${infoHTML}`;
       appTile.appendChild(link);
 
-      if (item.ping_enabled && !state.editMode) {
+      if (showPingGlobally && item.ping_enabled && !state.editMode) {
         const dot = document.createElement("span");
         dot.className = "ping-dot";
         dot.dataset.pingId = item.id;
