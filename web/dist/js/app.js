@@ -1277,6 +1277,7 @@ function getEffectiveCategoryDisplay(catId, widget, layout) {
     display_mode: ov?.display_mode || base.display_mode || "icon_name_url",
     card_layout: ov?.card_layout || base.card_layout || "auto",
     show_ping: ov?.show_ping !== undefined ? ov.show_ping : base.show_ping !== false,
+    hide_title: ov?.hide_title !== undefined ? !!ov.hide_title : !!base.hide_cat_title,
     tile_opacity: Number.isFinite(tileOpacity) ? Math.max(0, Math.min(100, tileOpacity)) : null,
     panel_opacity: Number.isFinite(panelOpacity) ? Math.max(0, Math.min(100, panelOpacity)) : null,
     hasOverride: !!ov,
@@ -1372,6 +1373,10 @@ function openCategoryDisplayModal(cat, widget, layout) {
         <input type="checkbox" name="show_ping" ${cur.show_ping ? "checked" : ""} />
         <span>Afficher la pastille de statut (ping)</span>
       </label>
+      <label class="checkbox-row">
+        <input type="checkbox" name="hide_title" ${cur.hide_title ? "checked" : ""} />
+        <span>Masquer le titre (onglet) de la catégorie</span>
+      </label>
       <div class="modal-actions" style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
         ${cat && cur.hasOverride ? `<button type="button" class="btn btn-ghost btn-sm" id="cat-display-reset" style="margin-right:auto;">Revenir au défaut global</button>` : ""}
         <button type="button" class="btn btn-ghost" id="cat-display-cancel">Annuler</button>
@@ -1405,19 +1410,20 @@ function openCategoryDisplayModal(cat, widget, layout) {
     const display_mode = fd.get("display_mode") || "icon_name_url";
     const card_layout = fd.get("card_layout") || "auto";
     const show_ping = form.querySelector('[name="show_ping"]').checked;
+    const hide_title = form.querySelector('[name="hide_title"]')?.checked || false;
     const panelTouched = panelSlider?.dataset.touched === "1";
     const panel_opacity = panelTouched ? Math.max(0, Math.min(100, 100 - Number(panelSlider.value))) : null;
     const tileTouched = transpSlider?.dataset.touched === "1";
     const tile_opacity = tileTouched ? Math.max(0, Math.min(100, 100 - Number(transpSlider.value))) : null;
     try {
       if (scope === "category" && cat) {
-        const entry = { display_mode, card_layout, show_ping };
+        const entry = { display_mode, card_layout, show_ping, hide_title };
         if (panel_opacity !== null) entry.panel_opacity = panel_opacity;
         if (tile_opacity !== null) entry.tile_opacity = tile_opacity;
         layout[`cd:${cat.id}`] = entry;
         await saveCanvasLayout(layout);
       } else if (widget) {
-        const nextCfg = { ...(widget.config || {}), display_mode, card_layout, show_ping };
+        const nextCfg = { ...(widget.config || {}), display_mode, card_layout, show_ping, hide_cat_title: hide_title };
         delete nextCfg.tile_opacity;
         await api.updateWidget(widget.id, {
           tab_id: widget.tab_id || "tab-default",
@@ -2170,6 +2176,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       const w = it.widget;
       const meta = state.catalog.find((c) => c.type === w.type) || { icon: "layout-grid", name: w.type };
       tile.classList.add("canvas-widget-tile", "widget-card");
+      if (w.config?.hide_header) tile.classList.add("hide-tile-header");
       tile.dataset.widgetId = w.id;
       tile.dataset.widgetType = w.type;
       tile.dataset.widgetTitle = w.title;
@@ -2486,6 +2493,10 @@ async function renderCanvasGrid(grid, visibleWidgets) {
 
     const disp = getEffectiveCategoryDisplay(cat.id, it.widget, layout);
     applyCategoryPanelOpacity(tile, disp);
+    if (disp.hide_title) {
+      tile.classList.add("cat-hide-title");
+      tile.classList.remove("cat-collapsed");
+    }
 
     appEntries.forEach((ae) => {
       const item = ae.bookmark;
@@ -2565,7 +2576,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
   // Ajustement visuel des catégories repliées (hauteur d'onglet uniquement, sans espace vide ni modification de la base)
   applyCollapsedVisualLayout = () => {
     const collapsedSet = getCollapsedCategories();
-    const hasCollapsed = items.some((it) => it.kind === "category" && collapsedSet.has(it.category.id));
+    const hasCollapsed = items.some((it) => it.kind === "category" && it.el?.classList.contains("cat-collapsed"));
     if (!hasCollapsed || state.editMode || window.innerWidth <= 720) {
       canvas.style.gridTemplateRows = "";
       items.forEach((it) => {
@@ -2583,7 +2594,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     const horizOverlap = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x;
 
     sorted.forEach((it) => {
-      const isCol = it.kind === "category" && collapsedSet.has(it.category.id);
+      const isCol = it.kind === "category" && it.el?.classList.contains("cat-collapsed");
       const vh = isCol ? 1 : it.rect.h;
       let vy = it.rect.y;
 
@@ -2600,7 +2611,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
           const origGap = it.rect.y - (prev.rect.y + prev.rect.h);
           if (origGap < minOrigGapAbove) minOrigGapAbove = origGap;
           if (pv.y + pv.h > maxVisBottomAbove) maxVisBottomAbove = pv.y + pv.h;
-          if (prev.kind === "category" && collapsedSet.has(prev.category.id)) {
+          if (prev.kind === "category" && prev.el?.classList.contains("cat-collapsed")) {
             hasCollapsedAbove = true;
           } else if (pv.y < prev.rect.y) {
             hasCollapsedAbove = true;

@@ -3903,7 +3903,8 @@ select option:checked, .select option:checked {
 .widget-card.hide-tile-header .widget-title-group { display: none; }
 .widget-card.hide-tile-header:hover .widget-header,
 .widget-card.hide-tile-header:focus-within .widget-header,
-.widget-card.hide-tile-header.editing .widget-header {
+.widget-card.hide-tile-header.editing .widget-header,
+.widget-card.hide-tile-header.canvas-editing .widget-header {
   opacity: 1;
   pointer-events: auto;
 }
@@ -4584,6 +4585,15 @@ select option:checked, .select option:checked {
 }
 .canvas-tile.canvas-category-tile.cat-collapsed .canvas-cat-count {
   display: inline-flex;
+}
+.canvas-tile.canvas-category-tile.cat-hide-title:not(.canvas-editing) .canvas-cat-tab-row {
+  display: none;
+}
+.canvas-tile.canvas-category-tile.cat-hide-title:not(.canvas-editing) .canvas-cat-panel {
+  border-radius: var(--radius-lg);
+}
+.canvas-tile.canvas-category-tile.cat-hide-title.canvas-editing .canvas-cat-tab {
+  opacity: 0.48;
 }
 [data-glass="on"] .canvas-cat-tab {
   backdrop-filter: blur(var(--glass-blur, 12px));
