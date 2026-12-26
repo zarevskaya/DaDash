@@ -52,7 +52,7 @@ CREATE INDEX IF NOT EXISTS idx_categories_widget ON bookmark_categories(widget_i
 CREATE INDEX IF NOT EXISTS idx_bookmarks_category ON bookmarks(category_id, position);
 
 INSERT OR IGNORE INTO settings (key, value) VALUES
-    ('title', 'Dadash'),
+    ('title', 'DaDash'),
     ('subtitle', 'Homelab Control Center'),
     ('theme', 'dark'),
     ('auth_enabled', 'false'),

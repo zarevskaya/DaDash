@@ -1,16 +1,17 @@
 <!DOCTYPE html>
-<html lang="fr" data-theme="dark">
+<html lang="fr" data-theme="dark" data-mode="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#6366f1" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="Dadash" />
+  <meta name="apple-mobile-web-app-title" content="DaDash" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/icon.svg" />
   <link rel="apple-touch-icon" href="/icon.svg" />
-  <title>Dadash — Homelab Dashboard</title>
+  <link rel="preload" href="/fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+  <title>DaDash — Homelab Dashboard</title>
   <link rel="stylesheet" href="/css/style.css" />
 </head>
 <body>
@@ -34,7 +35,7 @@
       <div class="brand-mark large">
         <img src="/icon.svg" alt="DaDash" style="width:100%;height:100%;display:block;border-radius:inherit;" />
       </div>
-      <h1 id="login-title">Dadash</h1>
+      <h1 id="login-title">DaDash</h1>
       <p class="muted">Entrez votre mot de passe pour accéder au tableau de bord.</p>
       <form id="login-form" class="form-stack">
         <input type="password" id="login-password" class="input" placeholder="Mot de passe administrateur" required autocomplete="current-password" />
@@ -52,7 +53,7 @@
           <img src="/icon.svg" alt="DaDash" style="width:100%;height:100%;display:block;border-radius:inherit;" />
         </div>
         <div>
-          <h1 id="app-title" class="brand-title">Dadash</h1>
+          <h1 id="app-title" class="brand-title">DaDash</h1>
           <p id="app-subtitle" class="brand-subtitle">Homelab Control Center</p>
         </div>
       </div>
@@ -114,7 +115,7 @@
       <button id="btn-done-edit" class="btn btn-primary btn-sm">Terminer</button>
     </div>
 
-    <section id="settings-panel" class="settings-panel hidden" aria-label="Paramètres de Dadash"></section>
+    <section id="settings-panel" class="settings-panel hidden" aria-label="Paramètres de DaDash"></section>
 
     <main id="dashboard-grid" class="dashboard-grid" aria-live="polite"></main>
   </div>

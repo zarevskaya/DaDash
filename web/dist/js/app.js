@@ -3,6 +3,7 @@ import { hydrateIcons, iconSVG, resolveAppIconURL, appInitials } from "./icons.j
 import { widgetRenderers } from "./widgets.js";
 
 const state = {
+  version: "",
   settings: {},
   catalog: [],
   presets: [],
@@ -24,6 +25,76 @@ const state = {
   searchSelectedIdx: -1,
 };
 
+const THEME_CACHE_KEY = "dashdash.ui";
+const LEGACY_THEME_CACHE_KEY = "dashdash_theme_cache";
+const themeMediaQuery = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
+let currentThemePref = "dark";
+
+function resolveThemeMode(theme) {
+  if (theme === "light") return "light";
+  if (theme === "auto") {
+    return themeMediaQuery && themeMediaQuery.matches ? "light" : "dark";
+  }
+  return "dark";
+}
+
+function readThemeCache() {
+  try {
+    const raw = localStorage.getItem(THEME_CACHE_KEY) || localStorage.getItem(LEGACY_THEME_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function updateThemeColorMeta() {
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (!meta) return;
+  const bg = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
+  if (bg) meta.setAttribute("content", bg);
+}
+
+function saveThemeCache(partial = {}) {
+  try {
+    const prev = readThemeCache();
+    const next = {
+      theme: partial.theme ?? prev.theme ?? currentThemePref ?? "dark",
+      theme_preset: partial.theme_preset ?? prev.theme_preset ?? (document.documentElement.getAttribute("data-theme-preset") || "default"),
+      accent: partial.accent ?? prev.accent ?? (document.documentElement.getAttribute("data-accent") || "indigo"),
+      anti_coil_whine: partial.anti_coil_whine ?? prev.anti_coil_whine ?? (document.documentElement.getAttribute("data-anti-coil-whine") === "on"),
+    };
+    localStorage.setItem(THEME_CACHE_KEY, JSON.stringify(next));
+  } catch {}
+}
+
+function applyAntiCoilWhine(enabled) {
+  const on = enabled === true || enabled === "true" || enabled === "on";
+  if (on) {
+    document.documentElement.setAttribute("data-anti-coil-whine", "on");
+  } else {
+    document.documentElement.removeAttribute("data-anti-coil-whine");
+  }
+}
+
+function applyCachedTheme() {
+  try {
+    const cached = readThemeCache();
+    if (cached.theme) applyTheme(cached.theme);
+    if (cached.theme_preset) applyThemePreset(cached.theme_preset);
+    if (cached.accent) applyAccent(cached.accent);
+    if (cached.anti_coil_whine !== undefined) applyAntiCoilWhine(cached.anti_coil_whine);
+  } catch {}
+  updateThemeColorMeta();
+}
+
+themeMediaQuery?.addEventListener?.("change", () => {
+  if (currentThemePref === "auto") {
+    applyTheme("auto");
+  }
+});
+
 function applyAccent(color) {
   const allowed = ["indigo", "cyan", "emerald", "amber", "rose", "violet"];
   const c = allowed.includes(color) ? color : "indigo";
@@ -32,16 +103,18 @@ function applyAccent(color) {
   } else {
     document.documentElement.setAttribute("data-accent", c);
   }
+  updateThemeColorMeta();
 }
 
 function applyThemePreset(preset) {
-  const allowed = ["default", "oled", "catppuccin", "nord", "tokyo", "dracula"];
+  const allowed = ["default", "oled", "catppuccin", "nord", "tokyo", "dracula", "rose-pine"];
   const p = allowed.includes(preset) ? preset : "default";
   if (p === "default") {
     document.documentElement.removeAttribute("data-theme-preset");
   } else {
     document.documentElement.setAttribute("data-theme-preset", p);
   }
+  updateThemeColorMeta();
 }
 
 function applyAppearance(settings = {}) {
@@ -78,6 +151,7 @@ function applyAppearance(settings = {}) {
   }
   const readonly = settings.readonly_mode === "true";
   document.body.classList.toggle("readonly-mode", readonly);
+  applyAntiCoilWhine(settings.anti_coil_whine === "true");
 }
 
 function applyBackground(settings = {}) {
@@ -743,6 +817,7 @@ function closeSettingsPanel(revertPreview = false) {
   if (state.editMode) $("edit-banner")?.classList.remove("hidden");
   $("btn-settings")?.classList.remove("active");
   if (revertPreview && state.settings) {
+    applyTheme(state.settings.theme || "dark");
     applyAccent(state.settings.accent_color || "indigo");
     applyBackground(state.settings);
     applyAppearance(state.settings);
@@ -756,13 +831,17 @@ function openSettingsPanel(title, contentNode) {
     return;
   }
   closeModal();
+  const versionBadge = state.version ? `<span class="settings-version mono">v${state.version}</span>` : "";
   panel.innerHTML = `
     <div class="glass-card settings-panel-card">
       <div class="settings-panel-header">
         <div class="settings-panel-heading">
           <span class="settings-panel-icon">${iconSVG("settings", 18)}</span>
           <div>
-            <h2 class="settings-panel-title">${title}</h2>
+            <div class="settings-panel-title-row">
+              <h2 class="settings-panel-title">${title}</h2>
+              ${versionBadge}
+            </div>
             <p class="settings-panel-sub">Modifiez vos préférences en direct — les changements d'apparence s'appliquent instantanément en aperçu.</p>
           </div>
         </div>
@@ -785,16 +864,21 @@ function openSettingsPanel(title, contentNode) {
 }
 
 function applyTheme(theme) {
-  const t = theme === "light" ? "light" : "dark";
-  document.documentElement.setAttribute("data-theme", t);
+  const pref = theme === "light" || theme === "auto" ? theme : "dark";
+  currentThemePref = pref;
+  const resolved = resolveThemeMode(pref);
+  document.documentElement.setAttribute("data-theme", resolved);
+  document.documentElement.dataset.mode = resolved;
   const slot = $("btn-theme")?.querySelector(".icon-slot");
   if (slot) {
-    slot.dataset.icon = t === "dark" ? "sun" : "moon";
+    slot.dataset.icon = resolved === "dark" ? "sun" : "moon";
     slot.innerHTML = iconSVG(slot.dataset.icon, 16);
   }
+  updateThemeColorMeta();
 }
 
 async function boot() {
+  applyCachedTheme();
   hydrateIcons();
   bindGlobalEvents();
 
@@ -822,7 +906,7 @@ async function loadDashboard() {
   $("login-screen").classList.add("hidden");
   $("app-shell").classList.remove("hidden");
 
-  const [settings, catalog, presets, tabs, widgets, integrations, allBookmarks] = await Promise.all([
+  const [settings, catalog, presets, tabs, widgets, integrations, allBookmarks, health] = await Promise.all([
     api.getSettings(),
     api.getCatalog(),
     api.listPresets(),
@@ -830,8 +914,10 @@ async function loadDashboard() {
     api.listWidgets(),
     api.listIntegrations(),
     api.listAllBookmarks().catch(() => []),
+    api.health().catch(() => ({})),
   ]);
 
+  state.version = health?.version || state.version || "";
   state.settings = settings;
   state.catalog = catalog;
   state.presets = presets;
@@ -844,13 +930,19 @@ async function loadDashboard() {
     state.activeTabId = state.tabs[0].id;
   }
 
-  $("app-title").textContent = settings.title || "Dadash";
+  $("app-title").textContent = settings.title || "DaDash";
   $("app-subtitle").textContent = settings.subtitle || "";
-  document.title = `${settings.title || "Dadash"} — Homelab`;
+  document.title = `${settings.title || "DaDash"} — Homelab`;
   applyTheme(settings.theme || "dark");
   applyAccent(settings.accent_color || "indigo");
   applyBackground(settings);
   applyAppearance(settings);
+  saveThemeCache({
+    theme: settings.theme || "dark",
+    theme_preset: settings.theme_preset || "default",
+    accent: settings.accent_color || "indigo",
+    anti_coil_whine: settings.anti_coil_whine === "true",
+  });
 
   renderTabsBar();
   renderInfobar();
@@ -4153,6 +4245,8 @@ function openSettingsModal() {
   const infobarCfg = getInfobarConfig();
   const pinnableWidgets = state.widgets.filter((w) => ["jellyfin", "immich", "komga", "proxmox", "sysinfo", "customapi"].includes(w.type));
   let selectedAccent = state.settings.accent_color || "indigo";
+  let selectedThemeMode = ["dark", "light", "auto"].includes(state.settings.theme) ? state.settings.theme : "dark";
+  const antiCoilOn = state.settings.anti_coil_whine === "true";
   const currentEngine = state.settings.search_engine || "duckduckgo";
   const customURL = state.settings.search_custom_url || "";
   let prefixes = getSearchPrefixes().map((p) => ({ ...p }));
@@ -4188,7 +4282,7 @@ function openSettingsModal() {
       <div class="form-row">
         <div class="field" style="flex:1;">
           <label>Nom du dashboard</label>
-          <input class="input" name="title" value="${state.settings.title || "Dadash"}" required />
+          <input class="input" name="title" value="${state.settings.title || "DaDash"}" required />
         </div>
         <div class="field" style="flex:1;">
           <label>Sous-titre</label>
@@ -4201,6 +4295,14 @@ function openSettingsModal() {
           <option value="canvas" ${(state.settings.layout_mode || "canvas") !== "bento" ? "selected" : ""}>Grille libre 2D unifiée (recommandé)</option>
           <option value="bento" ${state.settings.layout_mode === "bento" ? "selected" : ""}>Bento fluide (S / M / L / XL)</option>
         </select>
+      </div>
+      <div class="field">
+        <label>Mode d'affichage</label>
+        <div class="theme-mode-group" role="group" aria-label="Mode d'affichage">
+          <button type="button" class="theme-mode-btn ${selectedThemeMode === "dark" ? "active" : ""}" data-theme-mode="dark">${iconSVG("moon", 14)}<span>Sombre</span></button>
+          <button type="button" class="theme-mode-btn ${selectedThemeMode === "light" ? "active" : ""}" data-theme-mode="light">${iconSVG("sun", 14)}<span>Clair</span></button>
+          <button type="button" class="theme-mode-btn ${selectedThemeMode === "auto" ? "active" : ""}" data-theme-mode="auto">${iconSVG("monitor", 14)}<span>Auto</span></button>
+        </div>
       </div>
       <div class="form-row">
         <div class="field" style="flex:1;">
@@ -4323,6 +4425,10 @@ function openSettingsModal() {
         <input class="range-slider" type="range" name="icon_bg_transparency" min="0" max="100" value="${Math.max(0, Math.min(100, 100 - Number(state.settings.icon_bg_opacity ?? 50)))}" />
         <div class="range-scale"><span>Opaque</span><span>Transparent (sans cadre)</span></div>
       </div>
+      <label class="checkbox-row">
+        <input type="checkbox" name="anti_coil_whine" id="chk-anti-coil-whine" ${antiCoilOn ? "checked" : ""} />
+        <span>Mode Anti Coil Whine — désactive les animations de fond et le flou GPU (backdrop-filter)</span>
+      </label>
       <div class="field">
         <label>CSS personnalisé (optionnel)</label>
         <textarea class="notes-textarea" name="custom_css" style="min-height:70px;" placeholder=".widget-card { /* vos règles CSS */ }">${state.settings.custom_css || ""}</textarea>
@@ -4602,6 +4708,16 @@ function openSettingsModal() {
   });
   form.querySelector("#btn-cancel-settings")?.addEventListener("click", () => closeSettingsPanel(true));
 
+  form.querySelectorAll("[data-theme-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      selectedThemeMode = btn.dataset.themeMode;
+      applyTheme(selectedThemeMode);
+      form.querySelectorAll("[data-theme-mode]").forEach((b) => b.classList.toggle("active", b === btn));
+    });
+  });
+  form.querySelector("#chk-anti-coil-whine")?.addEventListener("change", (e) => {
+    applyAntiCoilWhine(e.target.checked);
+  });
   form.querySelector("#set-theme-preset")?.addEventListener("change", (e) => {
     applyThemePreset(e.target.value);
   });
@@ -4925,7 +5041,9 @@ function openSettingsModal() {
       const updated = await api.updateSettings({
         title: fd.get("title"),
         subtitle: fd.get("subtitle"),
+        theme: selectedThemeMode,
         accent_color: selectedAccent,
+        anti_coil_whine: form.querySelector('[name="anti_coil_whine"]')?.checked || false,
         tabs_enabled: tabsChk.checked,
         infobar_enabled: ibChk.checked,
         infobar_config: JSON.stringify(nextInfobarCfg),
@@ -4964,11 +5082,19 @@ function openSettingsModal() {
         new_password: fd.get("new_password") || undefined,
       });
       state.settings = updated;
-      $("app-title").textContent = updated.title;
+      $("app-title").textContent = updated.title || "DaDash";
       $("app-subtitle").textContent = updated.subtitle;
+      document.title = `${updated.title || "DaDash"} — Homelab`;
+      applyTheme(updated.theme || "dark");
       applyAccent(updated.accent_color || "indigo");
       applyBackground(updated);
       applyAppearance(updated);
+      saveThemeCache({
+        theme: updated.theme || state.settings.theme || "dark",
+        theme_preset: updated.theme_preset || "default",
+        accent: updated.accent_color || "indigo",
+        anti_coil_whine: updated.anti_coil_whine === "true",
+      });
       $("btn-logout").classList.toggle("hidden", updated.auth_enabled !== "true");
       renderTabsBar();
       renderInfobar();
@@ -4980,7 +5106,7 @@ function openSettingsModal() {
     }
   });
 
-  openSettingsPanel("Configuration de Dadash", form);
+  openSettingsPanel("Configuration de DaDash", form);
 }
 
 function bindGlobalEvents() {
@@ -5017,6 +5143,7 @@ function bindGlobalEvents() {
   $("btn-theme").addEventListener("click", async () => {
     const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
     applyTheme(next);
+    saveThemeCache({ theme: next });
     state.settings.theme = next;
     await api.updateSettings({ theme: next }).catch(() => {});
   });

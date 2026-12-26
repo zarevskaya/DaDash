@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -102,5 +103,44 @@ func TestPresetsNonEmpty(t *testing.T) {
 	}
 	if len(list) < 40 {
 		t.Fatalf("expected >= 40 presets, got %d", len(list))
+	}
+}
+
+func TestHealthVersionAndThemeAutoSetting(t *testing.T) {
+	h := newTestHandler(t)
+
+	// /api/health exposes Version
+	req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("health status = %d", rec.Code)
+	}
+	var health map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &health); err != nil {
+		t.Fatal(err)
+	}
+	if health["version"] != Version {
+		t.Fatalf("health version = %v, want %q", health["version"], Version)
+	}
+
+	// PUT /api/settings accepts theme="auto" and anti_coil_whine=true
+	payload := []byte(`{"theme":"auto","anti_coil_whine":true}`)
+	putReq := httptest.NewRequest(http.MethodPut, "/api/settings", bytes.NewReader(payload))
+	putReq.Header.Set("Content-Type", "application/json")
+	putRec := httptest.NewRecorder()
+	h.ServeHTTP(putRec, putReq)
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("update settings status = %d (body=%s)", putRec.Code, putRec.Body.String())
+	}
+	var updated map[string]string
+	if err := json.Unmarshal(putRec.Body.Bytes(), &updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated["theme"] != "auto" {
+		t.Fatalf("updated theme = %q, want %q", updated["theme"], "auto")
+	}
+	if updated["anti_coil_whine"] != "true" {
+		t.Fatalf("updated anti_coil_whine = %q, want %q", updated["anti_coil_whine"], "true")
 	}
 }

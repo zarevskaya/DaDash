@@ -1,6 +1,6 @@
 {
-  "name": "Dadash — Homelab Dashboard",
-  "short_name": "Dadash",
+  "name": "DaDash — Homelab Dashboard",
+  "short_name": "DaDash",
   "description": "Tableau de bord homelab léger, rapide et auto-hébergé.",
   "start_url": "/",
   "display": "standalone",

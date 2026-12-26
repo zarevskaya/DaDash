@@ -19,10 +19,14 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
+// Version est la version applicative exposée par /api/health (injectable via -ldflags).
+var Version = "2.3.0"
+
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status": "ok",
-		"app":    "dashdash",
+		"status":  "ok",
+		"app":     "dashdash",
+		"version": Version,
 	})
 }
 
@@ -85,6 +89,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		BgAnimSpeed     *int    `json:"bg_anim_speed"`
 		CardHoverEffect *string `json:"card_hover_effect"`
 		GlassBlur       *int    `json:"glass_blur"`
+		AntiCoilWhine   *bool   `json:"anti_coil_whine"`
 		InfobarEnabled  *bool   `json:"infobar_enabled"`
 		InfobarConfig   *string `json:"infobar_config"`
 		AuthEnabled     *bool   `json:"auth_enabled"`
@@ -123,14 +128,14 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	if body.Title != nil {
 		t := strings.TrimSpace(*body.Title)
 		if t == "" {
-			t = "Dadash"
+			t = "DaDash"
 		}
 		_ = s.store.SetSetting("title", t)
 	}
 	if body.Subtitle != nil {
 		_ = s.store.SetSetting("subtitle", strings.TrimSpace(*body.Subtitle))
 	}
-	if body.Theme != nil && (*body.Theme == "dark" || *body.Theme == "light") {
+	if body.Theme != nil && (*body.Theme == "dark" || *body.Theme == "light" || *body.Theme == "auto") {
 		_ = s.store.SetSetting("theme", *body.Theme)
 	}
 	if body.AccentColor != nil {
@@ -182,6 +187,13 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	if body.GlassBlur != nil && *body.GlassBlur >= 0 && *body.GlassBlur <= 32 {
 		_ = s.store.SetSetting("glass_blur", strconv.Itoa(*body.GlassBlur))
 	}
+	if body.AntiCoilWhine != nil {
+		if *body.AntiCoilWhine {
+			_ = s.store.SetSetting("anti_coil_whine", "true")
+		} else {
+			_ = s.store.SetSetting("anti_coil_whine", "false")
+		}
+	}
 	if body.InfobarEnabled != nil {
 		if *body.InfobarEnabled {
 			_ = s.store.SetSetting("infobar_enabled", "true")
@@ -222,7 +234,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.ThemePreset != nil {
 		switch *body.ThemePreset {
-		case "default", "oled", "catppuccin", "nord", "tokyo", "dracula":
+		case "default", "oled", "catppuccin", "nord", "tokyo", "dracula", "rose-pine":
 			_ = s.store.SetSetting("theme_preset", *body.ThemePreset)
 		}
 	}
