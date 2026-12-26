@@ -323,6 +323,43 @@ html::-webkit-scrollbar-thumb:active {
     rgba(15, 23, 42, 0.03) 4px
   );
 }
+.bg-effect[data-bg-effect="dots"] {
+  background-image: radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+[data-theme="light"] .bg-effect[data-bg-effect="dots"] {
+  background-image: radial-gradient(rgba(15, 23, 42, 0.10) 1px, transparent 1px);
+}
+.bg-effect[data-bg-effect="glow_frame"] {
+  box-shadow:
+    inset 0 0 90px color-mix(in srgb, var(--accent) 18%, transparent),
+    inset 0 0 28px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.bg-effect[data-bg-effect="top_spotlight"] {
+  background: radial-gradient(ellipse 75% 42% at 50% -6%, color-mix(in srgb, var(--accent) 24%, transparent), transparent 72%);
+}
+.bg-effect[data-bg-effect="crt"] {
+  background:
+    radial-gradient(ellipse at center, transparent 48%, rgba(0, 0, 0, 0.42) 100%),
+    repeating-linear-gradient(
+      to bottom,
+      transparent 0px,
+      transparent 2px,
+      rgba(255, 255, 255, 0.022) 2px,
+      rgba(255, 255, 255, 0.022) 4px
+    );
+}
+[data-theme="light"] .bg-effect[data-bg-effect="crt"] {
+  background:
+    radial-gradient(ellipse at center, transparent 56%, rgba(15, 23, 42, 0.12) 100%),
+    repeating-linear-gradient(
+      to bottom,
+      transparent 0px,
+      transparent 2px,
+      rgba(15, 23, 42, 0.025) 2px,
+      rgba(15, 23, 42, 0.025) 4px
+    );
+}
 
 /* Animated Background Modes (GPU-friendly CSS, zero external deps) */
 .bg-ambient[data-bg-mode="aurora"] {
@@ -477,6 +514,204 @@ html::-webkit-scrollbar-thumb:active {
     radial-gradient(3px 3px at 80% 82%, rgba(56, 189, 248, 0.40), transparent 70%);
   background-size: 460px 460px;
   animation: bgParticlesRise calc(36s * var(--bg-speed, 1)) linear infinite reverse;
+}
+
+/* Nebula: deep rotating cosmic clouds + subtle stardust */
+.bg-ambient[data-bg-mode="nebula"] {
+  background:
+    radial-gradient(60% 50% at 22% 28%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 72%),
+    radial-gradient(55% 48% at 78% 72%, rgba(236, 72, 153, 0.16), transparent 72%);
+}
+.bg-ambient[data-bg-mode="nebula"] .orb {
+  display: block;
+  position: absolute;
+  will-change: transform, opacity;
+}
+.bg-ambient[data-bg-mode="nebula"] .orb-1 {
+  width: 78vmax;
+  height: 78vmax;
+  top: -24vmax;
+  left: -18vmax;
+  border-radius: 44% 56% 52% 48%;
+  background: radial-gradient(circle at 40% 45%, color-mix(in srgb, var(--accent) 34%, transparent), rgba(139, 92, 246, 0.14) 45%, transparent 70%);
+  animation: bgNebulaSpin calc(42s * var(--bg-speed, 1)) linear infinite;
+}
+.bg-ambient[data-bg-mode="nebula"] .orb-2 {
+  width: 70vmax;
+  height: 70vmax;
+  bottom: -24vmax;
+  right: -16vmax;
+  border-radius: 52% 48% 44% 56%;
+  background: radial-gradient(circle at 60% 55%, rgba(244, 63, 94, 0.24), rgba(6, 182, 212, 0.16) 48%, transparent 72%);
+  animation: bgNebulaSpin calc(54s * var(--bg-speed, 1)) linear infinite reverse;
+}
+.bg-ambient[data-bg-mode="nebula"] .orb-3 {
+  inset: -40px;
+  background-image:
+    radial-gradient(1.2px 1.2px at 16% 24%, rgba(255, 255, 255, 0.65), transparent),
+    radial-gradient(1.5px 1.5px at 58% 36%, rgba(216, 180, 254, 0.72), transparent),
+    radial-gradient(1.1px 1.1px at 82% 68%, rgba(186, 230, 253, 0.65), transparent),
+    radial-gradient(1.3px 1.3px at 34% 82%, rgba(255, 255, 255, 0.55), transparent);
+  background-size: 360px 360px;
+  animation: bgStarsTwinkle calc(9s * var(--bg-speed, 1)) ease-in-out infinite alternate;
+}
+
+/* Waves: soft undulating liquid-light ribbons */
+.bg-ambient[data-bg-mode="waves"] {
+  background: radial-gradient(80% 55% at 50% 100%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 72%);
+}
+.bg-ambient[data-bg-mode="waves"] .orb {
+  display: block;
+  position: absolute;
+  left: -25%;
+  width: 150%;
+  border-radius: 46% 54% 48% 52%;
+  will-change: transform;
+}
+.bg-ambient[data-bg-mode="waves"] .orb-1 {
+  height: 55vmax;
+  bottom: -30vmax;
+  background: linear-gradient(115deg, color-mix(in srgb, var(--accent) 26%, transparent), rgba(6, 182, 212, 0.18), transparent 78%);
+  animation: bgWaveDrift calc(18s * var(--bg-speed, 1)) ease-in-out infinite alternate;
+}
+.bg-ambient[data-bg-mode="waves"] .orb-2 {
+  height: 48vmax;
+  bottom: -28vmax;
+  background: linear-gradient(245deg, rgba(16, 185, 129, 0.20), color-mix(in srgb, var(--accent) 22%, transparent), transparent 76%);
+  animation: bgWaveDrift calc(24s * var(--bg-speed, 1)) ease-in-out infinite alternate-reverse;
+}
+.bg-ambient[data-bg-mode="waves"] .orb-3 {
+  height: 42vmax;
+  top: -26vmax;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 16%, transparent), rgba(139, 92, 246, 0.14), transparent 74%);
+  animation: bgWaveDrift calc(28s * var(--bg-speed, 1)) ease-in-out infinite alternate;
+}
+
+/* Matrix: subtle vertical glowing data-rain streaks */
+.bg-ambient[data-bg-mode="matrix"] {
+  background: radial-gradient(65% 55% at 50% 0%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 72%);
+}
+.bg-ambient[data-bg-mode="matrix"] .orb-1,
+.bg-ambient[data-bg-mode="matrix"] .orb-2 {
+  display: block;
+  position: absolute;
+  inset: -60px 0;
+  will-change: transform;
+}
+.bg-ambient[data-bg-mode="matrix"] .orb-1 {
+  background-image:
+    linear-gradient(to bottom, transparent 0%, color-mix(in srgb, var(--accent) 36%, transparent) 55%, transparent 100%),
+    linear-gradient(to bottom, transparent 0%, color-mix(in srgb, var(--accent-hover) 28%, transparent) 50%, transparent 100%),
+    linear-gradient(to bottom, transparent 0%, color-mix(in srgb, var(--accent) 24%, transparent) 60%, transparent 100%);
+  background-size: 2px 140px, 2px 190px, 1.5px 120px;
+  background-position: 18% 0, 52% 60px, 84% 20px;
+  background-repeat: repeat-y;
+  opacity: 0.55;
+  animation: bgMatrixFall calc(14s * var(--bg-speed, 1)) linear infinite;
+}
+.bg-ambient[data-bg-mode="matrix"] .orb-2 {
+  background-image:
+    linear-gradient(to bottom, transparent 0%, color-mix(in srgb, var(--accent) 26%, transparent) 50%, transparent 100%),
+    linear-gradient(to bottom, transparent 0%, color-mix(in srgb, var(--accent-hover) 22%, transparent) 55%, transparent 100%),
+    linear-gradient(to bottom, transparent 0%, color-mix(in srgb, var(--accent) 20%, transparent) 50%, transparent 100%);
+  background-size: 1.5px 170px, 2px 150px, 1.5px 210px;
+  background-position: 8% 40px, 36% 10px, 70% 90px;
+  background-repeat: repeat-y;
+  opacity: 0.42;
+  animation: bgMatrixFall calc(22s * var(--bg-speed, 1)) linear infinite;
+}
+
+/* Radar: concentric sonar rings + slow rotating sweep */
+.bg-ambient[data-bg-mode="radar"] {
+  background: radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--accent) 12%, transparent) 0%, transparent 62%);
+}
+.bg-ambient[data-bg-mode="radar"] .orb-1 {
+  display: block;
+  position: absolute;
+  inset: 0;
+  background-image: repeating-radial-gradient(
+    circle at 50% 50%,
+    transparent 0px,
+    transparent 74px,
+    color-mix(in srgb, var(--accent) 13%, transparent) 75px,
+    transparent 76px
+  );
+  mask-image: radial-gradient(circle at 50% 50%, #000 18%, transparent 72%);
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 18%, transparent 72%);
+  animation: bgRadarPulse calc(10s * var(--bg-speed, 1)) ease-in-out infinite alternate;
+}
+.bg-ambient[data-bg-mode="radar"] .orb-2 {
+  display: block;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 110vmax;
+  height: 110vmax;
+  margin-top: -55vmax;
+  margin-left: -55vmax;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    color-mix(in srgb, var(--accent) 20%, transparent) 0deg,
+    color-mix(in srgb, var(--accent) 6%, transparent) 24deg,
+    transparent 62deg,
+    transparent 360deg
+  );
+  mask-image: radial-gradient(circle at 50% 50%, #000 10%, transparent 66%);
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 10%, transparent 66%);
+  will-change: transform;
+  animation: bgRadarSweep calc(16s * var(--bg-speed, 1)) linear infinite;
+}
+
+/* Sunset: warm amber / coral / violet horizon breathing */
+.bg-ambient[data-bg-mode="sunset"] {
+  background:
+    radial-gradient(85% 55% at 50% 105%, rgba(249, 115, 22, 0.24), rgba(244, 63, 94, 0.14) 45%, transparent 75%),
+    radial-gradient(60% 45% at 20% 15%, rgba(139, 92, 246, 0.18), transparent 70%);
+}
+.bg-ambient[data-bg-mode="sunset"] .orb {
+  display: block;
+  position: absolute;
+  border-radius: 50%;
+  will-change: transform;
+}
+.bg-ambient[data-bg-mode="sunset"] .orb-1 {
+  width: 72vmax;
+  height: 40vmax;
+  bottom: -16vmax;
+  left: 14vmax;
+  background: radial-gradient(ellipse at center, rgba(251, 146, 60, 0.30), rgba(244, 63, 94, 0.16) 50%, transparent 72%);
+  animation: bgAurora1 calc(24s * var(--bg-speed, 1)) ease-in-out infinite alternate;
+}
+.bg-ambient[data-bg-mode="sunset"] .orb-2 {
+  width: 60vmax;
+  height: 36vmax;
+  top: -12vmax;
+  right: -10vmax;
+  background: radial-gradient(ellipse at center, rgba(168, 85, 247, 0.24), transparent 70%);
+  animation: bgAurora2 calc(28s * var(--bg-speed, 1)) ease-in-out infinite alternate;
+}
+
+@keyframes bgNebulaSpin {
+  0% { transform: rotate(0deg) scale(1); }
+  50% { transform: rotate(180deg) scale(1.08); }
+  100% { transform: rotate(360deg) scale(1); }
+}
+@keyframes bgWaveDrift {
+  0% { transform: translate3d(-4%, 2%, 0) rotate(-3deg); }
+  100% { transform: translate3d(5%, -3%, 0) rotate(3deg); }
+}
+@keyframes bgMatrixFall {
+  0% { transform: translate3d(0, -160px, 0); }
+  100% { transform: translate3d(0, 160px, 0); }
+}
+@keyframes bgRadarSweep {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+@keyframes bgRadarPulse {
+  0% { opacity: 0.45; transform: scale(0.98); }
+  100% { opacity: 0.9; transform: scale(1.03); }
 }
 
 @keyframes bgAurora1 {
@@ -4448,8 +4683,10 @@ select option:checked, .select option:checked {
   text-overflow: ellipsis;
 }
 
-[data-card-frameless="1"] .canvas-cat-panel,
-[data-card-frameless="1"] .canvas-cat-tab,
+[data-card-frameless="1"] .canvas-category-tile:not(.cat-panel-has-frame) .canvas-cat-panel,
+[data-card-frameless="1"] .canvas-category-tile:not(.cat-panel-has-frame) .canvas-cat-tab,
+.canvas-category-tile.cat-panel-frameless .canvas-cat-panel,
+.canvas-category-tile.cat-panel-frameless .canvas-cat-tab,
 [data-card-frameless="1"] .canvas-tile:not(.bm-card):not(.canvas-category-tile):not(.tile-has-frame),
 .canvas-tile.tile-frameless {
   background: transparent;
@@ -4458,8 +4695,10 @@ select option:checked, .select option:checked {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
-[data-card-frameless="1"] .canvas-tile.canvas-category-tile.canvas-editing .canvas-cat-panel,
-[data-card-frameless="1"] .canvas-tile.canvas-category-tile.canvas-editing .canvas-cat-tab,
+[data-card-frameless="1"] .canvas-tile.canvas-category-tile.canvas-editing:not(.cat-panel-has-frame) .canvas-cat-panel,
+[data-card-frameless="1"] .canvas-tile.canvas-category-tile.canvas-editing:not(.cat-panel-has-frame) .canvas-cat-tab,
+.canvas-tile.canvas-category-tile.cat-panel-frameless.canvas-editing .canvas-cat-panel,
+.canvas-tile.canvas-category-tile.cat-panel-frameless.canvas-editing .canvas-cat-tab,
 [data-card-frameless="1"] .canvas-tile.canvas-editing:not(.bm-card):not(.canvas-category-tile):not(.tile-has-frame),
 .canvas-tile.tile-frameless.canvas-editing {
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);

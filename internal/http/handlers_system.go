@@ -154,13 +154,13 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.BgMode != nil {
 		switch *body.BgMode {
-		case "orbs", "aurora", "mesh", "stars", "grid", "particles", "solid", "image":
+		case "orbs", "aurora", "mesh", "stars", "grid", "particles", "nebula", "waves", "matrix", "radar", "sunset", "solid", "image":
 			_ = s.store.SetSetting("bg_mode", *body.BgMode)
 		}
 	}
 	if body.BgEffect != nil {
 		switch *body.BgEffect {
-		case "none", "vignette", "grain", "scanlines":
+		case "none", "vignette", "grain", "scanlines", "dots", "glow_frame", "top_spotlight", "crt":
 			_ = s.store.SetSetting("bg_effect", *body.BgEffect)
 		}
 	}

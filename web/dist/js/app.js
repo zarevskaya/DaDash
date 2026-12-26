@@ -1269,13 +1269,31 @@ function getEffectiveCategoryDisplay(catId, widget, layout) {
     ov?.tile_opacity !== undefined && ov?.tile_opacity !== null
       ? Number(ov.tile_opacity)
       : null;
+  const panelOpacity =
+    ov?.panel_opacity !== undefined && ov?.panel_opacity !== null
+      ? Number(ov.panel_opacity)
+      : null;
   return {
     display_mode: ov?.display_mode || base.display_mode || "icon_name_url",
     card_layout: ov?.card_layout || base.card_layout || "auto",
     show_ping: ov?.show_ping !== undefined ? ov.show_ping : base.show_ping !== false,
     tile_opacity: Number.isFinite(tileOpacity) ? Math.max(0, Math.min(100, tileOpacity)) : null,
+    panel_opacity: Number.isFinite(panelOpacity) ? Math.max(0, Math.min(100, panelOpacity)) : null,
     hasOverride: !!ov,
   };
+}
+
+function applyCategoryPanelOpacity(catTileEl, disp) {
+  if (!catTileEl) return;
+  if (disp && disp.panel_opacity !== null && disp.panel_opacity !== undefined) {
+    const op = Math.max(0, Math.min(100, Number(disp.panel_opacity)));
+    catTileEl.style.setProperty("--card-opacity", String(op / 100));
+    catTileEl.classList.toggle("cat-panel-frameless", op === 0);
+    catTileEl.classList.toggle("cat-panel-has-frame", op > 0);
+  } else {
+    catTileEl.style.removeProperty("--card-opacity");
+    catTileEl.classList.remove("cat-panel-frameless", "cat-panel-has-frame");
+  }
 }
 
 function applyAppTileOpacity(tileEl, disp) {
@@ -1296,8 +1314,13 @@ function openCategoryDisplayModal(cat, widget, layout) {
   const globalAppOp = state.settings.app_tile_opacity !== undefined && state.settings.app_tile_opacity !== ""
     ? Number(state.settings.app_tile_opacity)
     : Number(state.settings.card_opacity ?? 90);
+  const globalPanelOp = state.settings.card_opacity !== undefined && state.settings.card_opacity !== ""
+    ? Number(state.settings.card_opacity)
+    : 90;
   const effectiveOp = cur.tile_opacity !== null ? cur.tile_opacity : globalAppOp;
+  const effectivePanelOp = cur.panel_opacity !== null ? cur.panel_opacity : globalPanelOp;
   const initTransp = Math.max(0, Math.min(100, Math.round(100 - effectiveOp)));
+  const initPanelTransp = Math.max(0, Math.min(100, Math.round(100 - effectivePanelOp)));
   const title = cat ? `Affichage — ${cat.name}` : "Affichage par défaut des applications";
   const form = document.createElement("form");
   form.id = "cat-display-form";
@@ -1331,7 +1354,15 @@ function openCategoryDisplayModal(cat, widget, layout) {
       </div>
       <div class="field">
         <div class="range-head">
-          <label>Transparence du cadre des tuiles</label>
+          <label>Transparence du panneau de catégorie</label>
+          <span class="range-val" id="lbl-cat-panel-transp">${initPanelTransp}%${cur.panel_opacity === null ? " (global)" : ""}</span>
+        </div>
+        <input class="range-slider" type="range" name="panel_transparency" min="0" max="100" value="${initPanelTransp}" data-touched="${cur.panel_opacity !== null ? "1" : "0"}" />
+        <div class="range-scale"><span>Opaque</span><span>Sans cadre (transparent)</span></div>
+      </div>
+      <div class="field">
+        <div class="range-head">
+          <label>Transparence des tuiles d'applications</label>
           <span class="range-val" id="lbl-cat-tile-transp">${initTransp}%${cur.tile_opacity === null ? " (global)" : ""}</span>
         </div>
         <input class="range-slider" type="range" name="tile_transparency" min="0" max="100" value="${initTransp}" data-touched="${cur.tile_opacity !== null ? "1" : "0"}" />
@@ -1347,6 +1378,12 @@ function openCategoryDisplayModal(cat, widget, layout) {
         <button type="submit" class="btn btn-primary">Enregistrer</button>
       </div>
   `;
+  const panelSlider = form.querySelector('[name="panel_transparency"]');
+  const panelLbl = form.querySelector("#lbl-cat-panel-transp");
+  panelSlider?.addEventListener("input", () => {
+    panelSlider.dataset.touched = "1";
+    if (panelLbl) panelLbl.textContent = `${panelSlider.value}%`;
+  });
   const transpSlider = form.querySelector('[name="tile_transparency"]');
   const transpLbl = form.querySelector("#lbl-cat-tile-transp");
   transpSlider?.addEventListener("input", () => {
@@ -1368,11 +1405,14 @@ function openCategoryDisplayModal(cat, widget, layout) {
     const display_mode = fd.get("display_mode") || "icon_name_url";
     const card_layout = fd.get("card_layout") || "auto";
     const show_ping = form.querySelector('[name="show_ping"]').checked;
+    const panelTouched = panelSlider?.dataset.touched === "1";
+    const panel_opacity = panelTouched ? Math.max(0, Math.min(100, 100 - Number(panelSlider.value))) : null;
     const tileTouched = transpSlider?.dataset.touched === "1";
     const tile_opacity = tileTouched ? Math.max(0, Math.min(100, 100 - Number(transpSlider.value))) : null;
     try {
       if (scope === "category" && cat) {
         const entry = { display_mode, card_layout, show_ping };
+        if (panel_opacity !== null) entry.panel_opacity = panel_opacity;
         if (tile_opacity !== null) entry.tile_opacity = tile_opacity;
         layout[`cd:${cat.id}`] = entry;
         await saveCanvasLayout(layout);
@@ -1388,8 +1428,11 @@ function openCategoryDisplayModal(cat, widget, layout) {
           config: nextCfg,
         });
         widget.config = nextCfg;
-        if (tile_opacity !== null) {
-          const updated = await api.updateSettings({ app_tile_opacity: tile_opacity });
+        const globalPatch = {};
+        if (panel_opacity !== null) globalPatch.card_opacity = panel_opacity;
+        if (tile_opacity !== null) globalPatch.app_tile_opacity = tile_opacity;
+        if (Object.keys(globalPatch).length > 0) {
+          const updated = await api.updateSettings(globalPatch);
           state.settings = updated;
           applyAppearance(updated);
         }
@@ -2442,6 +2485,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     }
 
     const disp = getEffectiveCategoryDisplay(cat.id, it.widget, layout);
+    applyCategoryPanelOpacity(tile, disp);
 
     appEntries.forEach((ae) => {
       const item = ae.bookmark;
@@ -4581,9 +4625,14 @@ function openSettingsModal() {
             <option value="orbs" ${(state.settings.bg_mode || "orbs") === "orbs" ? "selected" : ""}>Orbes lumineuses (douces)</option>
             <option value="aurora" ${state.settings.bg_mode === "aurora" ? "selected" : ""}>Aurores boréales (animé)</option>
             <option value="mesh" ${state.settings.bg_mode === "mesh" ? "selected" : ""}>Vagues de couleurs Mesh (animé)</option>
+            <option value="nebula" ${state.settings.bg_mode === "nebula" ? "selected" : ""}>Nébuleuse cosmique (animé)</option>
+            <option value="waves" ${state.settings.bg_mode === "waves" ? "selected" : ""}>Ondes océaniques (animé)</option>
+            <option value="sunset" ${state.settings.bg_mode === "sunset" ? "selected" : ""}>Horizon crépuscule (animé)</option>
             <option value="stars" ${state.settings.bg_mode === "stars" ? "selected" : ""}>Champ d'étoiles scintillantes (animé)</option>
-            <option value="grid" ${state.settings.bg_mode === "grid" ? "selected" : ""}>Grille cyber perspective (animé)</option>
             <option value="particles" ${state.settings.bg_mode === "particles" ? "selected" : ""}>Lucioles flottantes (animé)</option>
+            <option value="grid" ${state.settings.bg_mode === "grid" ? "selected" : ""}>Grille cyber perspective (animé)</option>
+            <option value="radar" ${state.settings.bg_mode === "radar" ? "selected" : ""}>Ondes radar / sonar (animé)</option>
+            <option value="matrix" ${state.settings.bg_mode === "matrix" ? "selected" : ""}>Pluie numérique douce (animé)</option>
             <option value="solid" ${state.settings.bg_mode === "solid" ? "selected" : ""}>Uni épuré</option>
             <option value="image" ${state.settings.bg_mode === "image" ? "selected" : ""}>Image de fond (URL)</option>
           </select>
@@ -4605,6 +4654,10 @@ function openSettingsModal() {
             <option value="vignette" ${state.settings.bg_effect === "vignette" ? "selected" : ""}>Vignettage doux</option>
             <option value="grain" ${state.settings.bg_effect === "grain" ? "selected" : ""}>Grain cinéma subtil</option>
             <option value="scanlines" ${state.settings.bg_effect === "scanlines" ? "selected" : ""}>Trame rétro discrète</option>
+            <option value="dots" ${state.settings.bg_effect === "dots" ? "selected" : ""}>Trame de points subtile</option>
+            <option value="glow_frame" ${state.settings.bg_effect === "glow_frame" ? "selected" : ""}>Halo de bordure discret</option>
+            <option value="top_spotlight" ${state.settings.bg_effect === "top_spotlight" ? "selected" : ""}>Projecteur zénithal</option>
+            <option value="crt" ${state.settings.bg_effect === "crt" ? "selected" : ""}>Atmosphère CRT (vignettage + trame)</option>
           </select>
         </div>
         <div class="field" style="flex:1;">
@@ -4617,7 +4670,7 @@ function openSettingsModal() {
           </select>
         </div>
       </div>
-      <div id="set-bg-anim-opts" class="field ${["aurora", "mesh", "stars", "grid", "particles"].includes(state.settings.bg_mode) ? "" : "hidden"}">
+      <div id="set-bg-anim-opts" class="field ${["aurora", "mesh", "nebula", "waves", "sunset", "stars", "particles", "grid", "radar", "matrix"].includes(state.settings.bg_mode) ? "" : "hidden"}">
         <div class="range-head">
           <label>Vitesse de l'animation de fond</label>
           <span class="range-val" id="lbl-bg-speed">${state.settings.bg_anim_speed || 100}%</span>
@@ -4996,7 +5049,7 @@ function openSettingsModal() {
   const cardHoverSel = form.querySelector("#set-card-hover");
   const previewBg = () => {
     bgImgOpts.classList.toggle("hidden", bgModeSel.value !== "image");
-    bgAnimOpts?.classList.toggle("hidden", !["aurora", "mesh", "stars", "grid", "particles"].includes(bgModeSel.value));
+    bgAnimOpts?.classList.toggle("hidden", !["aurora", "mesh", "nebula", "waves", "sunset", "stars", "particles", "grid", "radar", "matrix"].includes(bgModeSel.value));
     const gb = form.querySelector('[name="glass_blur"]').value;
     const bb = form.querySelector('[name="bg_blur"]').value;
     const bd = form.querySelector('[name="bg_dim"]').value;
