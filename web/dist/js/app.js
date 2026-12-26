@@ -1022,16 +1022,15 @@ function makeCanvasMetricsGetter(containerEl, getCols) {
   };
 }
 
-function computeCategoryMinHeight(appEntries) {
+function computeCategoryMinHeight(appEntries, outerRowH = 78, outerGap = 12, innerRowH = 68, innerGap = 8) {
   const maxRow = appEntries.reduce(
     (m, ae) => Math.max(m, (ae.rect?.y || 1) + (ae.rect?.h || 1) - 1),
     1
   );
   // Chrome catégorie : onglet (28px) + padding panel (16px) + bordures (2px) = 46px
-  // Grille interne : rowH = 64px, gap = 8px -> maxRow * 72 - 8
-  // Grille externe : rowH = 78px, gap = 12px -> H * 90 - 12
-  const neededPx = 46 + maxRow * 72 - 8;
-  return Math.max(2, Math.ceil((neededPx + 12) / 90));
+  const neededPx = 46 + maxRow * innerRowH + Math.max(0, maxRow - 1) * innerGap;
+  const step = Math.max(24, outerRowH + outerGap);
+  return Math.max(1, Math.ceil((neededPx + outerGap) / step));
 }
 
 function getEffectiveCategoryDisplay(catId, widget, layout) {
@@ -1492,6 +1491,28 @@ async function renderCanvasGrid(grid, visibleWidgets) {
   canvas.className = `canvas-grid${state.editMode ? " canvas-editing" : ""}`;
   grid.appendChild(canvas);
 
+  // Vraies cases carrées dynamiques : la hauteur de ligne = largeur réelle d'une colonne
+  let liveSquareSize = 78;
+  const syncSquareGridRows = () => {
+    const w = canvas.getBoundingClientRect().width;
+    if (w <= 0) return;
+    const cs = getComputedStyle(canvas);
+    const gap = parseFloat(cs.columnGap || cs.gap || "12") || 12;
+    const cols = window.innerWidth <= 720 ? 2 : 12;
+    const colW = Math.max(52, Math.floor((w - gap * (cols - 1)) / cols));
+    liveSquareSize = colW;
+    canvas.style.gridAutoRows = `${colW}px`;
+    canvas.querySelectorAll(".canvas-cat-grid").forEach((cg) => {
+      cg.style.gridAutoRows = `${Math.max(48, colW - 8)}px`;
+    });
+  };
+  syncSquareGridRows();
+  if (typeof ResizeObserver !== "undefined") {
+    const ro = new ResizeObserver(syncSquareGridRows);
+    ro.observe(canvas);
+    state.cleanups.set("__canvas_ro__", () => ro.disconnect());
+  }
+
   // Construire la liste des tuiles de niveau supérieur :
   // widgets (w:<id>) + catégories avec onglet (c:<catId>) + icônes libres hors catégorie (b:<bmId> avec free: true)
   const items = [];
@@ -1512,7 +1533,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
             categories,
             category: cat,
             bookmark: bm,
-            def: { w: 2, h: 1 },
+            def: { w: 1, h: 1 },
           });
         } else {
           insideApps.push(bm);
@@ -1845,7 +1866,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     const appEntries = it.appItems.map((bm) => ({
       key: `b:${bm.id}`,
       bookmark: bm,
-      def: { w: Math.min(2, getCatCols()), h: 1 },
+      def: { w: 1, h: 1 },
     }));
     const catPlaced = [];
     const childRefs = [];
@@ -1876,9 +1897,13 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       dirty = true;
     });
 
+    // Appliquer la hauteur carrée interne cohérente
+    innerGrid.style.gridAutoRows = `${Math.max(48, liveSquareSize - 8)}px`;
+
     // Garantir qu'aucune icône ne déborde ni ne laisse de grande zone vide en bas de catégorie
+    const getCatMinH = () => computeCategoryMinHeight(appEntries, liveSquareSize, 12, Math.max(48, liveSquareSize - 8), 8);
     const syncCatMinHeight = (saveIfChanged = false) => {
-      const minH = computeCategoryMinHeight(appEntries);
+      const minH = getCatMinH();
       if (it.rect.h < minH) {
         it.rect = { ...it.rect, h: minH };
         applyCanvasTileRect(tile, it.rect, 12);
@@ -1952,7 +1977,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       getOuterMetrics,
       (rect) => {
         layout[it.key] = rect;
-        const minH = computeCategoryMinHeight(appEntries);
+        const minH = getCatMinH();
         tile.classList.toggle("cat-fit-content", rect.h <= minH);
         saveCanvasLayout(layout);
       },
@@ -1962,7 +1987,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         childRefs.forEach(({ el, ae }) => applyCanvasTileRect(el, ae.rect, nextCols));
       },
       {
-        getMinHeight: () => computeCategoryMinHeight(appEntries),
+        getMinHeight: () => getCatMinH(),
         getSiblings: () => items,
         edgeHandles: true,
       }
@@ -3660,7 +3685,8 @@ function openCategoryModal(widgetId, existing = null) {
       toast("Catégorie créée");
     }
     closeModal();
-    refreshWidget(widgetId, true);
+    if ((state.settings.layout_mode || "canvas") === "classic") refreshWidget(widgetId, true);
+    else renderGrid();
   });
   openModal(isEdit ? "Renommer la catégorie" : "Nouvelle catégorie", form);
 }
@@ -3762,7 +3788,8 @@ function openBookmarkModal(widgetId, categories, existing = {}) {
         await api.createBookmark(payload);
       }
       closeModal();
-      refreshWidget(widgetId, true);
+      if ((state.settings.layout_mode || "canvas") === "classic") refreshWidget(widgetId, true);
+      else renderGrid();
     } catch (err) {
       toast(err.message);
     }
