@@ -3414,21 +3414,46 @@ function bindResizeHandle(card, widget, visibleWidgets) {
 // --- Modales de configuration 100% UI ---
 
 function openAddWidgetModal() {
+  const dedicatedTypes = new Set(["jellyfin", "immich", "komga", "proxmox"]);
   const categoryOf = (meta) => {
+    if (meta._isIntegration) return "integrations";
     if (["sysinfo", "docker", "proxmox", "uptime", "wol", "customapi"].includes(meta.type)) return "infra";
     if (["jellyfin", "immich", "komga", "rss", "ical"].includes(meta.type)) return "media";
     return "utils";
   };
+
+  // Construire les cartes d'intégrations connectées (Radarr, Sonarr, Plex, etc.) directement ajoutables en 1 clic
+  const integrationEntries = (state.integrations || []).map((integ) => {
+    const p = state.presets.find((pr) => pr.id === integ.type) || null;
+    const isDedicated = dedicatedTypes.has(integ.type);
+    const catMeta = isDedicated ? state.catalog.find((c) => c.type === integ.type) : null;
+    return {
+      _isIntegration: true,
+      _integration: integ,
+      _preset: p,
+      type: isDedicated ? integ.type : "customapi",
+      name: integ.name || p?.name || integ.type,
+      description: p?.description
+        ? `${p.description} · ${integ.base_url}`
+        : `Service connecté (${integ.type}) · ${integ.base_url}`,
+      icon: catMeta?.icon || p?.icon || integ.type,
+      icon_url: p?.icon ? resolveAppIconURL(p.icon) : "",
+      default_col_span: catMeta?.default_col_span || 4,
+    };
+  });
+
+  const allEntries = [...integrationEntries, ...state.catalog];
 
   const wrap = document.createElement("div");
   wrap.innerHTML = `
     <div class="wg-toolbar">
       <div class="wg-search-wrap">
         ${iconSVG("search", 16)}
-        <input type="search" class="wg-search-input" id="wg-search" placeholder="Rechercher un widget (horloge, docker, météo, iframe...)" autofocus />
+        <input type="search" class="wg-search-input" id="wg-search" placeholder="Rechercher un widget ou une intégration (radarr, horloge, docker, météo...)" autofocus />
       </div>
       <div class="wg-filters" id="wg-filters">
-        <button type="button" class="wg-pill active" data-wg-cat="all">Tous (${state.catalog.length})</button>
+        <button type="button" class="wg-pill active" data-wg-cat="all">Tous (${allEntries.length})</button>
+        ${integrationEntries.length > 0 ? `<button type="button" class="wg-pill" data-wg-cat="integrations">Mes intégrations (${integrationEntries.length})</button>` : ""}
         <button type="button" class="wg-pill" data-wg-cat="infra">Système &amp; Infra</button>
         <button type="button" class="wg-pill" data-wg-cat="media">Médias &amp; Flux</button>
         <button type="button" class="wg-pill" data-wg-cat="utils">Utilitaires</button>
@@ -3444,10 +3469,10 @@ function openAddWidgetModal() {
   const renderCards = () => {
     const q = (searchInp.value || "").trim().toLowerCase();
     grid.innerHTML = "";
-    const filtered = state.catalog.filter((meta) => {
+    const filtered = allEntries.filter((meta) => {
       if (activeCat !== "all" && categoryOf(meta) !== activeCat) return false;
       if (q) {
-        const hay = `${meta.name} ${meta.type} ${meta.description}`.toLowerCase();
+        const hay = `${meta.name} ${meta.type} ${meta._integration?.type || ""} ${meta.description}`.toLowerCase();
         return hay.includes(q);
       }
       return true;
@@ -3462,23 +3487,60 @@ function openAddWidgetModal() {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "wg-card";
+      const iconHTML = meta._isIntegration && meta.icon_url
+        ? `<img src="${meta.icon_url}" alt="" style="width:20px;height:20px;object-fit:contain;" onerror="this.style.display='none'" />`
+        : iconSVG(meta.icon, 19);
+      const badgeText = meta._isIntegration ? "Intégration" : `${meta.default_col_span || 4} col`;
       btn.innerHTML = `
         <div class="wg-card-top">
-          <div class="wg-icon">${iconSVG(meta.icon, 19)}</div>
-          <span class="wg-badge">${meta.default_col_span || 4} col</span>
+          <div class="wg-icon">${iconHTML}</div>
+          <span class="wg-badge">${badgeText}</span>
         </div>
         <div class="wg-title">${meta.name}</div>
         <div class="wg-desc">${meta.description}</div>
         <div class="wg-cta">${iconSVG("plus", 13)} Ajouter</div>
       `;
       btn.addEventListener("click", async () => {
+        const targetTab = isTabsEnabled() ? state.activeTabId : (state.tabs[0]?.id || "tab-default");
+        if (meta._isIntegration) {
+          const integ = meta._integration;
+          const p = meta._preset;
+          if (dedicatedTypes.has(integ.type)) {
+            await api.createWidget({
+              tab_id: targetTab,
+              type: integ.type,
+              title: integ.name || meta.name,
+              col_span: meta.default_col_span,
+              integration_id: integ.id,
+            });
+          } else {
+            await api.createWidget({
+              tab_id: targetTab,
+              type: "customapi",
+              title: integ.name || p?.name || integ.type,
+              col_span: meta.default_col_span,
+              integration_id: integ.id,
+              config: {
+                preset: p?.id || "custom",
+                icon: p?.icon || integ.type,
+                endpoints: p?.endpoints || [{ key: "main", path: "/" }],
+                metrics: p?.metrics || [],
+              },
+            });
+          }
+          closeModal();
+          toast(`Widget "${meta.name}" ajouté`);
+          await loadDashboard();
+          return;
+        }
+
         const matchingInt = meta.requires_integration
           ? (meta.integration_type === "any"
               ? state.integrations[0]
               : state.integrations.find((i) => i.type === meta.integration_type))
           : null;
         const created = await api.createWidget({
-          tab_id: isTabsEnabled() ? state.activeTabId : (state.tabs[0]?.id || "tab-default"),
+          tab_id: targetTab,
           type: meta.type,
           title: meta.name,
           col_span: meta.default_col_span,
