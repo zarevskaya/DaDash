@@ -1022,10 +1022,23 @@ function makeCanvasMetricsGetter(containerEl, getCols) {
   };
 }
 
-function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, onLiveResize) {
-  if (!state.editMode) return;
+function computeCategoryMinHeight(appEntries) {
+  const maxRow = appEntries.reduce(
+    (m, ae) => Math.max(m, (ae.rect?.y || 1) + (ae.rect?.h || 1) - 1),
+    1
+  );
+  // Chrome catégorie : onglet (28px) + padding panel (16px) + bordures (2px) = 46px
+  // Grille interne : rowH = 64px, gap = 8px -> maxRow * 72 - 8
+  // Grille externe : rowH = 78px, gap = 12px -> H * 90 - 12
+  const neededPx = 46 + maxRow * 72 - 8;
+  return Math.max(2, Math.ceil((neededPx + 12) / 90));
+}
 
-  // 1. Move libre par glisser-déposer (sans auto-compaction : vrais espaces vides possibles)
+function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, onLiveResize, opts = {}) {
+  if (!state.editMode) return;
+  const { getMinHeight, crossCategory } = opts;
+
+  // 1. Move libre par glisser-déposer (avec support optionnel inter-catégories)
   tile.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
     if (e.target.closest("button, a, input, select, textarea, .canvas-resize-se")) return;
@@ -1037,15 +1050,24 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
     const stepY = rowH + gap;
     const startX = e.clientX;
     const startY = e.clientY;
+    const startRect = tile.getBoundingClientRect();
     const cw = Math.max(1, Math.min(cols, it.rect.w));
     const orig = { ...it.rect, x: Math.max(1, Math.min(cols + 1 - cw, it.rect.x)), w: cw };
     let target = { ...orig };
     let moved = false;
+    let hoveredCatGrid = null;
 
     const ghost = document.createElement("div");
     ghost.className = "canvas-drop-ghost";
     applyCanvasTileRect(ghost, target, cols);
     ghost.textContent = `Col ${target.x} · Lig ${target.y} (${target.w}×${target.h})`;
+
+    const clearHovered = () => {
+      if (hoveredCatGrid) {
+        hoveredCatGrid.closest(".canvas-cat-panel")?.classList.remove("canvas-cat-drop-target");
+        hoveredCatGrid = null;
+      }
+    };
 
     const onMove = (ev) => {
       const dx = ev.clientX - startX;
@@ -1054,9 +1076,36 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       if (!moved) {
         moved = true;
         tile.classList.add("canvas-dragging");
+        if (crossCategory) {
+          tile.style.position = "fixed";
+          tile.style.left = `${startRect.left}px`;
+          tile.style.top = `${startRect.top}px`;
+          tile.style.width = `${startRect.width}px`;
+          tile.style.height = `${startRect.height}px`;
+          tile.style.margin = "0";
+          tile.style.zIndex = "60";
+        }
         containerEl.appendChild(ghost);
       }
       tile.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+
+      if (crossCategory) {
+        const hit = document.elementsFromPoint(ev.clientX, ev.clientY).find(
+          (el) => el.classList && el.classList.contains("canvas-cat-grid")
+        );
+        if (hit && hit !== containerEl) {
+          if (hoveredCatGrid !== hit) {
+            clearHovered();
+            hoveredCatGrid = hit;
+            hit.closest(".canvas-cat-panel")?.classList.add("canvas-cat-drop-target");
+          }
+          ghost.style.display = "none";
+          return;
+        }
+        clearHovered();
+        ghost.style.display = "";
+      }
+
       const nx = Math.max(1, Math.min(cols + 1 - orig.w, Math.round(orig.x + dx / stepX)));
       const ny = Math.max(1, Math.round(orig.y + dy / stepY));
       if (nx !== target.x || ny !== target.y) {
@@ -1066,13 +1115,41 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       }
     };
 
-    const onUp = () => {
+    const onUp = (ev) => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
+
+      const destCatGrid = crossCategory && moved ? hoveredCatGrid : null;
+      clearHovered();
+
+      if (crossCategory && moved) {
+        tile.style.position = "";
+        tile.style.left = "";
+        tile.style.top = "";
+        tile.style.width = "";
+        tile.style.height = "";
+        tile.style.margin = "";
+        tile.style.zIndex = "";
+      }
       tile.style.transform = "";
       tile.classList.remove("canvas-dragging");
       ghost.remove();
+
+      if (destCatGrid) {
+        const destCatId = destCatGrid.dataset.catId;
+        const destCols = Math.max(1, Number(destCatGrid.style.getPropertyValue("--cat-cols")) || 6);
+        const destRect = destCatGrid.getBoundingClientRect();
+        const dGap = parseFloat(getComputedStyle(destCatGrid).columnGap || "8") || 8;
+        const dRowH = parseFloat(getComputedStyle(destCatGrid).gridAutoRows || "64") || 64;
+        const dColW = Math.max(24, (destRect.width - dGap * (destCols - 1)) / destCols);
+        const dw = Math.max(1, Math.min(destCols, orig.w));
+        const dx = Math.max(1, Math.min(destCols + 1 - dw, Math.floor((ev.clientX - destRect.left) / (dColW + dGap)) + 1));
+        const dy = Math.max(1, Math.floor((ev.clientY - destRect.top) / (dRowH + dGap)) + 1);
+        crossCategory.onDrop({ destCatId, rect: { x: dx, y: dy, w: dw, h: orig.h } });
+        return;
+      }
+
       if (moved && (target.x !== orig.x || target.y !== orig.y)) {
         it.rect = target;
         applyCanvasTileRect(tile, target, cols);
@@ -1099,6 +1176,7 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
     const startY = e.clientY;
     const cw = Math.max(1, Math.min(cols, it.rect.w));
     const orig = { ...it.rect, x: Math.max(1, Math.min(cols + 1 - cw, it.rect.x)), w: cw };
+    const minH = getMinHeight ? Math.max(1, getMinHeight()) : 1;
     let target = { ...orig };
 
     tile.classList.add("canvas-resizing");
@@ -1111,7 +1189,7 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
       const nw = Math.max(1, Math.min(cols + 1 - orig.x, Math.round(orig.w + dx / stepX)));
-      const nh = Math.max(1, Math.min(12, Math.round(orig.h + dy / stepY)));
+      const nh = Math.max(minH, Math.min(24, Math.round(orig.h + dy / stepY)));
       if (nw !== target.w || nh !== target.h) {
         target = { x: orig.x, y: orig.y, w: nw, h: nh };
         applyCanvasTileRect(tile, target, cols);
@@ -1388,6 +1466,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     panel.className = "canvas-cat-panel";
     const innerGrid = document.createElement("div");
     innerGrid.className = `canvas-cat-grid${state.editMode ? " canvas-editing" : ""}`;
+    innerGrid.dataset.catId = cat.id;
     const getCatCols = () => Math.max(1, it.rect.w);
     innerGrid.style.setProperty("--cat-cols", String(getCatCols()));
     panel.appendChild(innerGrid);
@@ -1430,12 +1509,25 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       dirty = true;
     });
 
+    // Garantir qu'aucune icône ne déborde ni ne crée de scrollbar interne
+    const syncCatMinHeight = (saveIfChanged = false) => {
+      const minH = computeCategoryMinHeight(appEntries);
+      if (it.rect.h < minH) {
+        it.rect = { ...it.rect, h: minH };
+        applyCanvasTileRect(tile, it.rect, 12);
+        layout[it.key] = it.rect;
+        if (saveIfChanged) saveCanvasLayout(layout);
+        else dirty = true;
+      }
+    };
+    syncCatMinHeight(false);
+
     const getInnerMetrics = makeCanvasMetricsGetter(innerGrid, getCatCols);
 
     if (appEntries.length === 0) {
       const emptyCat = document.createElement("div");
       emptyCat.className = "canvas-cat-empty";
-      emptyCat.textContent = state.editMode ? "Cliquez sur + dans l'onglet pour ajouter une app" : "Aucune application";
+      emptyCat.textContent = state.editMode ? "Glissez une app ici ou cliquez sur + dans l'onglet" : "Aucune application";
       innerGrid.appendChild(emptyCat);
     }
 
@@ -1497,15 +1589,44 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         appTile.appendChild(actions);
       }
 
-      attachFreeformInteractions(innerGrid, appTile, ae, getInnerMetrics, (rect) => {
-        layout[ae.key] = rect;
-        saveCanvasLayout(layout);
-      });
+      attachFreeformInteractions(
+        innerGrid,
+        appTile,
+        ae,
+        getInnerMetrics,
+        (rect) => {
+          layout[ae.key] = rect;
+          syncCatMinHeight(false);
+          saveCanvasLayout(layout);
+        },
+        null,
+        {
+          crossCategory: {
+            onDrop: async ({ destCatId, rect }) => {
+              try {
+                layout[ae.key] = rect;
+                await api.updateBookmark(item.id, {
+                  category_id: destCatId,
+                  name: item.name,
+                  url: item.url,
+                  icon_override: item.icon_override || "",
+                  ping_enabled: !!item.ping_enabled,
+                });
+                await saveCanvasLayout(layout);
+                toast(`"${item.name}" déplacé`);
+                renderGrid();
+              } catch (err) {
+                toast(err.message);
+              }
+            },
+          },
+        }
+      );
       innerGrid.appendChild(appTile);
       childRefs.push({ el: appTile, ae });
     });
 
-    // Quand on redimensionne la fenêtre de catégorie, adapter en direct le nombre de colonnes internes
+    // Quand on redimensionne la fenêtre de catégorie, adapter les colonnes internes et empêcher de couper les icônes
     attachFreeformInteractions(
       canvas,
       tile,
@@ -1519,6 +1640,9 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         const nextCols = Math.max(1, rect.w);
         innerGrid.style.setProperty("--cat-cols", String(nextCols));
         childRefs.forEach(({ el, ae }) => applyCanvasTileRect(el, ae.rect, nextCols));
+      },
+      {
+        getMinHeight: () => computeCategoryMinHeight(appEntries),
       }
     );
 

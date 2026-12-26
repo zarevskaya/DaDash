@@ -3090,9 +3090,9 @@ body.readonly-mode .widget-controls [data-action="delete"] {
   border: 1px solid var(--border);
   border-radius: 0 var(--radius-lg) var(--radius-lg) var(--radius-lg);
   box-shadow: var(--shadow);
-  padding: 10px;
-  overflow: auto;
-  scrollbar-width: thin;
+  padding: 8px;
+  overflow: hidden;
+  transition: border-color var(--transition), box-shadow var(--transition), background var(--transition);
 }
 [data-glass="on"] .canvas-cat-panel {
   backdrop-filter: blur(var(--glass-blur, 12px));
@@ -3102,16 +3102,22 @@ body.readonly-mode .widget-controls [data-action="delete"] {
   border-style: dashed;
   border-color: rgba(99, 102, 241, 0.55);
 }
+.canvas-cat-panel.canvas-cat-drop-target {
+  border-color: var(--accent) !important;
+  border-style: solid !important;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+  background: rgba(99, 102, 241, 0.08);
+}
 .canvas-cat-grid {
   display: grid;
   grid-template-columns: repeat(var(--cat-cols, 6), minmax(0, 1fr));
-  grid-auto-rows: 68px;
-  gap: 10px;
+  grid-auto-rows: 64px;
+  gap: 8px;
   position: relative;
-  min-height: 68px;
+  min-height: 64px;
 }
 .canvas-cat-grid.canvas-editing {
-  padding-bottom: 44px;
+  min-height: 64px;
 }
 .canvas-cat-empty {
   grid-column: 1 / -1;
