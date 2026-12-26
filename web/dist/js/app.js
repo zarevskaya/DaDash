@@ -1034,14 +1034,138 @@ function computeCategoryMinHeight(appEntries) {
   return Math.max(2, Math.ceil((neededPx + 12) / 90));
 }
 
+function getEffectiveCategoryDisplay(catId, widget, layout) {
+  const ov = layout[`cd:${catId}`];
+  const base = widget?.config || {};
+  return {
+    display_mode: ov?.display_mode || base.display_mode || "icon_name_url",
+    card_layout: ov?.card_layout || base.card_layout || "auto",
+    show_ping: ov?.show_ping !== undefined ? ov.show_ping : base.show_ping !== false,
+    hasOverride: !!ov,
+  };
+}
+
+function openCategoryDisplayModal(cat, widget, layout) {
+  const cur = getEffectiveCategoryDisplay(cat ? cat.id : null, widget, layout);
+  const title = cat ? `Affichage — ${cat.name}` : "Affichage par défaut des applications";
+  openModal(title, `
+    <form id="cat-display-form" style="display:flex;flex-direction:column;gap:14px;">
+      ${cat ? `
+        <div class="field">
+          <label>Appliquer ce réglage à</label>
+          <select class="select" name="scope">
+            <option value="category" selected>Cette catégorie uniquement (${cat.name})</option>
+            <option value="global">Toutes les catégories (défaut global)</option>
+          </select>
+        </div>
+      ` : `<input type="hidden" name="scope" value="global" />`}
+      <div class="field">
+        <label>Affichage des applications</label>
+        <select class="select" name="display_mode">
+          <option value="icon_name_url" ${cur.display_mode === "icon_name_url" ? "selected" : ""}>Icône + nom + URL</option>
+          <option value="icon_name" ${cur.display_mode === "icon_name" ? "selected" : ""}>Icône + nom</option>
+          <option value="icon_url" ${cur.display_mode === "icon_url" ? "selected" : ""}>Icône + URL</option>
+          <option value="icon_only" ${cur.display_mode === "icon_only" ? "selected" : ""}>Icône seule</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Disposition icône / texte</label>
+        <select class="select" name="card_layout">
+          <option value="auto" ${cur.card_layout === "auto" ? "selected" : ""}>Automatique (adaptatif)</option>
+          <option value="stacked" ${cur.card_layout === "stacked" ? "selected" : ""}>Texte sous l'icône</option>
+          <option value="horizontal" ${cur.card_layout === "horizontal" ? "selected" : ""}>Texte à droite</option>
+        </select>
+      </div>
+      <label class="checkbox-row">
+        <input type="checkbox" name="show_ping" ${cur.show_ping ? "checked" : ""} />
+        <span>Afficher la pastille de statut (ping)</span>
+      </label>
+      <div class="modal-actions" style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
+        ${cat && cur.hasOverride ? `<button type="button" class="btn btn-ghost btn-sm" id="cat-display-reset" style="margin-right:auto;">Revenir au défaut global</button>` : ""}
+        <button type="button" class="btn btn-ghost" id="cat-display-cancel">Annuler</button>
+        <button type="submit" class="btn btn-primary">Enregistrer</button>
+      </div>
+    </form>
+  `);
+  $("cat-display-cancel")?.addEventListener("click", closeModal);
+  $("cat-display-reset")?.addEventListener("click", async () => {
+    delete layout[`cd:${cat.id}`];
+    await saveCanvasLayout(layout);
+    closeModal();
+    toast("Réglage de la catégorie réinitialisé");
+    renderGrid();
+  });
+  $("cat-display-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const scope = fd.get("scope");
+    const display_mode = fd.get("display_mode") || "icon_name_url";
+    const card_layout = fd.get("card_layout") || "auto";
+    const show_ping = e.target.querySelector('[name="show_ping"]').checked;
+    try {
+      if (scope === "category" && cat) {
+        layout[`cd:${cat.id}`] = { display_mode, card_layout, show_ping };
+        await saveCanvasLayout(layout);
+      } else if (widget) {
+        const nextCfg = { ...(widget.config || {}), display_mode, card_layout, show_ping };
+        await api.updateWidget(widget.id, {
+          tab_id: widget.tab_id || "tab-default",
+          title: widget.title,
+          col_span: widget.col_span || 12,
+          row_span: widget.row_span || 1,
+          integration_id: widget.integration_id || null,
+          config: nextCfg,
+        });
+        widget.config = nextCfg;
+      }
+      closeModal();
+      toast("Affichage mis à jour");
+      renderGrid();
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+}
+
+function collidesWithAny(candidate, items, selfKey) {
+  return items.some((other) => other.key !== selfKey && other.rect && canvasRectsOverlap(candidate, other.rect));
+}
+
+function pushDownOverlappingOuterItems(sourceKey, sourceRect, outerItems, layout) {
+  let changed = false;
+  const queue = [{ key: sourceKey, rect: sourceRect }];
+  const seen = new Set([sourceKey]);
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    outerItems.forEach((other) => {
+      if (other.key === cur.key || !other.rect || seen.has(other.key)) return;
+      if (canvasRectsOverlap(cur.rect, other.rect)) {
+        const nextY = cur.rect.y + cur.rect.h;
+        other.rect = { ...other.rect, y: nextY };
+        if (other.el) applyCanvasTileRect(other.el, other.rect, 12);
+        layout[other.key] = other.rect;
+        seen.add(other.key);
+        queue.push(other);
+        changed = true;
+      }
+    });
+  }
+  return changed;
+}
+
 function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, onLiveResize, opts = {}) {
   if (!state.editMode) return;
-  const { getMinHeight, crossCategory } = opts;
+  const { getMinHeight, getSiblings, edgeHandles, appDrag } = opts;
 
-  // 1. Move libre par glisser-déposer (avec support optionnel inter-catégories)
+  const isColliding = (candidate) => {
+    if (!getSiblings) return false;
+    return collidesWithAny(candidate, getSiblings(), it.key);
+  };
+
+  // 1. Move libre par glisser-déposer (anti-collision + apps libres / inter-catégories)
   tile.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
-    if (e.target.closest("button, a, input, select, textarea, .canvas-resize-se")) return;
+    if (e.target.closest("button, a, input, select, textarea, .canvas-resize-se, .canvas-resize-e, .canvas-resize-s")) return;
     e.preventDefault();
     e.stopPropagation();
 
@@ -1054,18 +1178,30 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
     const cw = Math.max(1, Math.min(cols, it.rect.w));
     const orig = { ...it.rect, x: Math.max(1, Math.min(cols + 1 - cw, it.rect.x)), w: cw };
     let target = { ...orig };
+    let targetInvalid = false;
     let moved = false;
     let hoveredCatGrid = null;
+    let hoveringOuter = false;
+    let outerTarget = null;
+    let outerInvalid = false;
 
     const ghost = document.createElement("div");
     ghost.className = "canvas-drop-ghost";
     applyCanvasTileRect(ghost, target, cols);
     ghost.textContent = `Col ${target.x} · Lig ${target.y} (${target.w}×${target.h})`;
 
-    const clearHovered = () => {
+    const outerGhost = document.createElement("div");
+    outerGhost.className = "canvas-drop-ghost";
+
+    const clearHoverTargets = () => {
       if (hoveredCatGrid) {
         hoveredCatGrid.closest(".canvas-cat-panel")?.classList.remove("canvas-cat-drop-target");
         hoveredCatGrid = null;
+      }
+      if (hoveringOuter && appDrag?.outerCanvas) {
+        appDrag.outerCanvas.classList.remove("canvas-outer-drop-target");
+        outerGhost.remove();
+        hoveringOuter = false;
       }
     };
 
@@ -1076,7 +1212,7 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       if (!moved) {
         moved = true;
         tile.classList.add("canvas-dragging");
-        if (crossCategory) {
+        if (appDrag) {
           tile.style.position = "fixed";
           tile.style.left = `${startRect.left}px`;
           tile.style.top = `${startRect.top}px`;
@@ -1089,20 +1225,40 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       }
       tile.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
 
-      if (crossCategory) {
-        const hit = document.elementsFromPoint(ev.clientX, ev.clientY).find(
-          (el) => el.classList && el.classList.contains("canvas-cat-grid")
-        );
-        if (hit && hit !== containerEl) {
-          if (hoveredCatGrid !== hit) {
-            clearHovered();
-            hoveredCatGrid = hit;
-            hit.closest(".canvas-cat-panel")?.classList.add("canvas-cat-drop-target");
+      if (appDrag) {
+        const els = document.elementsFromPoint(ev.clientX, ev.clientY);
+        const hitCatGrid = els.find((el) => el.classList && el.classList.contains("canvas-cat-grid"));
+        if (hitCatGrid && hitCatGrid !== containerEl) {
+          if (hoveredCatGrid !== hitCatGrid) {
+            clearHoverTargets();
+            hoveredCatGrid = hitCatGrid;
+            hitCatGrid.closest(".canvas-cat-panel")?.classList.add("canvas-cat-drop-target");
           }
           ghost.style.display = "none";
           return;
         }
-        clearHovered();
+        const hitOuter = appDrag.outerCanvas && els.includes(appDrag.outerCanvas) && !hitCatGrid;
+        if (hitOuter && appDrag.outerCanvas !== containerEl) {
+          if (!hoveringOuter) {
+            clearHoverTargets();
+            hoveringOuter = true;
+            appDrag.outerCanvas.classList.add("canvas-outer-drop-target");
+            appDrag.outerCanvas.appendChild(outerGhost);
+          }
+          const om = appDrag.getOuterMetrics();
+          const oRect = appDrag.outerCanvas.getBoundingClientRect();
+          const ow = Math.max(1, Math.min(12, orig.w));
+          const ox = Math.max(1, Math.min(13 - ow, Math.floor((ev.clientX - oRect.left) / (om.colW + om.gap)) + 1));
+          const oy = Math.max(1, Math.floor((ev.clientY - oRect.top) / (om.rowH + om.gap)) + 1);
+          outerTarget = { x: ox, y: oy, w: ow, h: orig.h };
+          outerInvalid = collidesWithAny(outerTarget, appDrag.getOuterItems(), it.key);
+          applyCanvasTileRect(outerGhost, outerTarget, 12);
+          outerGhost.classList.toggle("canvas-drop-invalid", outerInvalid);
+          outerGhost.textContent = outerInvalid ? "Occupé" : `Libre · Col ${ox} · Lig ${oy}`;
+          ghost.style.display = "none";
+          return;
+        }
+        clearHoverTargets();
         ghost.style.display = "";
       }
 
@@ -1110,8 +1266,10 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       const ny = Math.max(1, Math.round(orig.y + dy / stepY));
       if (nx !== target.x || ny !== target.y) {
         target = { x: nx, y: ny, w: orig.w, h: orig.h };
+        targetInvalid = isColliding(target);
         applyCanvasTileRect(ghost, target, cols);
-        ghost.textContent = `Col ${target.x} · Lig ${target.y} (${target.w}×${target.h})`;
+        ghost.classList.toggle("canvas-drop-invalid", targetInvalid);
+        ghost.textContent = targetInvalid ? "Occupé" : `Col ${target.x} · Lig ${target.y} (${target.w}×${target.h})`;
       }
     };
 
@@ -1120,10 +1278,12 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
 
-      const destCatGrid = crossCategory && moved ? hoveredCatGrid : null;
-      clearHovered();
+      const destCatGrid = appDrag && moved ? hoveredCatGrid : null;
+      const droppedOnOuter = appDrag && moved && hoveringOuter && outerTarget;
+      const wasOuterInvalid = outerInvalid;
+      clearHoverTargets();
 
-      if (crossCategory && moved) {
+      if (appDrag && moved) {
         tile.style.position = "";
         tile.style.left = "";
         tile.style.top = "";
@@ -1146,11 +1306,24 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
         const dw = Math.max(1, Math.min(destCols, orig.w));
         const dx = Math.max(1, Math.min(destCols + 1 - dw, Math.floor((ev.clientX - destRect.left) / (dColW + dGap)) + 1));
         const dy = Math.max(1, Math.floor((ev.clientY - destRect.top) / (dRowH + dGap)) + 1);
-        crossCategory.onDrop({ destCatId, rect: { x: dx, y: dy, w: dw, h: orig.h } });
+        appDrag.onDropInCategory({ destCatId, rect: { x: dx, y: dy, w: dw, h: orig.h } });
+        return;
+      }
+
+      if (droppedOnOuter) {
+        if (wasOuterInvalid) {
+          toast("Emplacement occupé");
+          return;
+        }
+        appDrag.onDropOnOuter({ rect: outerTarget });
         return;
       }
 
       if (moved && (target.x !== orig.x || target.y !== orig.y)) {
+        if (targetInvalid) {
+          toast("Emplacement occupé");
+          return;
+        }
         it.rect = target;
         applyCanvasTileRect(tile, target, cols);
         onSave(target);
@@ -1162,61 +1335,77 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
     window.addEventListener("pointercancel", onUp);
   });
 
-  // 2. Resize unique par le coin bas-droit
-  const handle = buildCornerResizeHandle();
-  handle.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    e.stopPropagation();
+  // 2. Redimensionnement (coin bas-droit + bords droit/bas sur catégories & widgets)
+  const bindResize = (el, axisX, axisY) => {
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
 
-    const { colW, rowH, gap, cols } = getMetrics();
-    const stepX = colW + gap;
-    const stepY = rowH + gap;
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const cw = Math.max(1, Math.min(cols, it.rect.w));
-    const orig = { ...it.rect, x: Math.max(1, Math.min(cols + 1 - cw, it.rect.x)), w: cw };
-    const minH = getMinHeight ? Math.max(1, getMinHeight()) : 1;
-    let target = { ...orig };
+      const { colW, rowH, gap, cols } = getMetrics();
+      const stepX = colW + gap;
+      const stepY = rowH + gap;
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const cw = Math.max(1, Math.min(cols, it.rect.w));
+      const orig = { ...it.rect, x: Math.max(1, Math.min(cols + 1 - cw, it.rect.x)), w: cw };
+      const minH = getMinHeight ? Math.max(1, getMinHeight()) : 1;
+      let target = { ...orig };
 
-    tile.classList.add("canvas-resizing");
-    const badge = document.createElement("div");
-    badge.className = "canvas-resize-badge";
-    badge.textContent = `${target.w}×${target.h}`;
-    tile.appendChild(badge);
+      tile.classList.add("canvas-resizing");
+      const badge = document.createElement("div");
+      badge.className = "canvas-resize-badge";
+      badge.textContent = `${target.w}×${target.h}`;
+      tile.appendChild(badge);
 
-    const onMove = (ev) => {
-      const dx = ev.clientX - startX;
-      const dy = ev.clientY - startY;
-      const nw = Math.max(1, Math.min(cols + 1 - orig.x, Math.round(orig.w + dx / stepX)));
-      const nh = Math.max(minH, Math.min(24, Math.round(orig.h + dy / stepY)));
-      if (nw !== target.w || nh !== target.h) {
-        target = { x: orig.x, y: orig.y, w: nw, h: nh };
-        applyCanvasTileRect(tile, target, cols);
-        badge.textContent = `${target.w}×${target.h}`;
-        if (onLiveResize) onLiveResize(target);
-      }
-    };
+      const onMove = (ev) => {
+        const dx = axisX ? ev.clientX - startX : 0;
+        const dy = axisY ? ev.clientY - startY : 0;
+        const nw = axisX ? Math.max(1, Math.min(cols + 1 - orig.x, Math.round(orig.w + dx / stepX))) : orig.w;
+        const nh = axisY ? Math.max(minH, Math.min(24, Math.round(orig.h + dy / stepY))) : orig.h;
+        if (nw !== target.w || nh !== target.h) {
+          const candidate = { x: orig.x, y: orig.y, w: nw, h: nh };
+          if (isColliding(candidate)) return; // Empêche de chevaucher un voisin en redimensionnant
+          target = candidate;
+          applyCanvasTileRect(tile, target, cols);
+          badge.textContent = `${target.w}×${target.h}`;
+          if (onLiveResize) onLiveResize(target);
+        }
+      };
 
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-      tile.classList.remove("canvas-resizing");
-      badge.remove();
-      if (target.w !== orig.w || target.h !== orig.h) {
-        it.rect = target;
-        applyCanvasTileRect(tile, target, cols);
-        if (onLiveResize) onLiveResize(target);
-        onSave(target);
-      }
-    };
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        tile.classList.remove("canvas-resizing");
+        badge.remove();
+        if (target.w !== orig.w || target.h !== orig.h) {
+          it.rect = target;
+          applyCanvasTileRect(tile, target, cols);
+          if (onLiveResize) onLiveResize(target);
+          onSave(target);
+        }
+      };
 
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
-  });
-  tile.appendChild(handle);
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    });
+    tile.appendChild(el);
+  };
+
+  bindResize(buildCornerResizeHandle(), true, true);
+  if (edgeHandles) {
+    const rightEdge = document.createElement("div");
+    rightEdge.className = "canvas-resize-e";
+    rightEdge.title = "Glisser pour ajuster la largeur";
+    bindResize(rightEdge, true, false);
+
+    const bottomEdge = document.createElement("div");
+    bottomEdge.className = "canvas-resize-s";
+    bottomEdge.title = "Glisser pour ajuster la hauteur";
+    bindResize(bottomEdge, false, true);
+  }
 }
 
 async function renderCanvasGrid(grid, visibleWidgets) {
@@ -1231,6 +1420,8 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     )
   );
 
+  const layout = getCanvasLayout();
+
   // Barre d'outils en mode Édition
   if (state.editMode) {
     const bar = document.createElement("div");
@@ -1239,8 +1430,9 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       <button type="button" class="btn btn-primary btn-sm" id="canvas-add-app">${iconSVG("plus", 14)} App</button>
       <button type="button" class="btn btn-ghost btn-sm" id="canvas-add-widget">${iconSVG("plus", 14)} Widget</button>
       <button type="button" class="btn btn-ghost btn-sm" id="canvas-add-section">${iconSVG("plus", 14)} Catégorie</button>
+      ${bmWidgets[0] ? `<button type="button" class="btn btn-ghost btn-sm" id="canvas-global-display">${iconSVG("sliders", 14)} Affichage icônes</button>` : ""}
       <button type="button" class="btn btn-ghost btn-sm" id="canvas-check-health">${iconSVG("activity", 14)} Vérifier statuts</button>
-      <span class="muted" style="font-size:0.78rem;margin-left:auto;">Glissez librement · Redimensionnez via le coin bas-droit</span>
+      <span class="muted" style="font-size:0.78rem;margin-left:auto;">Glissez librement (hors ou dans une catégorie) · Redimensionnez par le coin ou les bords</span>
     `;
     const ensureBookmarksWidget = async () => {
       let targetBM = bmWidgets[0];
@@ -1272,6 +1464,9 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       const targetBM = await ensureBookmarksWidget();
       if (targetBM) openCategoryModal(targetBM.id);
     });
+    bar.querySelector("#canvas-global-display")?.addEventListener("click", () => {
+      openCategoryDisplayModal(null, bmWidgets[0], layout);
+    });
     bar.querySelector("#canvas-check-health").addEventListener("click", async () => {
       await api.refreshServicesHealth().catch(() => {});
       toast("Vérification des statuts lancée");
@@ -1284,7 +1479,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
   grid.appendChild(canvas);
 
   // Construire la liste des tuiles de niveau supérieur :
-  // widgets (w:<id>) + fenêtres de catégorie avec onglet haut-gauche (c:<catId>)
+  // widgets (w:<id>) + catégories avec onglet (c:<catId>) + icônes libres hors catégorie (b:<bmId> avec free: true)
   const items = [];
   otherWidgets.forEach((w) => {
     items.push({ key: `w:${w.id}`, kind: "widget", widget: w, def: defaultCanvasSizeForWidget(w) });
@@ -1292,10 +1487,26 @@ async function renderCanvasGrid(grid, visibleWidgets) {
   bmPayloads.forEach(({ w, p }) => {
     const categories = p?.data?.categories || [];
     categories.forEach((cat) => {
-      const appItems = (cat.items || []).filter((item) => !String(item.url || "").startsWith("spacer://"));
-      const defW = appItems.length > 3 ? 12 : 6;
+      const allCatApps = (cat.items || []).filter((item) => !String(item.url || "").startsWith("spacer://"));
+      const insideApps = [];
+      allCatApps.forEach((bm) => {
+        if (layout[`b:${bm.id}`]?.free) {
+          items.push({
+            key: `b:${bm.id}`,
+            kind: "free_app",
+            widget: w,
+            categories,
+            category: cat,
+            bookmark: bm,
+            def: { w: 2, h: 1 },
+          });
+        } else {
+          insideApps.push(bm);
+        }
+      });
+      const defW = insideApps.length > 3 ? 12 : 6;
       const perRow = Math.max(1, Math.floor(defW / 2));
-      const rowsNeeded = Math.max(1, Math.ceil(appItems.length / perRow));
+      const rowsNeeded = Math.max(1, Math.ceil(insideApps.length / perRow));
       const defH = Math.max(2, Math.min(8, rowsNeeded + 1));
       items.push({
         key: `c:${cat.id}`,
@@ -1303,7 +1514,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         widget: w,
         categories,
         category: cat,
-        appItems,
+        appItems: insideApps,
         def: { w: defW, h: defH },
       });
     });
@@ -1322,8 +1533,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     return;
   }
 
-  // Charger les coordonnées connues et placer automatiquement les nouveaux éléments sans chevauchement
-  const layout = getCanvasLayout();
+  // Charger les coordonnées connues et placer automatiquement sans chevauchement
   const placed = [];
   let dirty = false;
 
@@ -1331,11 +1541,17 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     const r = layout[it.key];
     if (r && Number.isFinite(Number(r.x)) && Number.isFinite(Number(r.y)) && Number.isFinite(Number(r.w)) && Number.isFinite(Number(r.h))) {
       const w = Math.max(1, Math.min(12, Math.round(Number(r.w))));
-      const h = Math.max(1, Math.min(12, Math.round(Number(r.h))));
+      const h = Math.max(1, Math.min(24, Math.round(Number(r.h))));
       const x = Math.max(1, Math.min(13 - w, Math.round(Number(r.x))));
       const y = Math.max(1, Math.round(Number(r.y)));
       it.rect = { x, y, w, h };
-      if (x !== r.x || y !== r.y || w !== r.w || h !== r.h) {
+      if (it.kind === "free_app") it.rect.free = true;
+      if (placed.some((p) => canvasRectsOverlap(it.rect, p))) {
+        const slot = findFreeCanvasSlot(placed, w, h, y, 12);
+        it.rect = it.kind === "free_app" ? { ...slot, free: true } : slot;
+        layout[it.key] = it.rect;
+        dirty = true;
+      } else if (x !== r.x || y !== r.y || w !== r.w || h !== r.h) {
         layout[it.key] = it.rect;
         dirty = true;
       }
@@ -1346,19 +1562,94 @@ async function renderCanvasGrid(grid, visibleWidgets) {
   items.forEach((it) => {
     if (it.rect) return;
     const slot = findFreeCanvasSlot(placed, it.def.w, it.def.h, 1, 12);
-    it.rect = slot;
-    layout[it.key] = slot;
-    placed.push(slot);
+    it.rect = it.kind === "free_app" ? { ...slot, free: true } : slot;
+    layout[it.key] = it.rect;
+    placed.push(it.rect);
     dirty = true;
   });
 
   const getOuterMetrics = makeCanvasMetricsGetter(canvas, 12);
   const allDots = new Map();
 
+  const renderAppCardContent = (appTile, item, disp, categories, widget) => {
+    const showName = disp.display_mode === "icon_name_url" || disp.display_mode === "icon_name";
+    const showURL = disp.display_mode === "icon_name_url" || disp.display_mode === "icon_url";
+    const isIconOnly = disp.display_mode === "icon_only";
+
+    let host = item.url;
+    try { host = new URL(item.url).host; } catch {}
+    const iconURL = resolveAppIconURL(item.name, item.icon_override);
+    const link = document.createElement(state.editMode ? "div" : "a");
+    const layoutCls = isIconOnly
+      ? " layout-icon-only"
+      : (disp.card_layout === "stacked" ? " layout-stacked" : (disp.card_layout === "horizontal" ? " layout-horizontal" : ""));
+    link.className = `canvas-app${layoutCls}`;
+    link.title = `${item.name} — ${host}`;
+    if (!state.editMode) {
+      link.href = item.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+    }
+    const infoHTML = isIconOnly
+      ? ""
+      : `<div class="canvas-app-info">${showName ? `<div class="canvas-app-name">${item.name}</div>` : ""}${showURL ? `<div class="canvas-app-host">${host}</div>` : ""}</div>`;
+    link.innerHTML = `<div class="canvas-app-icon"><img src="${iconURL}" alt="${item.name}" loading="lazy" /></div>${infoHTML}`;
+    appTile.appendChild(link);
+
+    if (disp.show_ping && item.ping_enabled && !state.editMode) {
+      const dot = document.createElement("span");
+      dot.className = "ping-dot";
+      dot.dataset.pingId = item.id;
+      dot.title = "Vérification...";
+      appTile.appendChild(dot);
+      allDots.set(item.id, dot);
+    }
+
+    if (state.editMode) {
+      const actions = document.createElement("div");
+      actions.className = "canvas-tile-actions";
+      actions.innerHTML = `
+        <button type="button" class="widget-ctrl-btn" data-app-edit title="Modifier">${iconSVG("edit", 12)}</button>
+        <button type="button" class="widget-ctrl-btn danger" data-app-del title="Supprimer">${iconSVG("trash", 12)}</button>
+      `;
+      actions.querySelector("[data-app-edit]").addEventListener("click", (e) => {
+        e.stopPropagation();
+        openBookmarkModal(widget.id, categories, item);
+      });
+      actions.querySelector("[data-app-del]").addEventListener("click", async (e) => {
+        e.stopPropagation();
+        await api.deleteBookmark(item.id);
+        renderGrid();
+      });
+      appTile.appendChild(actions);
+    }
+  };
+
+  const makeDropInCategoryHandler = (item, key) => async ({ destCatId, rect }) => {
+    try {
+      layout[key] = { x: rect.x, y: rect.y, w: rect.w, h: rect.h, free: false };
+      if (item.category_id !== destCatId) {
+        await api.updateBookmark(item.id, {
+          category_id: destCatId,
+          name: item.name,
+          url: item.url,
+          icon_override: item.icon_override || "",
+          ping_enabled: !!item.ping_enabled,
+        });
+      }
+      await saveCanvasLayout(layout);
+      toast(`"${item.name}" placé dans la catégorie`);
+      renderGrid();
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+
   items.forEach((it) => {
     const tile = document.createElement("div");
     tile.className = `canvas-tile${state.editMode ? " canvas-editing" : ""}`;
     applyCanvasTileRect(tile, it.rect, 12);
+    it.el = tile;
 
     if (it.kind === "widget") {
       const w = it.widget;
@@ -1404,10 +1695,21 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         await loadDashboard();
       });
 
-      attachFreeformInteractions(canvas, tile, it, getOuterMetrics, (rect) => {
-        layout[it.key] = rect;
-        saveCanvasLayout(layout);
-      });
+      attachFreeformInteractions(
+        canvas,
+        tile,
+        it,
+        getOuterMetrics,
+        (rect) => {
+          layout[it.key] = rect;
+          saveCanvasLayout(layout);
+        },
+        null,
+        {
+          getSiblings: () => items,
+          edgeHandles: true,
+        }
+      );
       canvas.appendChild(tile);
 
       const bodyEl = tile.querySelector(`[data-body-for="${w.id}"]`);
@@ -1421,6 +1723,46 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         }
       }
       refreshWidget(w.id, false);
+      return;
+    }
+
+    if (it.kind === "free_app") {
+      const item = it.bookmark;
+      const disp = getEffectiveCategoryDisplay(null, it.widget, layout);
+      tile.classList.add("bm-card");
+      tile.dataset.bmId = item.id;
+      tile.dataset.bmName = (item.name || "").toLowerCase();
+      tile.dataset.bmUrl = (item.url || "").toLowerCase();
+      tile.dataset.bmHref = item.url || "";
+      renderAppCardContent(tile, item, disp, it.categories, it.widget);
+
+      attachFreeformInteractions(
+        canvas,
+        tile,
+        it,
+        getOuterMetrics,
+        (rect) => {
+          layout[it.key] = { ...rect, free: true };
+          saveCanvasLayout(layout);
+        },
+        null,
+        {
+          getSiblings: () => items,
+          appDrag: {
+            outerCanvas: canvas,
+            getOuterMetrics,
+            getOuterItems: () => items,
+            onDropInCategory: makeDropInCategoryHandler(item, it.key),
+            onDropOnOuter: ({ rect }) => {
+              it.rect = { ...rect, free: true };
+              layout[it.key] = it.rect;
+              applyCanvasTileRect(tile, it.rect, 12);
+              saveCanvasLayout(layout);
+            },
+          },
+        }
+      );
+      canvas.appendChild(tile);
       return;
     }
 
@@ -1443,6 +1785,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       actions.innerHTML = `
         <button type="button" class="widget-ctrl-btn" data-cat-add-app title="Ajouter une app dans cette catégorie">${iconSVG("plus", 12)}</button>
         <button type="button" class="widget-ctrl-btn" data-cat-display title="Affichage des icônes (nom, URL, disposition...)">${iconSVG("sliders", 12)}</button>
+        <button type="button" class="widget-ctrl-btn" data-cat-health title="Vérifier les statuts">${iconSVG("activity", 12)}</button>
         <button type="button" class="widget-ctrl-btn" data-cat-edit title="Renommer">${iconSVG("edit", 12)}</button>
         <button type="button" class="widget-ctrl-btn danger" data-cat-del title="Supprimer">${iconSVG("trash", 12)}</button>
       `;
@@ -1452,7 +1795,12 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       });
       actions.querySelector("[data-cat-display]").addEventListener("click", (e) => {
         e.stopPropagation();
-        openEditWidgetModal(it.widget);
+        openCategoryDisplayModal(cat, it.widget, layout);
+      });
+      actions.querySelector("[data-cat-health]").addEventListener("click", async (e) => {
+        e.stopPropagation();
+        await api.refreshServicesHealth().catch(() => {});
+        toast("Vérification des statuts lancée");
       });
       actions.querySelector("[data-cat-edit]").addEventListener("click", (e) => {
         e.stopPropagation();
@@ -1479,7 +1827,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     tile.appendChild(tabRow);
     tile.appendChild(panel);
 
-    // Placer les icônes à l'intérieur de la catégorie (même grille libre 2D + coin bas-droit)
+    // Placer les icônes à l'intérieur de la catégorie (même grille libre 2D + anti-collision)
     const appEntries = it.appItems.map((bm) => ({
       key: `b:${bm.id}`,
       bookmark: bm,
@@ -1491,17 +1839,17 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     appEntries.forEach((ae) => {
       const r = layout[ae.key];
       if (r && Number.isFinite(Number(r.x)) && Number.isFinite(Number(r.y)) && Number.isFinite(Number(r.w)) && Number.isFinite(Number(r.h))) {
-        ae.rect = {
-          x: Math.max(1, Math.round(Number(r.x))),
-          y: Math.max(1, Math.round(Number(r.y))),
-          w: Math.max(1, Math.min(12, Math.round(Number(r.w)))),
-          h: Math.max(1, Math.min(12, Math.round(Number(r.h)))),
-        };
-        catPlaced.push({
-          ...ae.rect,
-          w: Math.min(getCatCols(), ae.rect.w),
-          x: Math.max(1, Math.min(getCatCols() + 1 - Math.min(getCatCols(), ae.rect.w), ae.rect.x)),
-        });
+        const w = Math.max(1, Math.min(getCatCols(), Math.round(Number(r.w))));
+        const h = Math.max(1, Math.min(12, Math.round(Number(r.h))));
+        const x = Math.max(1, Math.min(getCatCols() + 1 - w, Math.round(Number(r.x))));
+        const y = Math.max(1, Math.round(Number(r.y)));
+        ae.rect = { x, y, w, h };
+        if (catPlaced.some((p) => canvasRectsOverlap(ae.rect, p))) {
+          ae.rect = findFreeCanvasSlot(catPlaced, w, h, y, getCatCols());
+          layout[ae.key] = { ...ae.rect, free: false };
+          dirty = true;
+        }
+        catPlaced.push(ae.rect);
       }
     });
 
@@ -1509,18 +1857,19 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       if (ae.rect) return;
       const slot = findFreeCanvasSlot(catPlaced, ae.def.w, ae.def.h, 1, getCatCols());
       ae.rect = slot;
-      layout[ae.key] = slot;
+      layout[ae.key] = { ...slot, free: false };
       catPlaced.push(slot);
       dirty = true;
     });
 
-    // Garantir qu'aucune icône ne déborde ni ne crée de scrollbar interne
+    // Garantir qu'aucune icône ne déborde ni ne crée de scrollbar (en poussant les voisins vers le bas si besoin)
     const syncCatMinHeight = (saveIfChanged = false) => {
       const minH = computeCategoryMinHeight(appEntries);
       if (it.rect.h < minH) {
         it.rect = { ...it.rect, h: minH };
         applyCanvasTileRect(tile, it.rect, 12);
         layout[it.key] = it.rect;
+        pushDownOverlappingOuterItems(it.key, it.rect, items, layout);
         if (saveIfChanged) saveCanvasLayout(layout);
         else dirty = true;
       }
@@ -1536,12 +1885,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       innerGrid.appendChild(emptyCat);
     }
 
-    const displayMode = it.widget.config?.display_mode || "icon_name_url";
-    const cardLayout = it.widget.config?.card_layout || "auto";
-    const showPingGlobally = it.widget.config?.show_ping !== false;
-    const showName = displayMode === "icon_name_url" || displayMode === "icon_name";
-    const showURL = displayMode === "icon_name_url" || displayMode === "icon_url";
-    const isIconOnly = displayMode === "icon_only";
+    const disp = getEffectiveCategoryDisplay(cat.id, it.widget, layout);
 
     appEntries.forEach((ae) => {
       const item = ae.bookmark;
@@ -1552,54 +1896,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       appTile.dataset.bmName = (item.name || "").toLowerCase();
       appTile.dataset.bmUrl = (item.url || "").toLowerCase();
       appTile.dataset.bmHref = item.url || "";
-
-      let host = item.url;
-      try { host = new URL(item.url).host; } catch {}
-      const iconURL = resolveAppIconURL(item.name, item.icon_override);
-      const link = document.createElement(state.editMode ? "div" : "a");
-      const layoutCls = isIconOnly
-        ? " layout-icon-only"
-        : (cardLayout === "stacked" ? " layout-stacked" : (cardLayout === "horizontal" ? " layout-horizontal" : ""));
-      link.className = `canvas-app${layoutCls}`;
-      link.title = `${item.name} — ${host}`;
-      if (!state.editMode) {
-        link.href = item.url;
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-      }
-      const infoHTML = isIconOnly
-        ? ""
-        : `<div class="canvas-app-info">${showName ? `<div class="canvas-app-name">${item.name}</div>` : ""}${showURL ? `<div class="canvas-app-host">${host}</div>` : ""}</div>`;
-      link.innerHTML = `<div class="canvas-app-icon"><img src="${iconURL}" alt="${item.name}" loading="lazy" /></div>${infoHTML}`;
-      appTile.appendChild(link);
-
-      if (showPingGlobally && item.ping_enabled && !state.editMode) {
-        const dot = document.createElement("span");
-        dot.className = "ping-dot";
-        dot.dataset.pingId = item.id;
-        dot.title = "Vérification...";
-        appTile.appendChild(dot);
-        allDots.set(item.id, dot);
-      }
-
-      if (state.editMode) {
-        const actions = document.createElement("div");
-        actions.className = "canvas-tile-actions";
-        actions.innerHTML = `
-          <button type="button" class="widget-ctrl-btn" data-app-edit title="Modifier">${iconSVG("edit", 12)}</button>
-          <button type="button" class="widget-ctrl-btn danger" data-app-del title="Supprimer">${iconSVG("trash", 12)}</button>
-        `;
-        actions.querySelector("[data-app-edit]").addEventListener("click", (e) => {
-          e.stopPropagation();
-          openBookmarkModal(it.widget.id, it.categories, item);
-        });
-        actions.querySelector("[data-app-del]").addEventListener("click", async (e) => {
-          e.stopPropagation();
-          await api.deleteBookmark(item.id);
-          renderGrid();
-        });
-        appTile.appendChild(actions);
-      }
+      renderAppCardContent(appTile, item, disp, it.categories, it.widget);
 
       attachFreeformInteractions(
         innerGrid,
@@ -1607,29 +1904,23 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         ae,
         getInnerMetrics,
         (rect) => {
-          layout[ae.key] = rect;
+          layout[ae.key] = { ...rect, free: false };
           syncCatMinHeight(false);
           saveCanvasLayout(layout);
         },
         null,
         {
-          crossCategory: {
-            onDrop: async ({ destCatId, rect }) => {
-              try {
-                layout[ae.key] = rect;
-                await api.updateBookmark(item.id, {
-                  category_id: destCatId,
-                  name: item.name,
-                  url: item.url,
-                  icon_override: item.icon_override || "",
-                  ping_enabled: !!item.ping_enabled,
-                });
-                await saveCanvasLayout(layout);
-                toast(`"${item.name}" déplacé`);
-                renderGrid();
-              } catch (err) {
-                toast(err.message);
-              }
+          getSiblings: () => appEntries,
+          appDrag: {
+            outerCanvas: canvas,
+            getOuterMetrics,
+            getOuterItems: () => items,
+            onDropInCategory: makeDropInCategoryHandler(item, ae.key),
+            onDropOnOuter: async ({ rect }) => {
+              layout[ae.key] = { ...rect, free: true };
+              await saveCanvasLayout(layout);
+              toast(`"${item.name}" placé hors catégorie`);
+              renderGrid();
             },
           },
         }
@@ -1638,7 +1929,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       childRefs.push({ el: appTile, ae });
     });
 
-    // Quand on redimensionne la fenêtre de catégorie, adapter les colonnes internes et empêcher de couper les icônes
+    // Quand on redimensionne la fenêtre de catégorie (coin ou bords), adapter les colonnes internes et empêcher de couper les icônes ou chevaucher un voisin
     attachFreeformInteractions(
       canvas,
       tile,
@@ -1655,6 +1946,8 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       },
       {
         getMinHeight: () => computeCategoryMinHeight(appEntries),
+        getSiblings: () => items,
+        edgeHandles: true,
       }
     );
 
