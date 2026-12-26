@@ -2954,6 +2954,13 @@ body.readonly-mode .widget-controls [data-action="delete"] {
   z-index: 35;
   user-select: none;
 }
+.canvas-tile.canvas-resizing.canvas-resize-blocked {
+  border-color: var(--danger) !important;
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.28);
+}
+.canvas-tile.canvas-resizing.canvas-resize-blocked .canvas-resize-badge {
+  background: var(--danger);
+}
 .canvas-drop-ghost {
   grid-column: var(--cx, 1) / span var(--cw, 2);
   grid-row: var(--cy, 1) / span var(--ch, 1);

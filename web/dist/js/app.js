@@ -1378,11 +1378,19 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
         const nh = axisY ? Math.max(minH, Math.min(24, Math.round(orig.h + dy / stepY))) : orig.h;
         if (nw !== target.w || nh !== target.h) {
           const candidate = { x: orig.x, y: orig.y, w: nw, h: nh };
-          if (isColliding(candidate)) return; // Empêche de chevaucher un voisin en redimensionnant
+          if (isColliding(candidate)) {
+            tile.classList.add("canvas-resize-blocked");
+            badge.textContent = `${nw}×${nh} · Bloqué`;
+            return;
+          }
+          tile.classList.remove("canvas-resize-blocked");
           target = candidate;
           applyCanvasTileRect(tile, target, cols);
           badge.textContent = `${target.w}×${target.h}`;
           if (onLiveResize) onLiveResize(target);
+        } else {
+          tile.classList.remove("canvas-resize-blocked");
+          badge.textContent = `${target.w}×${target.h}`;
         }
       };
 
@@ -1390,7 +1398,7 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
         window.removeEventListener("pointercancel", onUp);
-        tile.classList.remove("canvas-resizing");
+        tile.classList.remove("canvas-resizing", "canvas-resize-blocked");
         badge.remove();
         if (target.w !== orig.w || target.h !== orig.h) {
           it.rect = target;
@@ -1985,6 +1993,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         const nextCols = Math.max(1, rect.w);
         innerGrid.style.setProperty("--cat-cols", String(nextCols));
         childRefs.forEach(({ el, ae }) => applyCanvasTileRect(el, ae.rect, nextCols));
+        tile.classList.toggle("cat-fit-content", rect.h <= getCatMinH());
       },
       {
         getMinHeight: () => getCatMinH(),
