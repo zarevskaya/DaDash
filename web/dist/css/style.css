@@ -853,6 +853,15 @@ body.kiosk-mode .edit-banner {
   display: flex;
   align-items: center;
   gap: 14px;
+  cursor: pointer;
+  border-radius: var(--radius-md);
+  transition: opacity var(--transition), transform var(--transition);
+}
+.brand:hover {
+  opacity: 0.9;
+}
+.brand:active {
+  transform: scale(0.98);
 }
 .brand-mark {
   width: 44px;
@@ -1428,6 +1437,15 @@ body.readonly-mode .widget-controls [data-action="delete"] {
   align-items: center;
   gap: 9px;
   min-width: 0;
+}
+.widget-title-link {
+  text-decoration: none;
+  color: inherit;
+  cursor: pointer;
+  transition: color var(--transition), opacity var(--transition);
+}
+.widget-title-link:hover .widget-title {
+  color: var(--accent);
 }
 .widget-title-icon {
   width: 28px;

@@ -1947,15 +1947,34 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       return targetBM;
     };
     bar.querySelector("#canvas-add-app").addEventListener("click", async () => {
-      const targetBM = await ensureBookmarksWidget();
-      if (!targetBM) return;
-      const payload = bmPayloads.find((x) => x.w.id === targetBM.id)?.p;
-      const categories = payload?.data?.categories || [];
-      if (categories.length === 0) {
-        openCategoryModal(targetBM.id);
-        return;
+      try {
+        const targetBM = await ensureBookmarksWidget();
+        if (!targetBM) return;
+        const allCategories = [];
+        bmPayloads.forEach(({ p }) => {
+          (p?.data?.categories || []).forEach((c) => allCategories.push(c));
+        });
+        if (allCategories.length === 0) {
+          const fresh = await api.widgetData(targetBM.id).catch(() => null);
+          (fresh?.data?.categories || []).forEach((c) => allCategories.push(c));
+        }
+        if (allCategories.length === 0) {
+          const createdCat = await api.createCategory(targetBM.id, { name: "Applications" });
+          if (createdCat?.id) {
+            allCategories.push({ id: createdCat.id, name: createdCat.name || "Applications", items: [] });
+          } else {
+            const fresh2 = await api.widgetData(targetBM.id).catch(() => null);
+            (fresh2?.data?.categories || []).forEach((c) => allCategories.push(c));
+          }
+        }
+        if (allCategories.length === 0) {
+          openCategoryModal(targetBM.id);
+          return;
+        }
+        openBookmarkModal(targetBM.id, allCategories, { category_id: allCategories[0].id });
+      } catch (err) {
+        toast(err.message || "Impossible d'ajouter une application");
       }
-      openBookmarkModal(targetBM.id, categories, { category_id: categories[0].id });
     });
     bar.querySelector("#canvas-add-widget").addEventListener("click", openAddWidgetModal);
     bar.querySelector("#canvas-add-section").addEventListener("click", async () => {
@@ -2196,12 +2215,21 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         tile.style.webkitBackdropFilter = b > 0 ? `blur(${b}px)` : "none";
       }
 
-      tile.innerHTML = `
-        <div class="widget-header">
-          <div class="widget-title-group">
+      const linkedInt = w.integration_id ? state.integrations.find((i) => i.id === w.integration_id) : null;
+      const titleHref = !state.editMode && linkedInt?.base_url ? linkedInt.base_url : "";
+      const titleGroupHTML = titleHref
+        ? `<a class="widget-title-group widget-title-link" href="${titleHref}" target="_blank" rel="noopener noreferrer" title="Ouvrir ${w.title}">
             <div class="widget-title-icon">${iconSVG(meta.icon, 14)}</div>
             <h2 class="widget-title">${w.title}</h2>
-          </div>
+          </a>`
+        : `<div class="widget-title-group">
+            <div class="widget-title-icon">${iconSVG(meta.icon, 14)}</div>
+            <h2 class="widget-title">${w.title}</h2>
+          </div>`;
+
+      tile.innerHTML = `
+        <div class="widget-header">
+          ${titleGroupHTML}
           <div class="widget-controls">
             <button class="widget-ctrl-btn" data-action="refresh" title="Rafraîchir">${iconSVG("refresh", 13)}</button>
             <button class="widget-ctrl-btn" data-action="edit" title="Configurer">${iconSVG("edit", 13)}</button>
@@ -2725,12 +2753,21 @@ async function renderBentoGrid(grid, visibleWidgets) {
       tile.dataset.widgetType = w.type;
       tile.dataset.widgetTitle = w.title;
 
-      tile.innerHTML = `
-        <div class="widget-header">
-          <div class="widget-title-group">
+      const linkedInt = w.integration_id ? state.integrations.find((i) => i.id === w.integration_id) : null;
+      const titleHref = !state.editMode && linkedInt?.base_url ? linkedInt.base_url : "";
+      const titleGroupHTML = titleHref
+        ? `<a class="widget-title-group widget-title-link" href="${titleHref}" target="_blank" rel="noopener noreferrer" title="Ouvrir ${w.title}">
             <div class="widget-title-icon">${iconSVG(meta.icon, 14)}</div>
             <h2 class="widget-title">${w.title}</h2>
-          </div>
+          </a>`
+        : `<div class="widget-title-group">
+            <div class="widget-title-icon">${iconSVG(meta.icon, 14)}</div>
+            <h2 class="widget-title">${w.title}</h2>
+          </div>`;
+
+      tile.innerHTML = `
+        <div class="widget-header">
+          ${titleGroupHTML}
           <div class="widget-controls">
             <button class="widget-ctrl-btn" data-action="refresh" title="Rafraîchir">${iconSVG("refresh", 13)}</button>
             <button class="widget-ctrl-btn" data-action="edit" title="Configurer">${iconSVG("edit", 13)}</button>
@@ -5518,6 +5555,34 @@ function bindGlobalEvents() {
     }
     backdropMouseDown = false;
   });
+
+  const brandEl = document.querySelector(".topbar .brand");
+  if (brandEl) {
+    brandEl.setAttribute("role", "button");
+    brandEl.setAttribute("tabindex", "0");
+    brandEl.title = "Retour à l'accueil du dashboard";
+    const goHome = () => {
+      if (settingsPanelOpen) closeSettingsPanel(false);
+      const searchEl = $("unified-search");
+      if (searchEl && searchEl.value) {
+        searchEl.value = "";
+        searchEl.dispatchEvent(new Event("input"));
+      }
+      if (isTabsEnabled() && state.tabs.length > 0 && state.activeTabId !== state.tabs[0].id) {
+        state.activeTabId = state.tabs[0].id;
+        renderTabsBar();
+        renderGrid();
+      }
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    };
+    brandEl.addEventListener("click", goHome);
+    brandEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        goHome();
+      }
+    });
+  }
 
   $("btn-add-widget").addEventListener("click", openAddWidgetModal);
   $("btn-integrations").addEventListener("click", openIntegrationsModal);
