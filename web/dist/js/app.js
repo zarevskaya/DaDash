@@ -128,14 +128,24 @@ function applyAppearance(settings = {}) {
   const opacity = Number(settings.card_opacity);
   if (!Number.isNaN(opacity) && settings.card_opacity !== undefined && settings.card_opacity !== "" && opacity >= 0 && opacity <= 100) {
     document.documentElement.style.setProperty("--card-opacity", String(opacity / 100));
+    document.documentElement.dataset.cardFrameless = opacity === 0 ? "1" : "0";
   } else {
     document.documentElement.style.removeProperty("--card-opacity");
+    delete document.documentElement.dataset.cardFrameless;
   }
   const iconBgOp = Number(settings.icon_bg_opacity);
   if (!Number.isNaN(iconBgOp) && settings.icon_bg_opacity !== undefined && settings.icon_bg_opacity !== "" && iconBgOp >= 0 && iconBgOp <= 100) {
     document.documentElement.style.setProperty("--icon-bg-opacity", String(iconBgOp / 100));
   } else {
     document.documentElement.style.setProperty("--icon-bg-opacity", "0.5");
+  }
+  const appTileOp = Number(settings.app_tile_opacity);
+  if (!Number.isNaN(appTileOp) && settings.app_tile_opacity !== undefined && settings.app_tile_opacity !== "" && appTileOp >= 0 && appTileOp <= 100) {
+    document.documentElement.style.setProperty("--app-tile-opacity", String(appTileOp / 100));
+    document.documentElement.dataset.appFrameless = appTileOp === 0 ? "1" : "0";
+  } else {
+    document.documentElement.style.removeProperty("--app-tile-opacity");
+    delete document.documentElement.dataset.appFrameless;
   }
   let styleEl = document.getElementById("dashdash-custom-css");
   const css = (settings.custom_css || "").trim();
@@ -1221,30 +1231,73 @@ function makeCanvasMetricsGetter(containerEl, getCols) {
   };
 }
 
-function computeCategoryMinHeight(appEntries, outerRowH = 78, outerGap = 12, innerRowH = 68, innerGap = 8) {
-  const maxRow = appEntries.reduce(
+function getCategoryContentRows(appEntries) {
+  return appEntries.reduce(
     (m, ae) => Math.max(m, (ae.rect?.y || 1) + (ae.rect?.h || 1) - 1),
     1
   );
-  // Chrome catégorie : onglet (28px) + padding panel (16px) + bordures (2px) = 46px
-  const neededPx = 46 + maxRow * innerRowH + Math.max(0, maxRow - 1) * innerGap;
-  const step = Math.max(24, outerRowH + outerGap);
-  return Math.max(1, Math.ceil((neededPx + outerGap) / step));
+}
+
+function computeCategoryMinHeight(appEntries, outerRowH = 78, outerGap = 12, _innerRowH = 68, innerGap = 8) {
+  const maxRow = getCategoryContentRows(appEntries);
+  // Chrome catégorie : onglet (24px) + padding panel (12px) + bordures (2px) - chevauchement (1px) ≈ 37px
+  const chromePx = 37;
+  const minUsableRowH = 54;
+  let h = maxRow;
+  while (h < 24) {
+    const totalTileH = h * outerRowH + Math.max(0, h - 1) * outerGap;
+    const availForRows = totalTileH - chromePx - Math.max(0, maxRow - 1) * innerGap;
+    if (availForRows / maxRow >= minUsableRowH) break;
+    h++;
+  }
+  return Math.max(1, h);
+}
+
+function computeCategoryInnerRowHeight(catH, maxRow, outerRowH = 78, outerGap = 12, innerGap = 8) {
+  const chromePx = 37;
+  const rows = Math.max(1, maxRow);
+  const totalTileH = Math.max(1, catH) * outerRowH + Math.max(0, catH - 1) * outerGap;
+  const availForRows = totalTileH - chromePx - Math.max(0, rows - 1) * innerGap;
+  const ideal = Math.floor(availForRows / rows);
+  return Math.max(52, Math.min(Math.max(52, outerRowH - 4), ideal));
 }
 
 function getEffectiveCategoryDisplay(catId, widget, layout) {
   const ov = layout[`cd:${catId}`];
   const base = widget?.config || {};
+  const tileOpacity =
+    ov?.tile_opacity !== undefined && ov?.tile_opacity !== null
+      ? Number(ov.tile_opacity)
+      : null;
   return {
     display_mode: ov?.display_mode || base.display_mode || "icon_name_url",
     card_layout: ov?.card_layout || base.card_layout || "auto",
     show_ping: ov?.show_ping !== undefined ? ov.show_ping : base.show_ping !== false,
+    tile_opacity: Number.isFinite(tileOpacity) ? Math.max(0, Math.min(100, tileOpacity)) : null,
     hasOverride: !!ov,
   };
 }
 
+function applyAppTileOpacity(tileEl, disp) {
+  if (!tileEl) return;
+  if (disp && disp.tile_opacity !== null && disp.tile_opacity !== undefined) {
+    const op = Math.max(0, Math.min(100, Number(disp.tile_opacity)));
+    tileEl.style.setProperty("--app-tile-opacity", String(op / 100));
+    tileEl.classList.toggle("bm-frameless", op === 0);
+    tileEl.classList.toggle("bm-has-frame", op > 0);
+  } else {
+    tileEl.style.removeProperty("--app-tile-opacity");
+    tileEl.classList.remove("bm-frameless", "bm-has-frame");
+  }
+}
+
 function openCategoryDisplayModal(cat, widget, layout) {
   const cur = getEffectiveCategoryDisplay(cat ? cat.id : null, widget, layout);
+  const globalAppOp = state.settings.app_tile_opacity !== undefined && state.settings.app_tile_opacity !== ""
+    ? Number(state.settings.app_tile_opacity)
+    : Number(state.settings.card_opacity ?? 90);
+  const effectiveOp = cur.tile_opacity !== null ? cur.tile_opacity : globalAppOp;
+  const initTransp = Math.max(0, Math.min(100, Math.round(100 - effectiveOp)));
   const title = cat ? `Affichage — ${cat.name}` : "Affichage par défaut des applications";
   const form = document.createElement("form");
   form.id = "cat-display-form";
@@ -1276,6 +1329,14 @@ function openCategoryDisplayModal(cat, widget, layout) {
           <option value="horizontal" ${cur.card_layout === "horizontal" ? "selected" : ""}>Texte à droite</option>
         </select>
       </div>
+      <div class="field">
+        <div class="range-head">
+          <label>Transparence du cadre des tuiles</label>
+          <span class="range-val" id="lbl-cat-tile-transp">${initTransp}%${cur.tile_opacity === null ? " (global)" : ""}</span>
+        </div>
+        <input class="range-slider" type="range" name="tile_transparency" min="0" max="100" value="${initTransp}" data-touched="${cur.tile_opacity !== null ? "1" : "0"}" />
+        <div class="range-scale"><span>Opaque</span><span>Sans cadre (transparent)</span></div>
+      </div>
       <label class="checkbox-row">
         <input type="checkbox" name="show_ping" ${cur.show_ping ? "checked" : ""} />
         <span>Afficher la pastille de statut (ping)</span>
@@ -1286,6 +1347,12 @@ function openCategoryDisplayModal(cat, widget, layout) {
         <button type="submit" class="btn btn-primary">Enregistrer</button>
       </div>
   `;
+  const transpSlider = form.querySelector('[name="tile_transparency"]');
+  const transpLbl = form.querySelector("#lbl-cat-tile-transp");
+  transpSlider?.addEventListener("input", () => {
+    transpSlider.dataset.touched = "1";
+    if (transpLbl) transpLbl.textContent = `${transpSlider.value}%`;
+  });
   form.querySelector("#cat-display-cancel")?.addEventListener("click", closeModal);
   form.querySelector("#cat-display-reset")?.addEventListener("click", async () => {
     delete layout[`cd:${cat.id}`];
@@ -1301,12 +1368,17 @@ function openCategoryDisplayModal(cat, widget, layout) {
     const display_mode = fd.get("display_mode") || "icon_name_url";
     const card_layout = fd.get("card_layout") || "auto";
     const show_ping = form.querySelector('[name="show_ping"]').checked;
+    const tileTouched = transpSlider?.dataset.touched === "1";
+    const tile_opacity = tileTouched ? Math.max(0, Math.min(100, 100 - Number(transpSlider.value))) : null;
     try {
       if (scope === "category" && cat) {
-        layout[`cd:${cat.id}`] = { display_mode, card_layout, show_ping };
+        const entry = { display_mode, card_layout, show_ping };
+        if (tile_opacity !== null) entry.tile_opacity = tile_opacity;
+        layout[`cd:${cat.id}`] = entry;
         await saveCanvasLayout(layout);
       } else if (widget) {
         const nextCfg = { ...(widget.config || {}), display_mode, card_layout, show_ping };
+        delete nextCfg.tile_opacity;
         await api.updateWidget(widget.id, {
           tab_id: widget.tab_id || "tab-default",
           title: widget.title,
@@ -1316,6 +1388,11 @@ function openCategoryDisplayModal(cat, widget, layout) {
           config: nextCfg,
         });
         widget.config = nextCfg;
+        if (tile_opacity !== null) {
+          const updated = await api.updateSettings({ app_tile_opacity: tile_opacity });
+          state.settings = updated;
+          applyAppearance(updated);
+        }
       }
       closeModal();
       toast("Affichage mis à jour");
@@ -1383,7 +1460,24 @@ function computePushedLayout(sourceKey, sourceRect, snapshot) {
   return result;
 }
 
-function createEdgeAutoScroller(onTick) {
+const COLLAPSED_CATS_KEY = "dadash_collapsed_cats_v1";
+
+function getCollapsedCategories() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(COLLAPSED_CATS_KEY) || "[]");
+    return new Set(Array.isArray(arr) ? arr : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveCollapsedCategories(set) {
+  try {
+    localStorage.setItem(COLLAPSED_CATS_KEY, JSON.stringify(Array.from(set)));
+  } catch {}
+}
+
+function createEdgeAutoScroller(onTick, getMaxScrollY = null) {
   let rafId = 0;
   let lastY = null;
   const step = () => {
@@ -1394,8 +1488,14 @@ function createEdgeAutoScroller(onTick) {
     const margin = 68;
     let delta = 0;
     if (lastY > window.innerHeight - margin) {
-      delta = Math.min(18, Math.ceil((lastY - (window.innerHeight - margin)) / 4) + 3);
-    } else if (lastY < margin) {
+      const maxScroll = typeof getMaxScrollY === "function" ? getMaxScrollY() : Infinity;
+      if (window.scrollY < maxScroll) {
+        delta = Math.min(18, Math.ceil((lastY - (window.innerHeight - margin)) / 4) + 3);
+        if (window.scrollY + delta > maxScroll) {
+          delta = Math.max(0, maxScroll - window.scrollY);
+        }
+      }
+    } else if (lastY < margin && window.scrollY > 0) {
       delta = -Math.min(18, Math.ceil((margin - lastY) / 4) + 3);
     }
     if (delta !== 0) {
@@ -1476,6 +1576,12 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
     const cw = Math.max(1, Math.min(cols, it.rect.w));
     const orig = { ...it.rect, x: Math.max(1, Math.min(cols + 1 - cw, it.rect.x)), w: cw };
     const snap = snapshotSiblings();
+    const maxExistingRow = snap.reduce(
+      (m, s) => Math.max(m, (s.rect?.y || 1) + (s.rect?.h || 1) - 1),
+      Math.max(1, orig.y + orig.h - 1)
+    );
+    const maxDragY = maxExistingRow + 4;
+    const maxScrollYAtStart = Math.max(0, document.documentElement.scrollHeight - window.innerHeight) + Math.round(stepY * 3);
     let target = { ...orig };
     let lastPushed = null;
     let moved = false;
@@ -1566,9 +1672,14 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
             appDrag.outerCanvas.appendChild(outerGhost);
           }
           const om = appDrag.getOuterMetrics();
+          const outerItemsList = appDrag.getOuterItems ? appDrag.getOuterItems() : [];
+          const outerMaxRow = outerItemsList.reduce(
+            (m, o) => Math.max(m, (o.rect?.y || 1) + (o.rect?.h || 1) - 1),
+            1
+          );
           const ow = Math.max(1, Math.min(12, orig.w));
           const ox = Math.max(1, Math.min(13 - ow, Math.floor((lastClientX - oRect.left) / (om.colW + om.gap)) + 1));
-          const oy = Math.max(1, Math.floor((lastClientY - oRect.top) / (om.rowH + om.gap)) + 1);
+          const oy = Math.max(1, Math.min(outerMaxRow + 4, Math.floor((lastClientY - oRect.top) / (om.rowH + om.gap)) + 1));
           outerTarget = { x: ox, y: oy, w: ow, h: orig.h };
           applyCanvasTileRect(outerGhost, outerTarget, 12);
           outerGhost.classList.remove("canvas-drop-invalid");
@@ -1581,7 +1692,7 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       }
 
       const nx = Math.max(1, Math.min(cols + 1 - orig.w, Math.round(orig.x + dx / stepX)));
-      const ny = Math.max(1, Math.round(orig.y + dy / stepY));
+      const ny = Math.max(1, Math.min(maxDragY, Math.round(orig.y + dy / stepY)));
       if (nx !== target.x || ny !== target.y) {
         target = { x: nx, y: ny, w: orig.w, h: orig.h };
         applyCanvasTileRect(ghost, target, cols);
@@ -1591,7 +1702,7 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       }
     };
 
-    const scroller = createEdgeAutoScroller(() => { if (moved) updateMove(); });
+    const scroller = createEdgeAutoScroller(() => { if (moved) updateMove(); }, () => maxScrollYAtStart);
     const onMove = (ev) => {
       lastClientX = ev.clientX;
       lastClientY = ev.clientY;
@@ -1818,6 +1929,8 @@ async function renderCanvasGrid(grid, visibleWidgets) {
 
   // Vraies cases carrées dynamiques : la hauteur de ligne = largeur réelle d'une colonne
   let liveSquareSize = 78;
+  const catRowSyncers = [];
+  let applyCollapsedVisualLayout = () => {};
   const syncSquareGridRows = () => {
     const w = canvas.getBoundingClientRect().width;
     if (w <= 0) return;
@@ -1827,9 +1940,8 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     const colW = Math.max(52, Math.floor((w - gap * (cols - 1)) / cols));
     liveSquareSize = colW;
     canvas.style.gridAutoRows = `${colW}px`;
-    canvas.querySelectorAll(".canvas-cat-grid").forEach((cg) => {
-      cg.style.gridAutoRows = `${Math.max(48, colW - 8)}px`;
-    });
+    catRowSyncers.forEach((fn) => fn());
+    applyCollapsedVisualLayout();
   };
   syncSquareGridRows();
   if (typeof ResizeObserver !== "undefined") {
@@ -1867,7 +1979,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       const defW = insideApps.length > 3 ? 12 : 6;
       const perRow = Math.max(1, Math.floor(defW / 2));
       const rowsNeeded = Math.max(1, Math.ceil(insideApps.length / perRow));
-      const defH = Math.max(2, Math.min(8, rowsNeeded + 1));
+      const defH = Math.max(1, Math.min(8, rowsNeeded));
       items.push({
         key: `c:${cat.id}`,
         kind: "category",
@@ -2020,7 +2132,10 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       tile.dataset.widgetTitle = w.title;
 
       if (w.config?.card_opacity !== undefined && w.config?.card_opacity !== null && w.config?.card_opacity !== "") {
-        tile.style.setProperty("--card-opacity", String(Number(w.config.card_opacity) / 100));
+        const wop = Math.max(0, Math.min(100, Number(w.config.card_opacity)));
+        tile.style.setProperty("--card-opacity", String(wop / 100));
+        tile.classList.toggle("tile-frameless", wop === 0);
+        tile.classList.toggle("tile-has-frame", wop > 0);
       }
       if (w.config?.card_radius !== undefined && w.config?.card_radius !== null && w.config?.card_radius !== "") {
         tile.style.borderRadius = `${Number(w.config.card_radius)}px`;
@@ -2091,6 +2206,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       const item = it.bookmark;
       const disp = getEffectiveCategoryDisplay(null, it.widget, layout);
       tile.classList.add("bm-card");
+      applyAppTileOpacity(tile, disp);
       tile.dataset.bmId = item.id;
       tile.dataset.bmName = (item.name || "").toLowerCase();
       tile.dataset.bmUrl = (item.url || "").toLowerCase();
@@ -2130,7 +2246,10 @@ async function renderCanvasGrid(grid, visibleWidgets) {
 
     // kind === "category" : fenêtre avec onglet en haut à gauche + grille libre 2D interne
     const cat = it.category;
+    const collapsedSet = getCollapsedCategories();
+    const isCollapsed = collapsedSet.has(cat.id);
     tile.classList.add("canvas-category-tile", "bm-cat-section");
+    if (isCollapsed) tile.classList.add("cat-collapsed");
     tile.dataset.catId = cat.id;
     tile.dataset.catName = (cat.name || "").toLowerCase();
 
@@ -2138,7 +2257,47 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     tabRow.className = "canvas-cat-tab-row";
     const tabEl = document.createElement("div");
     tabEl.className = "canvas-cat-tab";
-    tabEl.textContent = cat.name || "Catégorie";
+    tabEl.setAttribute("role", "button");
+    tabEl.setAttribute("tabindex", "0");
+    tabEl.setAttribute("aria-expanded", isCollapsed ? "false" : "true");
+    tabEl.title = isCollapsed ? "Déplier la catégorie" : "Replier la catégorie";
+    tabEl.innerHTML = `
+      <span class="canvas-cat-chevron" aria-hidden="true">▾</span>
+      <span class="canvas-cat-title"></span>
+      <span class="canvas-cat-count" title="${it.appItems.length} application(s)">${it.appItems.length}</span>
+    `;
+    tabEl.querySelector(".canvas-cat-title").textContent = cat.name || "Catégorie";
+    let tabDownPos = null;
+    tabEl.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      tabDownPos = { x: e.clientX, y: e.clientY };
+    });
+    const toggleCollapse = () => {
+      const next = getCollapsedCategories();
+      const willCollapse = !next.has(cat.id);
+      if (willCollapse) next.add(cat.id);
+      else next.delete(cat.id);
+      saveCollapsedCategories(next);
+      tile.classList.toggle("cat-collapsed", willCollapse);
+      tabEl.setAttribute("aria-expanded", willCollapse ? "false" : "true");
+      tabEl.title = willCollapse ? "Déplier la catégorie" : "Replier la catégorie";
+      applyCollapsedVisualLayout();
+    };
+    tabEl.addEventListener("click", (e) => {
+      if (tabDownPos && Math.hypot(e.clientX - tabDownPos.x, e.clientY - tabDownPos.y) >= 5) {
+        tabDownPos = null;
+        return;
+      }
+      tabDownPos = null;
+      e.stopPropagation();
+      toggleCollapse();
+    });
+    tabEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        toggleCollapse();
+      }
+    });
     tabRow.appendChild(tabEl);
 
     const triggerCatHealth = (btn) => {
@@ -2250,11 +2409,15 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       dirty = true;
     });
 
-    // Appliquer la hauteur carrée interne cohérente
-    innerGrid.style.gridAutoRows = `${Math.max(48, liveSquareSize - 8)}px`;
+    // Appliquer une hauteur interne qui épouse exactement la hauteur de la catégorie (sans espace vide entre catégories)
+    const getCatMinH = () => computeCategoryMinHeight(appEntries, liveSquareSize, 12, liveSquareSize, 8);
+    const syncInnerRowHeight = () => {
+      const maxRow = getCategoryContentRows(appEntries);
+      const rowH = computeCategoryInnerRowHeight(it.rect.h, maxRow, liveSquareSize, 12, 8);
+      innerGrid.style.gridAutoRows = `${rowH}px`;
+    };
+    catRowSyncers.push(syncInnerRowHeight);
 
-    // Garantir qu'aucune icône ne déborde ni ne laisse de grande zone vide en bas de catégorie
-    const getCatMinH = () => computeCategoryMinHeight(appEntries, liveSquareSize, 12, Math.max(48, liveSquareSize - 8), 8);
     const syncCatMinHeight = (saveIfChanged = false) => {
       const minH = getCatMinH();
       if (it.rect.h < minH) {
@@ -2265,7 +2428,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         if (saveIfChanged) saveCanvasLayout(layout);
         else dirty = true;
       }
-      tile.classList.toggle("cat-fit-content", it.rect.h <= minH);
+      syncInnerRowHeight();
     };
     syncCatMinHeight(false);
 
@@ -2285,6 +2448,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       const appTile = document.createElement("div");
       ae.el = appTile;
       appTile.className = `canvas-tile bm-card${state.editMode ? " canvas-editing" : ""}`;
+      applyAppTileOpacity(appTile, disp);
       applyCanvasTileRect(appTile, ae.rect, getCatCols());
       appTile.dataset.bmId = item.id;
       appTile.dataset.bmName = (item.name || "").toLowerCase();
@@ -2334,17 +2498,15 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       (rect, pushed = []) => {
         layout[it.key] = rect;
         pushed.forEach((s) => { layout[s.key] = s.rect; });
-        const minH = getCatMinH();
-        tile.classList.toggle("cat-fit-content", rect.h <= minH);
+        syncInnerRowHeight();
         saveCanvasLayout(layout);
       },
       (rect) => {
         const nextCols = Math.max(1, rect.w);
         innerGrid.style.setProperty("--cat-cols", String(nextCols));
         childRefs.forEach(({ el, ae }) => applyCanvasTileRect(el, ae.rect, nextCols));
-        if (!tile.classList.contains("canvas-resizing")) {
-          tile.classList.toggle("cat-fit-content", rect.h <= getCatMinH());
-        }
+        const maxRow = getCategoryContentRows(appEntries);
+        innerGrid.style.gridAutoRows = `${computeCategoryInnerRowHeight(rect.h, maxRow, liveSquareSize, 12, 8)}px`;
       },
       {
         getMinHeight: () => getCatMinH(),
@@ -2355,6 +2517,94 @@ async function renderCanvasGrid(grid, visibleWidgets) {
 
     canvas.appendChild(tile);
   });
+
+  // Ajustement visuel des catégories repliées (hauteur d'onglet uniquement, sans espace vide ni modification de la base)
+  applyCollapsedVisualLayout = () => {
+    const collapsedSet = getCollapsedCategories();
+    const hasCollapsed = items.some((it) => it.kind === "category" && collapsedSet.has(it.category.id));
+    if (!hasCollapsed || state.editMode || window.innerWidth <= 720) {
+      canvas.style.gridTemplateRows = "";
+      items.forEach((it) => {
+        if (it.el && it.rect) applyCanvasTileRect(it.el, it.rect, 12);
+      });
+      return;
+    }
+
+    const sorted = items
+      .filter((it) => it.el && it.rect)
+      .slice()
+      .sort((a, b) => a.rect.y - b.rect.y || a.rect.x - b.rect.x);
+
+    const visMap = new Map();
+    const horizOverlap = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x;
+
+    sorted.forEach((it) => {
+      const isCol = it.kind === "category" && collapsedSet.has(it.category.id);
+      const vh = isCol ? 1 : it.rect.h;
+      let vy = it.rect.y;
+
+      // Calculer la remontée possible si une catégorie repliée se trouve au-dessus dans les mêmes colonnes
+      let hasCollapsedAbove = false;
+      let maxVisBottomAbove = 0;
+      let minOrigGapAbove = Infinity;
+
+      sorted.forEach((prev) => {
+        if (prev === it) return;
+        const pv = visMap.get(prev.key);
+        if (!pv) return;
+        if (prev.rect.y + prev.rect.h <= it.rect.y && horizOverlap(prev.rect, it.rect)) {
+          const origGap = it.rect.y - (prev.rect.y + prev.rect.h);
+          if (origGap < minOrigGapAbove) minOrigGapAbove = origGap;
+          if (pv.y + pv.h > maxVisBottomAbove) maxVisBottomAbove = pv.y + pv.h;
+          if (prev.kind === "category" && collapsedSet.has(prev.category.id)) {
+            hasCollapsedAbove = true;
+          } else if (pv.y < prev.rect.y) {
+            hasCollapsedAbove = true;
+          }
+        }
+      });
+
+      if (hasCollapsedAbove && maxVisBottomAbove > 0) {
+        const preservedGap = Number.isFinite(minOrigGapAbove) ? minOrigGapAbove : 0;
+        const candidateY = Math.max(1, maxVisBottomAbove + preservedGap);
+        if (candidateY < vy) vy = candidateY;
+      }
+
+      // Sécurité anti-chevauchement avec tout élément déjà placé
+      let safety = 0;
+      while (safety < 50) {
+        safety++;
+        const cand = { x: it.rect.x, y: vy, w: it.rect.w, h: vh };
+        const hit = Array.from(visMap.values()).find((pv) => canvasRectsOverlap(cand, pv));
+        if (!hit) break;
+        vy = hit.y + hit.h;
+      }
+
+      const finalVis = { x: it.rect.x, y: vy, w: it.rect.w, h: vh, isCollapsedCat: isCol };
+      visMap.set(it.key, finalVis);
+      applyCanvasTileRect(it.el, finalVis, 12);
+    });
+
+    // Compresser à 30px toute ligne qui ne contient que des catégories repliées
+    let maxRow = 1;
+    visMap.forEach((v) => {
+      if (v.y + v.h - 1 > maxRow) maxRow = v.y + v.h - 1;
+    });
+    const rowTracks = [];
+    for (let r = 1; r <= maxRow; r++) {
+      let hasAny = false;
+      let allCollapsed = true;
+      visMap.forEach((v) => {
+        if (v.y <= r && v.y + v.h - 1 >= r) {
+          hasAny = true;
+          if (!v.isCollapsedCat) allCollapsed = false;
+        }
+      });
+      rowTracks.push(hasAny && allCollapsed ? "30px" : `${liveSquareSize}px`);
+    }
+    canvas.style.gridTemplateRows = rowTracks.join(" ");
+  };
+  applyCollapsedVisualLayout();
 
   if (dirty) {
     saveCanvasLayout(layout);
@@ -4410,20 +4660,30 @@ function openSettingsModal() {
         </div>
         <div class="field" style="flex:1;">
           <div class="range-head">
-            <label>Transparence des cartes</label>
+            <label>Transparence — Widgets &amp; catégories</label>
             <span class="range-val" id="lbl-card-transparency">${Math.max(0, Math.min(100, 100 - Number(state.settings.card_opacity ?? 90)))}%</span>
           </div>
           <input class="range-slider" type="range" name="card_transparency" min="0" max="100" value="${Math.max(0, Math.min(100, 100 - Number(state.settings.card_opacity ?? 90)))}" />
-          <div class="range-scale"><span>Opaque</span><span>Transparent</span></div>
+          <div class="range-scale"><span>Opaque</span><span>Sans cadre</span></div>
         </div>
       </div>
-      <div class="field">
-        <div class="range-head">
-          <label>Transparence du cadre des icônes</label>
-          <span class="range-val" id="lbl-icon-bg-transparency">${Math.max(0, Math.min(100, 100 - Number(state.settings.icon_bg_opacity ?? 50)))}%</span>
+      <div class="form-row">
+        <div class="field" style="flex:1;">
+          <div class="range-head">
+            <label>Transparence — Pastille derrière l'icône</label>
+            <span class="range-val" id="lbl-icon-bg-transparency">${Math.max(0, Math.min(100, 100 - Number(state.settings.icon_bg_opacity ?? 50)))}%</span>
+          </div>
+          <input class="range-slider" type="range" name="icon_bg_transparency" min="0" max="100" value="${Math.max(0, Math.min(100, 100 - Number(state.settings.icon_bg_opacity ?? 50)))}" />
+          <div class="range-scale"><span>Opaque</span><span>Transparent</span></div>
         </div>
-        <input class="range-slider" type="range" name="icon_bg_transparency" min="0" max="100" value="${Math.max(0, Math.min(100, 100 - Number(state.settings.icon_bg_opacity ?? 50)))}" />
-        <div class="range-scale"><span>Opaque</span><span>Transparent (sans cadre)</span></div>
+        <div class="field" style="flex:1;">
+          <div class="range-head">
+            <label>Transparence — Tuiles d'applications</label>
+            <span class="range-val" id="lbl-app-tile-transparency">${Math.max(0, Math.min(100, 100 - Number(state.settings.app_tile_opacity ?? state.settings.card_opacity ?? 90)))}%</span>
+          </div>
+          <input class="range-slider" type="range" name="app_tile_transparency" min="0" max="100" value="${Math.max(0, Math.min(100, 100 - Number(state.settings.app_tile_opacity ?? state.settings.card_opacity ?? 90)))}" />
+          <div class="range-scale"><span>Opaque</span><span>Sans cadre</span></div>
+        </div>
       </div>
       <label class="checkbox-row">
         <input type="checkbox" name="anti_coil_whine" id="chk-anti-coil-whine" ${antiCoilOn ? "checked" : ""} />
@@ -4763,20 +5023,27 @@ function openSettingsModal() {
   ['[name="glass_blur"]', '[name="bg_blur"]', '[name="bg_dim"]', '[name="bg_image_url"]', '[name="bg_anim_speed"]'].forEach((sel) => {
     form.querySelector(sel)?.addEventListener("input", previewBg);
   });
-  ['[name="card_radius"]', '[name="card_transparency"]', '[name="icon_bg_transparency"]'].forEach((sel) => {
+  ['[name="card_radius"]', '[name="card_transparency"]', '[name="icon_bg_transparency"]', '[name="app_tile_transparency"]'].forEach((sel) => {
     form.querySelector(sel)?.addEventListener("input", () => {
       const r = form.querySelector('[name="card_radius"]').value;
       const tr = Number(form.querySelector('[name="card_transparency"]').value);
       const op = Math.max(0, Math.min(100, 100 - tr));
       const itr = Number(form.querySelector('[name="icon_bg_transparency"]')?.value ?? 50);
       const iop = Math.max(0, Math.min(100, 100 - itr));
+      const atr = Number(form.querySelector('[name="app_tile_transparency"]')?.value ?? tr);
+      const aop = Math.max(0, Math.min(100, 100 - atr));
       form.querySelector("#lbl-card-radius").textContent = `${r} px`;
       form.querySelector("#lbl-card-transparency").textContent = `${tr}%`;
       const ilbl = form.querySelector("#lbl-icon-bg-transparency");
       if (ilbl) ilbl.textContent = `${itr}%`;
+      const albl = form.querySelector("#lbl-app-tile-transparency");
+      if (albl) albl.textContent = `${atr}%`;
       document.documentElement.style.setProperty("--radius-lg", `${r}px`);
       document.documentElement.style.setProperty("--card-opacity", String(op / 100));
+      document.documentElement.dataset.cardFrameless = op === 0 ? "1" : "0";
       document.documentElement.style.setProperty("--icon-bg-opacity", String(iop / 100));
+      document.documentElement.style.setProperty("--app-tile-opacity", String(aop / 100));
+      document.documentElement.dataset.appFrameless = aop === 0 ? "1" : "0";
     });
   });
   form.querySelector('[name="backup_interval_hours"]')?.addEventListener("input", (e) => {
@@ -5078,6 +5345,7 @@ function openSettingsModal() {
         card_radius: Number(fd.get("card_radius") ?? 18),
         card_opacity: Math.max(0, Math.min(100, 100 - Number(fd.get("card_transparency") ?? 10))),
         icon_bg_opacity: Math.max(0, Math.min(100, 100 - Number(fd.get("icon_bg_transparency") ?? 50))),
+        app_tile_opacity: Math.max(0, Math.min(100, 100 - Number(fd.get("app_tile_transparency") ?? 10))),
         custom_css: fd.get("custom_css") || "",
         new_password: fd.get("new_password") || undefined,
       });

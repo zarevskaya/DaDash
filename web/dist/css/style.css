@@ -45,8 +45,10 @@
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --scroll-thumb: color-mix(in srgb, var(--accent) 26%, rgba(148, 163, 184, 0.28));
-  --scroll-thumb-hover: color-mix(in srgb, var(--accent) 58%, rgba(148, 163, 184, 0.46));
+  --scroll-track: color-mix(in srgb, var(--bg-elevated) 88%, var(--bg));
+  --scroll-thumb: color-mix(in srgb, var(--accent) 36%, rgba(148, 163, 184, 0.36));
+  --scroll-thumb-hover: color-mix(in srgb, var(--accent) 76%, rgba(148, 163, 184, 0.55));
+  --scroll-thumb-active: var(--accent);
   --bg: #090c14;
   --bg-elevated: #0f1422;
   --surface-rgb: 17, 23, 37;
@@ -70,8 +72,10 @@
 
 [data-theme="light"] {
   color-scheme: light;
-  --scroll-thumb: color-mix(in srgb, var(--accent) 24%, rgba(71, 85, 105, 0.3));
-  --scroll-thumb-hover: color-mix(in srgb, var(--accent) 55%, rgba(51, 65, 85, 0.48));
+  --scroll-track: color-mix(in srgb, var(--bg-elevated) 85%, var(--bg));
+  --scroll-thumb: color-mix(in srgb, var(--accent) 32%, rgba(71, 85, 105, 0.36));
+  --scroll-thumb-hover: color-mix(in srgb, var(--accent) 72%, rgba(51, 65, 85, 0.56));
+  --scroll-thumb-active: var(--accent);
   --bg: #f1f5f9;
   --bg-elevated: #ffffff;
   --surface-rgb: 255, 255, 255;
@@ -95,8 +99,10 @@
 
 /* Thèmes prêts à l'emploi en 1 clic */
 [data-theme="dark"][data-theme-preset="oled"] {
-  --scroll-thumb: color-mix(in srgb, var(--accent) 28%, rgba(255, 255, 255, 0.22));
-  --scroll-thumb-hover: color-mix(in srgb, var(--accent) 60%, rgba(255, 255, 255, 0.36));
+  --scroll-track: #040406;
+  --scroll-thumb: color-mix(in srgb, var(--accent) 40%, rgba(255, 255, 255, 0.28));
+  --scroll-thumb-hover: color-mix(in srgb, var(--accent) 78%, rgba(255, 255, 255, 0.45));
+  --scroll-thumb-active: var(--accent);
   --bg: #000000;
   --bg-elevated: #050507;
   --surface-rgb: 10, 10, 14;
@@ -204,7 +210,7 @@ html, body {
 
 /* Barres de défilement fines, arrondies et assorties au thème + preset + accent */
 *::-webkit-scrollbar {
-  width: 8px;
+  width: 7px;
   height: 7px;
 }
 *::-webkit-scrollbar-track {
@@ -215,17 +221,50 @@ html, body {
   border-radius: 9999px;
   border: 2px solid transparent;
   background-clip: content-box;
+  min-height: 36px;
 }
 *::-webkit-scrollbar-thumb:hover {
   background-color: var(--scroll-thumb-hover);
 }
+*::-webkit-scrollbar-thumb:active {
+  background-color: var(--scroll-thumb-active);
+}
 *::-webkit-scrollbar-corner {
   background: transparent;
+}
+
+/* Barre de défilement principale (viewport) : rail intégré au design + curseur plus lisible */
+html::-webkit-scrollbar {
+  width: 11px;
+  height: 11px;
+}
+html::-webkit-scrollbar-track {
+  background: var(--scroll-track);
+  border-left: 1px solid var(--border);
+}
+html::-webkit-scrollbar-thumb {
+  background-color: var(--scroll-thumb);
+  border-radius: 9999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+  min-height: 48px;
+}
+html::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scroll-thumb-hover);
+  border-width: 2px;
+}
+html::-webkit-scrollbar-thumb:active {
+  background-color: var(--scroll-thumb-active);
+  border-width: 2px;
 }
 @supports not selector(::-webkit-scrollbar) {
   * {
     scrollbar-width: thin;
     scrollbar-color: var(--scroll-thumb) transparent;
+  }
+  html {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll-thumb) var(--scroll-track);
   }
 }
 
@@ -2158,6 +2197,107 @@ body.readonly-mode .widget-controls [data-action="delete"] {
 }
 @container widget-content (min-width: 620px) and (max-height: 120px) and (aspect-ratio > 2 / 1) {
   .weather-meta-sun { display: inline-flex; }
+}
+
+/* Weather: Wide 1-row banner with forecast on the right (e.g. 5x1, 6x1, 8x1, 12x1) */
+@container widget-content (min-width: 460px) and (max-height: 120px) and (aspect-ratio > 2.5 / 1) {
+  .weather-widget:has(.weather-forecast) .weather-hero {
+    flex: 0 1 auto;
+  }
+  .weather-widget:has(.weather-forecast) .weather-meta {
+    display: none;
+  }
+  .weather-forecast {
+    display: grid;
+    padding-top: 0;
+    border-top: none;
+    padding-left: clamp(10px, 1.8cqw, 18px);
+    border-left: 1px solid var(--border);
+    gap: clamp(4px, 0.9cqw, 8px);
+    flex: 0 1 auto;
+    align-self: stretch;
+    align-items: stretch;
+  }
+  .forecast-day {
+    padding: clamp(2px, 3cqh, 5px) clamp(5px, 1cqw, 10px);
+    gap: 1px;
+    font-size: clamp(0.6rem, min(1.5cqw, 14cqh), 0.72rem);
+  }
+  .forecast-icon {
+    width: clamp(14px, 24cqh, 20px);
+    height: clamp(14px, 24cqh, 20px);
+  }
+  .forecast-bar {
+    display: none;
+  }
+}
+@container widget-content (min-width: 460px) and (max-height: 88px) and (aspect-ratio > 2.5 / 1) {
+  .forecast-precip {
+    display: none;
+  }
+}
+@container widget-content (min-width: 740px) and (max-height: 120px) and (aspect-ratio > 2.5 / 1) {
+  .weather-widget:has(.weather-forecast) .weather-meta {
+    display: flex;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    gap: clamp(6px, 1.2cqw, 12px);
+    font-size: clamp(0.68rem, min(1.4cqw, 20cqh), 0.8rem);
+  }
+  .weather-widget:has(.weather-forecast) .weather-meta-label {
+    display: none;
+  }
+  .weather-widget:has(.weather-forecast) .weather-meta-item:nth-child(3) {
+    display: inline-flex;
+  }
+}
+@container widget-content (min-width: 960px) and (max-height: 120px) and (aspect-ratio > 2.5 / 1) {
+  .weather-widget:has(.weather-forecast) .weather-meta-label {
+    display: inline;
+  }
+  .weather-widget:has(.weather-forecast) .weather-meta-sun {
+    display: inline-flex;
+  }
+}
+
+/* Weather: Wide 2-row+ horizontal layout (e.g. 5x2, 6x2, 8x2, 12x2) -> current left, forecast right */
+@container widget-content (min-width: 480px) and (min-height: 121px) and (aspect-ratio > 1.8 / 1) {
+  .weather-widget:has(.weather-forecast) {
+    display: grid;
+    grid-template-columns: minmax(220px, 1fr) minmax(200px, 1.15fr);
+    grid-template-rows: auto auto;
+    align-items: center;
+    align-content: center;
+    column-gap: clamp(14px, 3cqw, 28px);
+    row-gap: clamp(8px, 4cqh, 14px);
+    padding-inline: clamp(4px, 1.5cqw, 12px);
+  }
+  .weather-widget:has(.weather-forecast) .weather-hero {
+    grid-column: 1;
+    grid-row: 1;
+    justify-content: flex-start;
+  }
+  .weather-widget:has(.weather-forecast) .weather-meta {
+    grid-column: 1;
+    grid-row: 2;
+    justify-content: flex-start;
+    display: flex;
+  }
+  .weather-widget:has(.weather-forecast) .weather-forecast {
+    display: grid;
+    grid-column: 2;
+    grid-row: 1 / -1;
+    padding-top: 0;
+    border-top: none;
+    padding-left: clamp(12px, 2.4cqw, 22px);
+    border-left: 1px solid var(--border);
+    align-self: stretch;
+    align-items: stretch;
+  }
+  .weather-widget:has(.weather-forecast) .forecast-day {
+    padding: clamp(6px, 3cqh, 10px) clamp(4px, 0.8cqw, 8px);
+    gap: clamp(3px, 1.8cqh, 6px);
+  }
 }
 
 /* Weather: Tall / Narrow layout (e.g. 1x2, 1x3, 1x4, 2x4) */
@@ -4127,7 +4267,7 @@ select option:checked, .select option:checked {
   justify-content: space-between;
   gap: 8px;
   flex-shrink: 0;
-  min-height: 28px;
+  min-height: 24px;
   position: relative;
   z-index: 2;
 }
@@ -4136,12 +4276,12 @@ select option:checked, .select option:checked {
   align-items: center;
   gap: 6px;
   max-width: 100%;
-  padding: 5px 14px 4px;
+  padding: 3px 12px 3px 9px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-bottom: none;
-  border-radius: 11px 11px 0 0;
-  font-size: 0.76rem;
+  border-radius: 10px 10px 0 0;
+  font-size: 0.74rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -4152,6 +4292,63 @@ select option:checked, .select option:checked {
   margin-bottom: -1px;
   position: relative;
   z-index: 2;
+  cursor: pointer;
+  user-select: none;
+  transition: background var(--transition), border-color var(--transition), border-radius var(--transition), color var(--transition);
+}
+.canvas-cat-tab:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+.canvas-cat-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), color var(--transition);
+}
+.canvas-cat-tab:hover .canvas-cat-chevron {
+  color: var(--accent);
+}
+.canvas-cat-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.canvas-cat-count {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 9999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0;
+  flex-shrink: 0;
+}
+.canvas-tile.canvas-category-tile.cat-collapsed .canvas-cat-panel {
+  display: none;
+}
+.canvas-tile.canvas-category-tile.cat-collapsed .canvas-cat-tab {
+  border-bottom: 1px solid var(--border);
+  border-radius: 10px;
+  margin-bottom: 0;
+}
+.canvas-tile.canvas-category-tile.cat-collapsed .canvas-cat-tab:hover {
+  border-color: var(--border-strong);
+}
+.canvas-tile.canvas-category-tile.cat-collapsed .canvas-cat-chevron {
+  transform: rotate(-90deg);
+}
+.canvas-tile.canvas-category-tile.cat-collapsed .canvas-cat-count {
+  display: inline-flex;
 }
 [data-glass="on"] .canvas-cat-tab {
   backdrop-filter: blur(var(--glass-blur, 12px));
@@ -4171,7 +4368,7 @@ select option:checked, .select option:checked {
   border: 1px solid var(--border);
   border-radius: 0 var(--radius-lg) var(--radius-lg) var(--radius-lg);
   box-shadow: var(--shadow);
-  padding: 8px;
+  padding: 6px;
   overflow: hidden;
   transition: border-color var(--transition), box-shadow var(--transition), background var(--transition);
 }
@@ -4251,15 +4448,54 @@ select option:checked, .select option:checked {
   text-overflow: ellipsis;
 }
 
+[data-card-frameless="1"] .canvas-cat-panel,
+[data-card-frameless="1"] .canvas-cat-tab,
+[data-card-frameless="1"] .canvas-tile:not(.bm-card):not(.canvas-category-tile):not(.tile-has-frame),
+.canvas-tile.tile-frameless {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+[data-card-frameless="1"] .canvas-tile.canvas-category-tile.canvas-editing .canvas-cat-panel,
+[data-card-frameless="1"] .canvas-tile.canvas-category-tile.canvas-editing .canvas-cat-tab,
+[data-card-frameless="1"] .canvas-tile.canvas-editing:not(.bm-card):not(.canvas-category-tile):not(.tile-has-frame),
+.canvas-tile.tile-frameless.canvas-editing {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
 /* App tile inside freeform canvas (container-query responsive) */
+.canvas-tile.bm-card {
+  padding: 0;
+  background: rgba(var(--surface-rgb), var(--app-tile-opacity, var(--card-opacity, 0.90)));
+  border-color: color-mix(in srgb, var(--border) calc(var(--app-tile-opacity, 1) * 100%), transparent);
+}
+[data-app-frameless="1"] .canvas-tile.bm-card:not(.bm-has-frame),
+.canvas-tile.bm-card.bm-frameless {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+[data-app-frameless="1"] .canvas-tile.bm-card:not(.bm-has-frame):hover,
+.canvas-tile.bm-card.bm-frameless:hover {
+  background: rgba(var(--surface-hover-rgb), 0.18) !important;
+  border-color: transparent !important;
+}
+[data-app-frameless="1"] .canvas-tile.bm-card.canvas-editing:not(.bm-has-frame),
+.canvas-tile.bm-card.bm-frameless.canvas-editing {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent) !important;
+}
 .canvas-app {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 12px;
+  gap: clamp(8px, 4cqmin, 16px);
   width: 100%;
   height: 100%;
-  padding: clamp(6px, 6cqmin, 14px) clamp(8px, 6cqmin, 16px);
+  padding: clamp(5px, 6cqmin, 16px) clamp(7px, 6cqmin, 18px);
   text-decoration: none;
   color: var(--text);
   min-width: 0;
@@ -4270,9 +4506,9 @@ select option:checked, .select option:checked {
   background: var(--surface-hover);
 }
 .canvas-app-icon {
-  width: clamp(28px, min(38cqw, 52cqh), 52px);
-  height: clamp(28px, min(38cqw, 52cqh), 52px);
-  border-radius: 11px;
+  width: clamp(30px, min(38cqw, 64cqh), 160px);
+  height: clamp(30px, min(38cqw, 64cqh), 160px);
+  border-radius: clamp(10px, 16cqmin, 28px);
   background: rgba(148, 163, 184, calc(0.24 * var(--icon-bg-opacity, 0.5)));
   display: grid;
   place-items: center;
@@ -4281,8 +4517,8 @@ select option:checked, .select option:checked {
   transition: background var(--transition);
 }
 .canvas-app-icon img {
-  width: 68%;
-  height: 68%;
+  width: 76%;
+  height: 76%;
   object-fit: contain;
 }
 .canvas-app-info {
@@ -4290,7 +4526,7 @@ select option:checked, .select option:checked {
   flex: 1;
 }
 .canvas-app-name {
-  font-size: clamp(0.7rem, min(9cqw, 20cqh), 0.96rem);
+  font-size: clamp(0.72rem, min(9cqw, 18cqh), 1.35rem);
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
@@ -4298,7 +4534,7 @@ select option:checked, .select option:checked {
   line-height: 1.2;
 }
 .canvas-app-host {
-  font-size: clamp(0.64rem, min(6.5cqw, 14cqh), 0.76rem);
+  font-size: clamp(0.64rem, min(6.5cqw, 12cqh), 0.9rem);
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -4316,13 +4552,28 @@ select option:checked, .select option:checked {
   justify-content: center;
   align-items: center;
   gap: 0;
+  padding: clamp(4px, 7cqmin, 20px);
+}
+.canvas-app.layout-icon-only .canvas-app-icon {
+  width: clamp(34px, 78cqmin, 260px);
+  height: clamp(34px, 78cqmin, 260px);
+  border-radius: clamp(10px, 18cqmin, 36px);
+}
+.canvas-app.layout-icon-only .canvas-app-icon img {
+  width: 78%;
+  height: 78%;
 }
 .canvas-app.layout-stacked {
   flex-direction: column;
   justify-content: center;
   align-items: center;
   text-align: center;
-  gap: 5px;
+  gap: clamp(4px, 4cqmin, 12px);
+}
+.canvas-app.layout-stacked .canvas-app-icon {
+  width: clamp(34px, min(54cqw, 56cqh), 220px);
+  height: clamp(34px, min(54cqw, 56cqh), 220px);
+  border-radius: clamp(10px, 16cqmin, 32px);
 }
 .canvas-app.layout-stacked .canvas-app-info {
   width: 100%;
@@ -4335,6 +4586,26 @@ select option:checked, .select option:checked {
   text-align: left;
 }
 
+/* Large square / tall canvas app tiles (e.g. 2x2, 3x3, 4x4) -> stack icon centered above name */
+@container tile (min-height: 140px) and (max-aspect-ratio: 4/3) {
+  .canvas-app:not(.layout-horizontal):not(.layout-icon-only) {
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+    gap: clamp(8px, 4cqmin, 16px);
+  }
+  .canvas-app:not(.layout-horizontal):not(.layout-icon-only) .canvas-app-icon {
+    width: clamp(48px, min(56cqw, 58cqh), 220px);
+    height: clamp(48px, min(56cqw, 58cqh), 220px);
+    border-radius: clamp(14px, 16cqmin, 34px);
+  }
+  .canvas-app:not(.layout-horizontal):not(.layout-icon-only) .canvas-app-info {
+    width: 100%;
+    flex: 0 1 auto;
+  }
+}
+
 /* Narrow / compact canvas app tile (e.g. 1x1) -> stack icon above name */
 @container tile (max-width: 155px) {
   .canvas-app:not(.layout-horizontal):not(.layout-icon-only) {
@@ -4342,7 +4613,12 @@ select option:checked, .select option:checked {
     justify-content: center;
     align-items: center;
     text-align: center;
-    gap: 5px;
+    gap: 4px;
+    padding: clamp(4px, 5cqmin, 10px);
+  }
+  .canvas-app:not(.layout-horizontal):not(.layout-icon-only) .canvas-app-icon {
+    width: clamp(32px, min(54cqw, 56cqh), 84px);
+    height: clamp(32px, min(54cqw, 56cqh), 84px);
   }
   .canvas-app:not(.layout-horizontal):not(.layout-icon-only) .canvas-app-info {
     width: 100%;
@@ -4355,12 +4631,28 @@ select option:checked, .select option:checked {
     font-size: clamp(0.66rem, 11cqw, 0.78rem);
   }
 }
-@container tile (max-width: 82px) {
+@container tile (max-width: 96px), tile (max-height: 74px) and (max-width: 120px) {
   .canvas-app-info {
     display: none;
   }
-  .canvas-app {
+  .canvas-app,
+  .canvas-app.layout-horizontal,
+  .canvas-app.layout-stacked {
+    justify-content: center;
+    align-items: center;
     gap: 0;
+    padding: clamp(4px, 6cqmin, 8px);
+  }
+  .canvas-app .canvas-app-icon,
+  .canvas-app.layout-horizontal .canvas-app-icon,
+  .canvas-app.layout-stacked .canvas-app-icon {
+    width: clamp(32px, 78cqmin, 88px);
+    height: clamp(32px, 78cqmin, 88px);
+    border-radius: clamp(9px, 18cqmin, 16px);
+  }
+  .canvas-app .canvas-app-icon img {
+    width: 78%;
+    height: 78%;
   }
 }
 

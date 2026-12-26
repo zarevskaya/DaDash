@@ -101,6 +101,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		CardRadius      *int    `json:"card_radius"`
 		CardOpacity     *int    `json:"card_opacity"`
 		IconBgOpacity   *int    `json:"icon_bg_opacity"`
+		AppTileOpacity  *int    `json:"app_tile_opacity"`
 		ThemePreset           *string `json:"theme_preset"`
 		ReadonlyMode          *bool   `json:"readonly_mode"`
 		ForwardAuthEnabled    *bool   `json:"forward_auth_enabled"`
@@ -231,6 +232,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.IconBgOpacity != nil && *body.IconBgOpacity >= 0 && *body.IconBgOpacity <= 100 {
 		_ = s.store.SetSetting("icon_bg_opacity", strconv.Itoa(*body.IconBgOpacity))
+	}
+	if body.AppTileOpacity != nil && *body.AppTileOpacity >= 0 && *body.AppTileOpacity <= 100 {
+		_ = s.store.SetSetting("app_tile_opacity", strconv.Itoa(*body.AppTileOpacity))
 	}
 	if body.ThemePreset != nil {
 		switch *body.ThemePreset {
@@ -583,7 +587,7 @@ func (s *Server) handleImportConfig(w http.ResponseWriter, r *http.Request) {
 		"bg_mode": true, "bg_image_url": true, "bg_blur": true, "bg_dim": true, "glass_blur": true,
 		"infobar_enabled": true, "infobar_config": true,
 		"search_engine": true, "search_custom_url": true, "search_prefixes": true,
-		"custom_css": true, "card_radius": true, "card_opacity": true, "icon_bg_opacity": true, "theme_preset": true, "readonly_mode": true,
+		"custom_css": true, "card_radius": true, "card_opacity": true, "icon_bg_opacity": true, "app_tile_opacity": true, "theme_preset": true, "readonly_mode": true,
 		"bg_effect": true, "bg_anim_speed": true, "card_hover_effect": true,
 		"layout_mode": true, "bento_sizes": true, "canvas_layout": true,
 	}
