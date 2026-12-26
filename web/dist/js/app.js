@@ -58,6 +58,12 @@ function applyAppearance(settings = {}) {
   } else {
     document.documentElement.style.removeProperty("--card-opacity");
   }
+  const iconBgOp = Number(settings.icon_bg_opacity);
+  if (!Number.isNaN(iconBgOp) && settings.icon_bg_opacity !== undefined && settings.icon_bg_opacity !== "" && iconBgOp >= 0 && iconBgOp <= 100) {
+    document.documentElement.style.setProperty("--icon-bg-opacity", String(iconBgOp / 100));
+  } else {
+    document.documentElement.style.setProperty("--icon-bg-opacity", "0.5");
+  }
   let styleEl = document.getElementById("dashdash-custom-css");
   const css = (settings.custom_css || "").trim();
   if (css) {
@@ -80,10 +86,15 @@ function applyBackground(settings = {}) {
   const bgBlur = Number(settings.bg_blur ?? 0);
   const bgDim = Number(settings.bg_dim ?? 45);
   const glassBlur = Number(settings.glass_blur ?? 0);
+  const bgEffect = settings.bg_effect || "none";
+  const bgSpeed = Math.max(20, Math.min(200, Number(settings.bg_anim_speed ?? 100) || 100));
+  const cardHover = settings.card_hover_effect || "lift";
 
   document.documentElement.style.setProperty("--glass-blur", `${glassBlur}px`);
   document.documentElement.style.setProperty("--bg-blur", `${bgBlur}px`);
   document.documentElement.style.setProperty("--bg-dim", String(bgDim / 100));
+  document.documentElement.style.setProperty("--bg-speed", String(100 / bgSpeed));
+  document.documentElement.setAttribute("data-card-hover", cardHover);
   if (glassBlur > 0) {
     document.documentElement.setAttribute("data-glass", "on");
   } else {
@@ -93,21 +104,61 @@ function applyBackground(settings = {}) {
   const orbs = $("bg-ambient");
   const imgEl = $("bg-image");
   const dimEl = $("bg-dim");
+  const fxEl = $("bg-effect");
   if (!orbs || !imgEl || !dimEl) return;
+
+  if (fxEl) {
+    if (bgEffect && bgEffect !== "none") {
+      fxEl.dataset.bgEffect = bgEffect;
+      fxEl.classList.remove("hidden");
+    } else {
+      delete fxEl.dataset.bgEffect;
+      fxEl.classList.add("hidden");
+    }
+  }
 
   if (mode === "image" && imgUrl) {
     orbs.classList.add("hidden");
+    delete orbs.dataset.bgMode;
     imgEl.style.backgroundImage = `url("${imgUrl.replace(/"/g, '\\"')}")`;
     imgEl.classList.remove("hidden");
     dimEl.classList.remove("hidden");
   } else if (mode === "solid") {
     orbs.classList.add("hidden");
+    delete orbs.dataset.bgMode;
     imgEl.classList.add("hidden");
     dimEl.classList.add("hidden");
   } else {
+    orbs.dataset.bgMode = mode;
     orbs.classList.remove("hidden");
     imgEl.classList.add("hidden");
     dimEl.classList.add("hidden");
+  }
+}
+
+async function triggerCategoryHealthCheck(btn, catName, bookmarks = [], onHealth) {
+  if (!btn || btn.disabled) return;
+  btn.disabled = true;
+  btn.classList.add("is-checking");
+  try {
+    await api.refreshServicesHealth().catch(() => {});
+    await new Promise((r) => setTimeout(r, 900));
+    const res = await api.servicesHealth().catch(() => null);
+    const services = res?.services || {};
+    if (typeof onHealth === "function") onHealth(services);
+    const monitored = (bookmarks || []).filter((bm) => bm && bm.ping_enabled && bm.url !== "spacer://blank");
+    if (monitored.length > 0) {
+      let up = 0;
+      monitored.forEach((bm) => {
+        if (services[bm.id]?.status === "up") up++;
+      });
+      toast(`${catName || "Catégorie"} : ${up}/${monitored.length} en ligne`);
+    } else {
+      toast(`Statuts vérifiés — ${catName || "Catégorie"}`);
+    }
+  } finally {
+    btn.classList.remove("is-checking");
+    btn.disabled = false;
   }
 }
 
@@ -356,6 +407,7 @@ function renderTabsBar() {
       <span>${tab.name}</span>
     `;
     btn.addEventListener("click", () => {
+      if (isSettingsPanelOpen()) closeSettingsPanel(true);
       state.activeTabId = tab.id;
       localStorage.setItem("dashdash_active_tab", tab.id);
       renderTabsBar();
@@ -675,6 +727,61 @@ function openModal(title, contentNode, opts = {}) {
 function closeModal() {
   $("modal-backdrop").classList.add("hidden");
   $("modal-backdrop").querySelector(".modal-card")?.classList.remove("modal-wide");
+}
+
+function isSettingsPanelOpen() {
+  const panel = $("settings-panel");
+  return Boolean(panel && !panel.classList.contains("hidden"));
+}
+
+function closeSettingsPanel(revertPreview = false) {
+  const panel = $("settings-panel");
+  if (!panel || panel.classList.contains("hidden")) return;
+  panel.classList.add("hidden");
+  panel.innerHTML = "";
+  $("dashboard-grid")?.classList.remove("hidden");
+  if (state.editMode) $("edit-banner")?.classList.remove("hidden");
+  $("btn-settings")?.classList.remove("active");
+  if (revertPreview && state.settings) {
+    applyAccent(state.settings.accent_color || "indigo");
+    applyBackground(state.settings);
+    applyAppearance(state.settings);
+  }
+}
+
+function openSettingsPanel(title, contentNode) {
+  const panel = $("settings-panel");
+  if (!panel) {
+    openModal(title, contentNode, { wide: true });
+    return;
+  }
+  closeModal();
+  panel.innerHTML = `
+    <div class="glass-card settings-panel-card">
+      <div class="settings-panel-header">
+        <div class="settings-panel-heading">
+          <span class="settings-panel-icon">${iconSVG("settings", 18)}</span>
+          <div>
+            <h2 class="settings-panel-title">${title}</h2>
+            <p class="settings-panel-sub">Modifiez vos préférences en direct — les changements d'apparence s'appliquent instantanément en aperçu.</p>
+          </div>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-close-settings-panel">
+          ${iconSVG("x", 15)}
+          <span>Retour au dashboard</span>
+        </button>
+      </div>
+      <div class="settings-panel-body"></div>
+    </div>
+  `;
+  const body = panel.querySelector(".settings-panel-body");
+  body.appendChild(contentNode);
+  panel.querySelector("#btn-close-settings-panel")?.addEventListener("click", () => closeSettingsPanel(true));
+  $("dashboard-grid")?.classList.add("hidden");
+  $("edit-banner")?.classList.add("hidden");
+  panel.classList.remove("hidden");
+  $("btn-settings")?.classList.add("active");
+  hydrateIcons(panel);
 }
 
 function applyTheme(theme) {
@@ -1154,16 +1261,113 @@ function pushDownOverlappingOuterItems(sourceKey, sourceRect, outerItems, layout
   return changed;
 }
 
+function computePushedLayout(sourceKey, sourceRect, snapshot) {
+  const result = new Map();
+  snapshot.forEach(({ item, rect }) => {
+    result.set(item.key, { ...rect });
+  });
+  result.set(sourceKey, { ...sourceRect });
+
+  const queue = [{ key: sourceKey, rect: { ...sourceRect } }];
+  let guard = 0;
+  while (queue.length > 0 && guard < 200) {
+    guard++;
+    const cur = queue.shift();
+    const overlapping = snapshot
+      .filter(({ item }) => item.key !== cur.key)
+      .map(({ item }) => ({ item, rect: result.get(item.key) }))
+      .filter(({ rect }) => rect && canvasRectsOverlap(cur.rect, rect))
+      .sort((a, b) => a.rect.y - b.rect.y || a.rect.x - b.rect.x);
+
+    overlapping.forEach(({ item, rect }) => {
+      const nextY = cur.rect.y + cur.rect.h;
+      if (nextY > rect.y) {
+        const nextRect = { ...rect, y: nextY };
+        result.set(item.key, nextRect);
+        queue.push({ key: item.key, rect: nextRect });
+      }
+    });
+  }
+  return result;
+}
+
+function createEdgeAutoScroller(onTick) {
+  let rafId = 0;
+  let lastY = null;
+  const step = () => {
+    if (lastY === null) {
+      rafId = 0;
+      return;
+    }
+    const margin = 68;
+    let delta = 0;
+    if (lastY > window.innerHeight - margin) {
+      delta = Math.min(18, Math.ceil((lastY - (window.innerHeight - margin)) / 4) + 3);
+    } else if (lastY < margin) {
+      delta = -Math.min(18, Math.ceil((margin - lastY) / 4) + 3);
+    }
+    if (delta !== 0) {
+      window.scrollBy(0, delta);
+      if (onTick) onTick();
+    }
+    rafId = requestAnimationFrame(step);
+  };
+  return {
+    update(clientY) {
+      lastY = clientY;
+      if (!rafId) rafId = requestAnimationFrame(step);
+    },
+    stop() {
+      lastY = null;
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    },
+  };
+}
+
 function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, onLiveResize, opts = {}) {
   if (!state.editMode) return;
   const { getMinHeight, getSiblings, edgeHandles, appDrag } = opts;
 
-  const isColliding = (candidate) => {
-    if (!getSiblings) return false;
-    return collidesWithAny(candidate, getSiblings(), it.key);
+  const snapshotSiblings = () => {
+    if (!getSiblings) return [];
+    return getSiblings()
+      .filter((s) => s && s.key !== it.key && s.rect)
+      .map((s) => ({ item: s, rect: { ...s.rect } }));
   };
 
-  // 1. Move libre par glisser-déposer (anti-collision + apps libres / inter-catégories)
+  const applyPushedPreview = (sourceRect, snap, cols) => {
+    const pushed = computePushedLayout(it.key, sourceRect, snap);
+    snap.forEach(({ item }) => {
+      const r = pushed.get(item.key);
+      if (r && item.el) applyCanvasTileRect(item.el, r, cols);
+    });
+    return pushed;
+  };
+
+  const restoreSnapshot = (snap, cols) => {
+    snap.forEach(({ item, rect }) => {
+      if (item.el) applyCanvasTileRect(item.el, rect, cols);
+    });
+  };
+
+  const commitPushed = (pushed, snap, cols) => {
+    const changed = [];
+    snap.forEach(({ item, rect }) => {
+      const next = pushed?.get(item.key);
+      if (!next) return;
+      if (next.x !== rect.x || next.y !== rect.y || next.w !== rect.w || next.h !== rect.h) {
+        item.rect = { ...item.rect, ...next };
+        if (item.el) applyCanvasTileRect(item.el, item.rect, cols);
+        changed.push(item);
+      }
+    });
+    return changed;
+  };
+
+  // 1. Move libre par glisser-déposer (pousse les autres tuiles + apps libres / inter-catégories)
   tile.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
     if (e.target.closest("button, a, input, select, textarea, .canvas-resize-se, .canvas-resize-e, .canvas-resize-s")) return;
@@ -1175,17 +1379,20 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
     const stepY = rowH + gap;
     const startX = e.clientX;
     const startY = e.clientY;
+    const startScrollY = window.scrollY;
     const startRect = tile.getBoundingClientRect();
     const cw = Math.max(1, Math.min(cols, it.rect.w));
     const orig = { ...it.rect, x: Math.max(1, Math.min(cols + 1 - cw, it.rect.x)), w: cw };
+    const snap = snapshotSiblings();
     let target = { ...orig };
-    let targetInvalid = false;
+    let lastPushed = null;
     let moved = false;
     let dragClone = null;
     let hoveredCatGrid = null;
     let hoveringOuter = false;
     let outerTarget = null;
-    let outerInvalid = false;
+    let lastClientX = startX;
+    let lastClientY = startY;
 
     const ghost = document.createElement("div");
     ghost.className = "canvas-drop-ghost";
@@ -1207,14 +1414,13 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       }
     };
 
-    const onMove = (ev) => {
-      const dx = ev.clientX - startX;
-      const dy = ev.clientY - startY;
+    const updateMove = () => {
+      const dx = lastClientX - startX;
+      const dy = (lastClientY + window.scrollY) - (startY + startScrollY);
       if (!moved && Math.hypot(dx, dy) < 5) return;
       if (!moved) {
         moved = true;
         if (appDrag) {
-          // Clone monté directement dans document.body pour échapper à backdrop-filter / overflow:hidden
           dragClone = tile.cloneNode(true);
           dragClone.classList.add("canvas-drag-clone");
           dragClone.style.left = `${startRect.left}px`;
@@ -1230,18 +1436,17 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       }
 
       if (dragClone) {
-        dragClone.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+        dragClone.style.transform = `translate3d(${lastClientX - startX}px, ${lastClientY - startY}px, 0)`;
       } else {
         tile.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
       }
 
       if (appDrag) {
-        // Détection fiable par rectangles (insensible aux backdrop-filter / z-index)
         const catPanels = Array.from(document.querySelectorAll(".canvas-cat-panel"));
         let hitCatGrid = null;
         for (const panel of catPanels) {
           const r = panel.getBoundingClientRect();
-          if (ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom) {
+          if (lastClientX >= r.left && lastClientX <= r.right && lastClientY >= r.top && lastClientY <= r.bottom) {
             hitCatGrid = panel.querySelector(".canvas-cat-grid");
             break;
           }
@@ -1249,6 +1454,8 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
         if (hitCatGrid && hitCatGrid !== containerEl) {
           if (hoveredCatGrid !== hitCatGrid) {
             clearHoverTargets();
+            restoreSnapshot(snap, cols);
+            lastPushed = null;
             hoveredCatGrid = hitCatGrid;
             hitCatGrid.closest(".canvas-cat-panel")?.classList.add("canvas-cat-drop-target");
           }
@@ -1256,23 +1463,24 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
           return;
         }
         const oRect = appDrag.outerCanvas ? appDrag.outerCanvas.getBoundingClientRect() : null;
-        const inOuter = oRect && ev.clientX >= oRect.left && ev.clientX <= oRect.right && ev.clientY >= oRect.top && ev.clientY <= oRect.bottom + 260;
+        const inOuter = oRect && lastClientX >= oRect.left && lastClientX <= oRect.right && lastClientY >= oRect.top && lastClientY <= oRect.bottom + 260;
         if (!hitCatGrid && inOuter && appDrag.outerCanvas !== containerEl) {
           if (!hoveringOuter) {
             clearHoverTargets();
+            restoreSnapshot(snap, cols);
+            lastPushed = null;
             hoveringOuter = true;
             appDrag.outerCanvas.classList.add("canvas-outer-drop-target");
             appDrag.outerCanvas.appendChild(outerGhost);
           }
           const om = appDrag.getOuterMetrics();
           const ow = Math.max(1, Math.min(12, orig.w));
-          const ox = Math.max(1, Math.min(13 - ow, Math.floor((ev.clientX - oRect.left) / (om.colW + om.gap)) + 1));
-          const oy = Math.max(1, Math.floor((ev.clientY - oRect.top) / (om.rowH + om.gap)) + 1);
+          const ox = Math.max(1, Math.min(13 - ow, Math.floor((lastClientX - oRect.left) / (om.colW + om.gap)) + 1));
+          const oy = Math.max(1, Math.floor((lastClientY - oRect.top) / (om.rowH + om.gap)) + 1);
           outerTarget = { x: ox, y: oy, w: ow, h: orig.h };
-          outerInvalid = collidesWithAny(outerTarget, appDrag.getOuterItems(), it.key);
           applyCanvasTileRect(outerGhost, outerTarget, 12);
-          outerGhost.classList.toggle("canvas-drop-invalid", outerInvalid);
-          outerGhost.textContent = outerInvalid ? "Occupé" : `Libre · Col ${ox} · Lig ${oy}`;
+          outerGhost.classList.remove("canvas-drop-invalid");
+          outerGhost.textContent = `Libre · Col ${ox} · Lig ${oy}`;
           ghost.style.display = "none";
           return;
         }
@@ -1284,21 +1492,29 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       const ny = Math.max(1, Math.round(orig.y + dy / stepY));
       if (nx !== target.x || ny !== target.y) {
         target = { x: nx, y: ny, w: orig.w, h: orig.h };
-        targetInvalid = isColliding(target);
         applyCanvasTileRect(ghost, target, cols);
-        ghost.classList.toggle("canvas-drop-invalid", targetInvalid);
-        ghost.textContent = targetInvalid ? "Occupé" : `Col ${target.x} · Lig ${target.y} (${target.w}×${target.h})`;
+        ghost.classList.remove("canvas-drop-invalid");
+        ghost.textContent = `Col ${target.x} · Lig ${target.y} (${target.w}×${target.h})`;
+        lastPushed = applyPushedPreview(target, snap, cols);
       }
     };
 
+    const scroller = createEdgeAutoScroller(() => { if (moved) updateMove(); });
+    const onMove = (ev) => {
+      lastClientX = ev.clientX;
+      lastClientY = ev.clientY;
+      scroller.update(ev.clientY);
+      updateMove();
+    };
+
     const onUp = (ev) => {
+      scroller.stop();
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
 
       const destCatGrid = appDrag && moved ? hoveredCatGrid : null;
       const droppedOnOuter = appDrag && moved && hoveringOuter && outerTarget;
-      const wasOuterInvalid = outerInvalid;
       clearHoverTargets();
 
       if (dragClone) {
@@ -1310,6 +1526,7 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       ghost.remove();
 
       if (destCatGrid) {
+        restoreSnapshot(snap, cols);
         const destCatId = destCatGrid.dataset.catId;
         const destCols = Math.max(1, Number(destCatGrid.style.getPropertyValue("--cat-cols")) || 6);
         const destRect = destCatGrid.getBoundingClientRect();
@@ -1324,22 +1541,19 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       }
 
       if (droppedOnOuter) {
-        if (wasOuterInvalid) {
-          toast("Emplacement occupé");
-          return;
-        }
+        restoreSnapshot(snap, cols);
         appDrag.onDropOnOuter({ rect: outerTarget });
         return;
       }
 
       if (moved && (target.x !== orig.x || target.y !== orig.y)) {
-        if (targetInvalid) {
-          toast("Emplacement occupé");
-          return;
-        }
-        it.rect = target;
-        applyCanvasTileRect(tile, target, cols);
-        onSave(target);
+        const pushed = lastPushed || applyPushedPreview(target, snap, cols);
+        const changedSiblings = commitPushed(pushed, snap, cols);
+        it.rect = { ...it.rect, ...target };
+        applyCanvasTileRect(tile, it.rect, cols);
+        onSave(it.rect, changedSiblings);
+      } else {
+        restoreSnapshot(snap, cols);
       }
     };
 
@@ -1360,51 +1574,62 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       const stepY = rowH + gap;
       const startX = e.clientX;
       const startY = e.clientY;
+      const startScrollY = window.scrollY;
       const cw = Math.max(1, Math.min(cols, it.rect.w));
       const orig = { ...it.rect, x: Math.max(1, Math.min(cols + 1 - cw, it.rect.x)), w: cw };
       const minH = getMinHeight ? Math.max(1, getMinHeight()) : 1;
+      const snap = snapshotSiblings();
       let target = { ...orig };
+      let lastPushed = null;
+      let lastClientX = startX;
+      let lastClientY = startY;
 
       tile.classList.add("canvas-resizing");
+      tile.classList.remove("cat-fit-content");
       const badge = document.createElement("div");
       badge.className = "canvas-resize-badge";
       badge.textContent = `${target.w}×${target.h}`;
       tile.appendChild(badge);
 
-      const onMove = (ev) => {
-        const dx = axisX ? ev.clientX - startX : 0;
-        const dy = axisY ? ev.clientY - startY : 0;
+      const updateResize = () => {
+        const dx = axisX ? lastClientX - startX : 0;
+        const dy = axisY ? (lastClientY + window.scrollY) - (startY + startScrollY) : 0;
         const nw = axisX ? Math.max(1, Math.min(cols + 1 - orig.x, Math.round(orig.w + dx / stepX))) : orig.w;
         const nh = axisY ? Math.max(minH, Math.min(24, Math.round(orig.h + dy / stepY))) : orig.h;
         if (nw !== target.w || nh !== target.h) {
-          const candidate = { x: orig.x, y: orig.y, w: nw, h: nh };
-          if (isColliding(candidate)) {
-            tile.classList.add("canvas-resize-blocked");
-            badge.textContent = `${nw}×${nh} · Bloqué`;
-            return;
-          }
-          tile.classList.remove("canvas-resize-blocked");
-          target = candidate;
+          target = { x: orig.x, y: orig.y, w: nw, h: nh };
           applyCanvasTileRect(tile, target, cols);
           badge.textContent = `${target.w}×${target.h}`;
+          lastPushed = applyPushedPreview(target, snap, cols);
           if (onLiveResize) onLiveResize(target);
-        } else {
-          tile.classList.remove("canvas-resize-blocked");
-          badge.textContent = `${target.w}×${target.h}`;
         }
       };
 
+      const scroller = createEdgeAutoScroller(() => updateResize());
+      const onMove = (ev) => {
+        lastClientX = ev.clientX;
+        lastClientY = ev.clientY;
+        scroller.update(ev.clientY);
+        updateResize();
+      };
+
       const onUp = () => {
+        scroller.stop();
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
         window.removeEventListener("pointercancel", onUp);
         tile.classList.remove("canvas-resizing", "canvas-resize-blocked");
         badge.remove();
         if (target.w !== orig.w || target.h !== orig.h) {
-          it.rect = target;
-          applyCanvasTileRect(tile, target, cols);
-          if (onLiveResize) onLiveResize(target);
-          onSave(target);
+          const pushed = lastPushed || applyPushedPreview(target, snap, cols);
+          const changedSiblings = commitPushed(pushed, snap, cols);
+          it.rect = { ...it.rect, ...target };
+          applyCanvasTileRect(tile, it.rect, cols);
+          if (onLiveResize) onLiveResize(it.rect);
+          onSave(it.rect, changedSiblings);
+        } else {
+          restoreSnapshot(snap, cols);
+          if (onLiveResize) onLiveResize(orig);
         }
       };
 
@@ -1743,8 +1968,9 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         tile,
         it,
         getOuterMetrics,
-        (rect) => {
+        (rect, pushed = []) => {
           layout[it.key] = rect;
+          pushed.forEach((s) => { layout[s.key] = s.rect; });
           saveCanvasLayout(layout);
         },
         null,
@@ -1784,8 +2010,9 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         tile,
         it,
         getOuterMetrics,
-        (rect) => {
+        (rect, pushed = []) => {
           layout[it.key] = { ...rect, free: true };
+          pushed.forEach((s) => { layout[s.key] = s.rect; });
           saveCanvasLayout(layout);
         },
         null,
@@ -1822,13 +2049,28 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     tabEl.textContent = cat.name || "Catégorie";
     tabRow.appendChild(tabEl);
 
+    const triggerCatHealth = (btn) => {
+      triggerCategoryHealthCheck(btn, cat.name, it.appItems, (services) => {
+        Object.entries(services || {}).forEach(([id, st]) => {
+          const dot = allDots.get(id);
+          if (!dot || !st) return;
+          const isUp = st.status === "up";
+          dot.classList.remove("online", "offline");
+          dot.classList.add(isUp ? "online" : "offline");
+          dot.title = isUp
+            ? `En ligne · HTTP ${st.http_code || 200} · ${st.latency_ms} ms`
+            : `Hors ligne · ${st.error || "Injoignable"}`;
+        });
+      });
+    };
+
     if (state.editMode) {
       const actions = document.createElement("div");
       actions.className = "canvas-cat-tab-actions";
       actions.innerHTML = `
         <button type="button" class="widget-ctrl-btn" data-cat-add-app title="Ajouter une app dans cette catégorie">${iconSVG("plus", 12)}</button>
         <button type="button" class="widget-ctrl-btn" data-cat-display title="Affichage des icônes (nom, URL, disposition...)">${iconSVG("sliders", 12)}</button>
-        <button type="button" class="widget-ctrl-btn" data-cat-health title="Vérifier les statuts">${iconSVG("activity", 12)}</button>
+        <button type="button" class="widget-ctrl-btn cat-health-btn" data-cat-health title="Vérifier les statuts">${iconSVG("activity", 12)}</button>
         <button type="button" class="widget-ctrl-btn" data-cat-edit title="Renommer">${iconSVG("edit", 12)}</button>
         <button type="button" class="widget-ctrl-btn danger" data-cat-del title="Supprimer">${iconSVG("trash", 12)}</button>
       `;
@@ -1840,10 +2082,9 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         e.stopPropagation();
         openCategoryDisplayModal(cat, it.widget, layout);
       });
-      actions.querySelector("[data-cat-health]").addEventListener("click", async (e) => {
+      actions.querySelector("[data-cat-health]")?.addEventListener("click", (e) => {
         e.stopPropagation();
-        await api.refreshServicesHealth().catch(() => {});
-        toast("Vérification des statuts lancée");
+        triggerCatHealth(e.currentTarget);
       });
       actions.querySelector("[data-cat-edit]").addEventListener("click", (e) => {
         e.stopPropagation();
@@ -1860,6 +2101,18 @@ async function renderCanvasGrid(grid, visibleWidgets) {
 
     const panel = document.createElement("div");
     panel.className = "canvas-cat-panel";
+    if (!state.editMode) {
+      const healthBtn = document.createElement("button");
+      healthBtn.type = "button";
+      healthBtn.className = "widget-ctrl-btn cat-health-btn canvas-cat-panel-health";
+      healthBtn.title = `Vérifier le statut des services de ${cat.name || "cette catégorie"}`;
+      healthBtn.innerHTML = iconSVG("activity", 13);
+      healthBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        triggerCatHealth(healthBtn);
+      });
+      panel.appendChild(healthBtn);
+    }
     const innerGrid = document.createElement("div");
     innerGrid.className = `canvas-cat-grid${state.editMode ? " canvas-editing" : ""}`;
     innerGrid.dataset.catId = cat.id;
@@ -1938,6 +2191,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     appEntries.forEach((ae) => {
       const item = ae.bookmark;
       const appTile = document.createElement("div");
+      ae.el = appTile;
       appTile.className = `canvas-tile bm-card${state.editMode ? " canvas-editing" : ""}`;
       applyCanvasTileRect(appTile, ae.rect, getCatCols());
       appTile.dataset.bmId = item.id;
@@ -1951,8 +2205,9 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         appTile,
         ae,
         getInnerMetrics,
-        (rect) => {
+        (rect, pushed = []) => {
           layout[ae.key] = { ...rect, free: false };
+          pushed.forEach((s) => { layout[s.key] = { ...s.rect, free: false }; });
           syncCatMinHeight(false);
           saveCanvasLayout(layout);
         },
@@ -1966,6 +2221,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
             onDropInCategory: makeDropInCategoryHandler(item, ae.key),
             onDropOnOuter: async ({ rect }) => {
               layout[ae.key] = { ...rect, free: true };
+              pushDownOverlappingOuterItems(ae.key, rect, items, layout);
               await saveCanvasLayout(layout);
               toast(`"${item.name}" placé hors catégorie`);
               renderGrid();
@@ -1977,14 +2233,15 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       childRefs.push({ el: appTile, ae });
     });
 
-    // Quand on redimensionne la fenêtre de catégorie (coin ou bords), adapter les colonnes internes et empêcher de couper les icônes ou chevaucher un voisin
+    // Quand on redimensionne la fenêtre de catégorie (coin ou bords), adapter les colonnes internes et pousser les voisins
     attachFreeformInteractions(
       canvas,
       tile,
       it,
       getOuterMetrics,
-      (rect) => {
+      (rect, pushed = []) => {
         layout[it.key] = rect;
+        pushed.forEach((s) => { layout[s.key] = s.rect; });
         const minH = getCatMinH();
         tile.classList.toggle("cat-fit-content", rect.h <= minH);
         saveCanvasLayout(layout);
@@ -1993,7 +2250,9 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         const nextCols = Math.max(1, rect.w);
         innerGrid.style.setProperty("--cat-cols", String(nextCols));
         childRefs.forEach(({ el, ae }) => applyCanvasTileRect(el, ae.rect, nextCols));
-        tile.classList.toggle("cat-fit-content", rect.h <= getCatMinH());
+        if (!tile.classList.contains("canvas-resizing")) {
+          tile.classList.toggle("cat-fit-content", rect.h <= getCatMinH());
+        }
       },
       {
         getMinHeight: () => getCatMinH(),
@@ -2150,6 +2409,7 @@ async function renderBentoGrid(grid, visibleWidgets) {
         <div class="bento-section-head">
           <span class="bento-section-title">${cat.name}</span>
           <div class="bento-section-actions">
+            <button type="button" class="btn btn-ghost btn-sm cat-health-btn" data-b-health title="Vérifier le statut des services de ${cat.name}">${iconSVG("activity", 13)} Vérifier le statut</button>
             ${state.editMode ? `
               <button type="button" class="btn btn-ghost btn-sm" data-b-add-app>${iconSVG("plus", 13)} App</button>
               <button type="button" class="btn btn-ghost btn-sm" data-b-add-spacer title="Ajouter une case vide">${iconSVG("square", 11)} Vide</button>
@@ -2162,6 +2422,20 @@ async function renderBentoGrid(grid, visibleWidgets) {
       `;
 
       const bGrid = sec.querySelector(".bento-grid");
+      sec.querySelector("[data-b-health]")?.addEventListener("click", (e) => {
+        triggerCategoryHealthCheck(e.currentTarget, cat.name, cat.bookmarks || [], (services) => {
+          Object.entries(services || {}).forEach(([id, st]) => {
+            const dot = allDots.get(id);
+            if (!dot || !st) return;
+            const isUp = st.status === "up";
+            dot.classList.remove("online", "offline");
+            dot.classList.add(isUp ? "online" : "offline");
+            dot.title = isUp
+              ? `En ligne · HTTP ${st.http_code || 200} · ${st.latency_ms} ms`
+              : `Hors ligne · ${st.error || "Injoignable"}`;
+          });
+        });
+      });
       sec.querySelector("[data-b-add-app]")?.addEventListener("click", () => openBookmarkModal(w.id, categories, { category_id: cat.id }));
       sec.querySelector("[data-b-add-spacer]")?.addEventListener("click", async () => {
         await api.createBookmark({ category_id: cat.id, name: "Espace", url: "spacer://blank", icon_override: "", ping_enabled: false });
@@ -2367,15 +2641,13 @@ function renderGrid() {
     ? state.widgets.filter((w) => (w.tab_id || "tab-default") === state.activeTabId)
     : state.widgets;
 
-  if ((state.settings.layout_mode || "canvas") === "canvas") {
-    renderCanvasGrid(grid, visibleWidgets);
-    return;
-  }
-
   if (state.settings.layout_mode === "bento") {
     renderBentoGrid(grid, visibleWidgets);
     return;
   }
+
+  renderCanvasGrid(grid, visibleWidgets);
+  return;
 
   if (visibleWidgets.length === 0) {
     grid.innerHTML = `
@@ -3035,6 +3307,15 @@ function openEditWidgetModal(widget) {
         if (f.key === "card_layout") {
           return { auto: "Automatique (adaptatif)", stacked: "Texte sous l'icône", horizontal: "Texte à droite" }[opt] || opt;
         }
+        if (f.key === "theme") {
+          return { ambiance: "Ambiance (moderne)", aurora: "Aurore (éditorial minimaliste)" }[opt] || opt;
+        }
+        if (f.key === "bg_style") {
+          return { default: "Standard (comme les autres tuiles)", ambiance: "Ambiance météo dynamique", none: "Transparent (sans fond)" }[opt] || opt;
+        }
+        if (f.key === "forecast_days") {
+          return /^\d+$/.test(opt) ? `${opt} jours` : opt;
+        }
         return optionLabels[opt] || (f.key === "columns" && /^\d+$/.test(opt) ? `${opt} colonnes` : opt);
       };
       fieldsHTML += `
@@ -3062,21 +3343,49 @@ function openEditWidgetModal(widget) {
     }
   });
 
+  const tileHasOp = widget.config?.card_opacity !== undefined && widget.config?.card_opacity !== null && widget.config?.card_opacity !== "";
+  const tileTransp = tileHasOp ? Math.max(0, Math.min(100, 100 - Number(widget.config.card_opacity))) : Math.max(0, Math.min(100, 100 - Number(state.settings.card_opacity ?? 90)));
+  const tileHasBl = widget.config?.card_blur !== undefined && widget.config?.card_blur !== null && widget.config?.card_blur !== "";
+  const tileBlur = tileHasBl ? Number(widget.config.card_blur) : Number(state.settings.glass_blur ?? 0);
+  const tileHasRa = widget.config?.card_radius !== undefined && widget.config?.card_radius !== null && widget.config?.card_radius !== "";
+  const tileRad = tileHasRa ? Number(widget.config.card_radius) : Number(state.settings.card_radius ?? 18);
+
   fieldsHTML += `
     <div class="modal-section" style="margin-top:4px;">
-      <span class="bm-category-title">Style de cette tuile (optionnel — vide = global)</span>
+      <span class="bm-category-title">Style de cette tuile (optionnel)</span>
+      <div class="field">
+        <div class="range-head">
+          <label>Transparence du fond</label>
+          <span class="range-head-right">
+            <span class="range-val" id="lbl-tile-transp">${tileHasOp ? `${tileTransp}%` : "Global"}</span>
+            <button type="button" class="range-reset${tileHasOp ? "" : " hidden"}" data-reset-tile="opacity" title="Revenir au réglage global">Global</button>
+          </span>
+        </div>
+        <input class="range-slider" type="range" min="0" max="100" name="tile_transparency" value="${tileTransp}" data-custom="${tileHasOp ? "1" : "0"}" />
+        <div class="range-scale"><span>Opaque</span><span>Transparent</span></div>
+      </div>
       <div class="form-row">
         <div class="field" style="flex:1;">
-          <label>Opacité fond (%)</label>
-          <input class="input" type="number" min="0" max="100" name="tile_opacity" value="${widget.config?.card_opacity ?? ""}" placeholder="Global" />
+          <div class="range-head">
+            <label>Flou</label>
+            <span class="range-head-right">
+              <span class="range-val" id="lbl-tile-blur">${tileHasBl ? `${tileBlur} px` : "Global"}</span>
+              <button type="button" class="range-reset${tileHasBl ? "" : " hidden"}" data-reset-tile="blur" title="Revenir au réglage global">Global</button>
+            </span>
+          </div>
+          <input class="range-slider" type="range" min="0" max="32" name="tile_blur" value="${tileBlur}" data-custom="${tileHasBl ? "1" : "0"}" />
+          <div class="range-scale"><span>0 px</span><span>32 px</span></div>
         </div>
         <div class="field" style="flex:1;">
-          <label>Flou (px)</label>
-          <input class="input" type="number" min="0" max="32" name="tile_blur" value="${widget.config?.card_blur ?? ""}" placeholder="Global" />
-        </div>
-        <div class="field" style="flex:1;">
-          <label>Rayon (px)</label>
-          <input class="input" type="number" min="0" max="36" name="tile_radius" value="${widget.config?.card_radius ?? ""}" placeholder="Global" />
+          <div class="range-head">
+            <label>Rayon</label>
+            <span class="range-head-right">
+              <span class="range-val" id="lbl-tile-radius">${tileHasRa ? `${tileRad} px` : "Global"}</span>
+              <button type="button" class="range-reset${tileHasRa ? "" : " hidden"}" data-reset-tile="radius" title="Revenir au réglage global">Global</button>
+            </span>
+          </div>
+          <input class="range-slider" type="range" min="0" max="36" name="tile_radius" value="${tileRad}" data-custom="${tileHasRa ? "1" : "0"}" />
+          <div class="range-scale"><span>0 px</span><span>36 px</span></div>
         </div>
       </div>
       <label class="checkbox-row">
@@ -3090,6 +3399,28 @@ function openEditWidgetModal(widget) {
     </div>
   `;
   form.innerHTML = fieldsHTML;
+
+  // Bind sliders de style de tuile
+  const bindTileSlider = (name, lblId, suffix, resetKey, defaultVal) => {
+    const inp = form.querySelector(`[name="${name}"]`);
+    const lbl = form.querySelector(`#${lblId}`);
+    const rst = form.querySelector(`[data-reset-tile="${resetKey}"]`);
+    if (!inp || !lbl) return;
+    inp.addEventListener("input", () => {
+      inp.dataset.custom = "1";
+      lbl.textContent = `${inp.value}${suffix}`;
+      rst?.classList.remove("hidden");
+    });
+    rst?.addEventListener("click", () => {
+      inp.dataset.custom = "0";
+      inp.value = String(defaultVal);
+      lbl.textContent = "Global";
+      rst.classList.add("hidden");
+    });
+  };
+  bindTileSlider("tile_transparency", "lbl-tile-transp", "%", "opacity", Math.max(0, Math.min(100, 100 - Number(state.settings.card_opacity ?? 90))));
+  bindTileSlider("tile_blur", "lbl-tile-blur", " px", "blur", Number(state.settings.glass_blur ?? 0));
+  bindTileSlider("tile_radius", "lbl-tile-radius", " px", "radius", Number(state.settings.card_radius ?? 18));
 
   if (widget.type === "actions") {
     const actList = form.querySelector("#action-list");
@@ -3263,14 +3594,14 @@ function openEditWidgetModal(widget) {
     if (widget.type === "actions") {
       config.buttons = actionButtons.filter((b) => b.label && b.url);
     }
-    const tOp = fd.get("tile_opacity");
-    const tBl = fd.get("tile_blur");
-    const tRa = fd.get("tile_radius");
-    if (tOp !== null && tOp !== "") config.card_opacity = Number(tOp);
+    const tTrEl = form.querySelector('[name="tile_transparency"]');
+    const tBlEl = form.querySelector('[name="tile_blur"]');
+    const tRaEl = form.querySelector('[name="tile_radius"]');
+    if (tTrEl && tTrEl.dataset.custom === "1") config.card_opacity = Math.max(0, Math.min(100, 100 - Number(tTrEl.value)));
     else delete config.card_opacity;
-    if (tBl !== null && tBl !== "") config.card_blur = Number(tBl);
+    if (tBlEl && tBlEl.dataset.custom === "1") config.card_blur = Number(tBlEl.value);
     else delete config.card_blur;
-    if (tRa !== null && tRa !== "") config.card_radius = Number(tRa);
+    if (tRaEl && tRaEl.dataset.custom === "1") config.card_radius = Number(tRaEl.value);
     else delete config.card_radius;
     config.hide_header = form.querySelector('[name="tile_hide_header"]')?.checked || false;
     if (widget.type === "wol") {
@@ -3451,8 +3782,12 @@ function openIntegrationsModal() {
                 <input class="input" name="test_path" value="${curTestPath}" />
               </div>
               <div class="field" style="flex:1;">
-                <label>Cache (sec)</label>
-                <input class="input" type="number" name="cache_ttl_sec" value="${curTTL}" min="5" />
+                <div class="range-head">
+                  <label>Cache</label>
+                  <span class="range-val" id="lbl-int-ttl">${curTTL} s</span>
+                </div>
+                <input class="range-slider" type="range" name="cache_ttl_sec" value="${curTTL}" min="5" max="300" step="5" oninput="document.getElementById('lbl-int-ttl').textContent=this.value+' s'" />
+                <div class="range-scale"><span>5 s</span><span>300 s</span></div>
               </div>
             </div>
             <label class="checkbox-row">
@@ -3694,8 +4029,7 @@ function openCategoryModal(widgetId, existing = null) {
       toast("Catégorie créée");
     }
     closeModal();
-    if ((state.settings.layout_mode || "canvas") === "classic") refreshWidget(widgetId, true);
-    else renderGrid();
+    renderGrid();
   });
   openModal(isEdit ? "Renommer la catégorie" : "Nouvelle catégorie", form);
 }
@@ -3797,8 +4131,7 @@ function openBookmarkModal(widgetId, categories, existing = {}) {
         await api.createBookmark(payload);
       }
       closeModal();
-      if ((state.settings.layout_mode || "canvas") === "classic") refreshWidget(widgetId, true);
-      else renderGrid();
+      renderGrid();
     } catch (err) {
       toast(err.message);
     }
@@ -3808,6 +4141,10 @@ function openBookmarkModal(widgetId, categories, existing = {}) {
 }
 
 function openSettingsModal() {
+  if (isSettingsPanelOpen()) {
+    closeSettingsPanel(true);
+    return;
+  }
   const form = document.createElement("form");
   form.className = "form-stack";
   const authOn = state.settings.auth_enabled === "true";
@@ -3861,9 +4198,8 @@ function openSettingsModal() {
       <div class="field">
         <label>Mode de mise en page</label>
         <select class="select" name="layout_mode">
-          <option value="canvas" ${(state.settings.layout_mode || "canvas") === "canvas" ? "selected" : ""}>Grille libre 2D unifiée (façon Homarr — recommandé)</option>
+          <option value="canvas" ${(state.settings.layout_mode || "canvas") !== "bento" ? "selected" : ""}>Grille libre 2D unifiée (recommandé)</option>
           <option value="bento" ${state.settings.layout_mode === "bento" ? "selected" : ""}>Bento fluide (S / M / L / XL)</option>
-          <option value="classic" ${state.settings.layout_mode === "classic" ? "selected" : ""}>Grille classique (12 colonnes libres)</option>
         </select>
       </div>
       <div class="form-row">
@@ -3876,6 +4212,7 @@ function openSettingsModal() {
             <option value="nord" ${state.settings.theme_preset === "nord" ? "selected" : ""}>Nord</option>
             <option value="tokyo" ${state.settings.theme_preset === "tokyo" ? "selected" : ""}>Tokyo Night</option>
             <option value="dracula" ${state.settings.theme_preset === "dracula" ? "selected" : ""}>Dracula</option>
+            <option value="rose-pine" ${state.settings.theme_preset === "rose-pine" ? "selected" : ""}>Rosé Pine</option>
           </select>
         </div>
         <div class="field" style="flex:1;">
@@ -3889,15 +4226,52 @@ function openSettingsModal() {
         <div class="field" style="flex:1;">
           <label>Arrière-plan</label>
           <select class="select" name="bg_mode" id="set-bg-mode">
-            <option value="orbs" ${(state.settings.bg_mode || "orbs") === "orbs" ? "selected" : ""}>Orbes lumineuses (défaut)</option>
+            <option value="orbs" ${(state.settings.bg_mode || "orbs") === "orbs" ? "selected" : ""}>Orbes lumineuses (douces)</option>
+            <option value="aurora" ${state.settings.bg_mode === "aurora" ? "selected" : ""}>Aurores boréales (animé)</option>
+            <option value="mesh" ${state.settings.bg_mode === "mesh" ? "selected" : ""}>Vagues de couleurs Mesh (animé)</option>
+            <option value="stars" ${state.settings.bg_mode === "stars" ? "selected" : ""}>Champ d'étoiles scintillantes (animé)</option>
+            <option value="grid" ${state.settings.bg_mode === "grid" ? "selected" : ""}>Grille cyber perspective (animé)</option>
+            <option value="particles" ${state.settings.bg_mode === "particles" ? "selected" : ""}>Lucioles flottantes (animé)</option>
             <option value="solid" ${state.settings.bg_mode === "solid" ? "selected" : ""}>Uni épuré</option>
             <option value="image" ${state.settings.bg_mode === "image" ? "selected" : ""}>Image de fond (URL)</option>
           </select>
         </div>
         <div class="field" style="flex:1;">
-          <label>Flou glassmorphism (<span id="lbl-glass-blur">${state.settings.glass_blur ?? 0}</span> px)</label>
-          <input type="range" name="glass_blur" min="0" max="30" value="${state.settings.glass_blur ?? 0}" />
+          <div class="range-head">
+            <label>Flou glassmorphism</label>
+            <span class="range-val" id="lbl-glass-blur">${state.settings.glass_blur ?? 0} px</span>
+          </div>
+          <input class="range-slider" type="range" name="glass_blur" min="0" max="30" value="${state.settings.glass_blur ?? 0}" />
+          <div class="range-scale"><span>Net (0 px)</span><span>Flou (30 px)</span></div>
         </div>
+      </div>
+      <div class="form-row">
+        <div class="field" style="flex:1;">
+          <label>Effet d'ambiance</label>
+          <select class="select" name="bg_effect" id="set-bg-effect">
+            <option value="none" ${(state.settings.bg_effect || "none") === "none" ? "selected" : ""}>Aucun</option>
+            <option value="vignette" ${state.settings.bg_effect === "vignette" ? "selected" : ""}>Vignettage doux</option>
+            <option value="grain" ${state.settings.bg_effect === "grain" ? "selected" : ""}>Grain cinéma subtil</option>
+            <option value="scanlines" ${state.settings.bg_effect === "scanlines" ? "selected" : ""}>Trame rétro discrète</option>
+          </select>
+        </div>
+        <div class="field" style="flex:1;">
+          <label>Effet au survol des tuiles</label>
+          <select class="select" name="card_hover_effect" id="set-card-hover">
+            <option value="lift" ${(state.settings.card_hover_effect || "lift") === "lift" ? "selected" : ""}>Élévation douce (défaut)</option>
+            <option value="glow" ${state.settings.card_hover_effect === "glow" ? "selected" : ""}>Halo lumineux d'accentuation</option>
+            <option value="border" ${state.settings.card_hover_effect === "border" ? "selected" : ""}>Bordure lumineuse</option>
+            <option value="none" ${state.settings.card_hover_effect === "none" ? "selected" : ""}>Aucun</option>
+          </select>
+        </div>
+      </div>
+      <div id="set-bg-anim-opts" class="field ${["aurora", "mesh", "stars", "grid", "particles"].includes(state.settings.bg_mode) ? "" : "hidden"}">
+        <div class="range-head">
+          <label>Vitesse de l'animation de fond</label>
+          <span class="range-val" id="lbl-bg-speed">${state.settings.bg_anim_speed || 100}%</span>
+        </div>
+        <input class="range-slider" type="range" name="bg_anim_speed" min="40" max="200" step="10" value="${state.settings.bg_anim_speed || 100}" />
+        <div class="range-scale"><span>Lent</span><span>Normal</span><span>Rapide</span></div>
       </div>
       <div id="set-bg-image-opts" class="form-stack ${state.settings.bg_mode === "image" ? "" : "hidden"}" style="gap:8px;">
         <div class="field">
@@ -3906,24 +4280,48 @@ function openSettingsModal() {
         </div>
         <div class="form-row">
           <div class="field" style="flex:1;">
-            <label>Flou du fond (<span id="lbl-bg-blur">${state.settings.bg_blur || 0}</span> px)</label>
-            <input type="range" name="bg_blur" min="0" max="24" value="${state.settings.bg_blur || 0}" />
+            <div class="range-head">
+              <label>Flou du fond</label>
+              <span class="range-val" id="lbl-bg-blur">${state.settings.bg_blur || 0} px</span>
+            </div>
+            <input class="range-slider" type="range" name="bg_blur" min="0" max="24" value="${state.settings.bg_blur || 0}" />
+            <div class="range-scale"><span>0 px</span><span>24 px</span></div>
           </div>
           <div class="field" style="flex:1;">
-            <label>Assombrissement (<span id="lbl-bg-dim">${state.settings.bg_dim || 45}</span>%)</label>
-            <input type="range" name="bg_dim" min="0" max="85" value="${state.settings.bg_dim || 45}" />
+            <div class="range-head">
+              <label>Assombrissement</label>
+              <span class="range-val" id="lbl-bg-dim">${state.settings.bg_dim || 45}%</span>
+            </div>
+            <input class="range-slider" type="range" name="bg_dim" min="0" max="85" value="${state.settings.bg_dim || 45}" />
+            <div class="range-scale"><span>Clair</span><span>Sombre</span></div>
           </div>
         </div>
       </div>
       <div class="form-row">
         <div class="field" style="flex:1;">
-          <label>Rayon des cartes (<span id="lbl-card-radius">${state.settings.card_radius ?? 18}</span> px)</label>
-          <input type="range" name="card_radius" min="0" max="32" value="${state.settings.card_radius ?? 18}" />
+          <div class="range-head">
+            <label>Rayon des cartes</label>
+            <span class="range-val" id="lbl-card-radius">${state.settings.card_radius ?? 18} px</span>
+          </div>
+          <input class="range-slider" type="range" name="card_radius" min="0" max="32" value="${state.settings.card_radius ?? 18}" />
+          <div class="range-scale"><span>Carré</span><span>Arrondi</span></div>
         </div>
         <div class="field" style="flex:1;">
-          <label>Opacité du fond des cartes (<span id="lbl-card-opacity">${state.settings.card_opacity ?? 90}</span>%)</label>
-          <input type="range" name="card_opacity" min="0" max="100" value="${state.settings.card_opacity ?? 90}" />
+          <div class="range-head">
+            <label>Transparence des cartes</label>
+            <span class="range-val" id="lbl-card-transparency">${Math.max(0, Math.min(100, 100 - Number(state.settings.card_opacity ?? 90)))}%</span>
+          </div>
+          <input class="range-slider" type="range" name="card_transparency" min="0" max="100" value="${Math.max(0, Math.min(100, 100 - Number(state.settings.card_opacity ?? 90)))}" />
+          <div class="range-scale"><span>Opaque</span><span>Transparent</span></div>
         </div>
+      </div>
+      <div class="field">
+        <div class="range-head">
+          <label>Transparence du cadre des icônes</label>
+          <span class="range-val" id="lbl-icon-bg-transparency">${Math.max(0, Math.min(100, 100 - Number(state.settings.icon_bg_opacity ?? 50)))}%</span>
+        </div>
+        <input class="range-slider" type="range" name="icon_bg_transparency" min="0" max="100" value="${Math.max(0, Math.min(100, 100 - Number(state.settings.icon_bg_opacity ?? 50)))}" />
+        <div class="range-scale"><span>Opaque</span><span>Transparent (sans cadre)</span></div>
       </div>
       <div class="field">
         <label>CSS personnalisé (optionnel)</label>
@@ -4162,12 +4560,20 @@ function openSettingsModal() {
         </label>
         <div class="form-row" style="margin-top:6px;">
           <div class="field" style="flex:1;">
-            <label>Intervalle (heures)</label>
-            <input class="input" type="number" min="1" max="720" name="backup_interval_hours" value="${state.settings.backup_interval_hours || 24}" />
+            <div class="range-head">
+              <label>Intervalle</label>
+              <span class="range-val" id="lbl-backup-interval">${state.settings.backup_interval_hours || 24} h</span>
+            </div>
+            <input class="range-slider" type="range" min="1" max="168" step="1" name="backup_interval_hours" value="${Math.min(168, Number(state.settings.backup_interval_hours || 24))}" />
+            <div class="range-scale"><span>1 h</span><span>7 jours</span></div>
           </div>
           <div class="field" style="flex:1;">
-            <label>Rétention (jours)</label>
-            <input class="input" type="number" min="1" max="365" name="backup_retention_days" value="${state.settings.backup_retention_days || 14}" />
+            <div class="range-head">
+              <label>Rétention</label>
+              <span class="range-val" id="lbl-backup-retention">${state.settings.backup_retention_days || 14} j</span>
+            </div>
+            <input class="range-slider" type="range" min="1" max="90" step="1" name="backup_retention_days" value="${Math.min(90, Number(state.settings.backup_retention_days || 14))}" />
+            <div class="range-scale"><span>1 j</span><span>90 j</span></div>
           </div>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-create-backup" style="align-self:flex-end;">Sauvegarder maintenant</button>
         </div>
@@ -4194,7 +4600,7 @@ function openSettingsModal() {
       }
     });
   });
-  form.querySelector("#btn-cancel-settings")?.addEventListener("click", closeModal);
+  form.querySelector("#btn-cancel-settings")?.addEventListener("click", () => closeSettingsPanel(true));
 
   form.querySelector("#set-theme-preset")?.addEventListener("change", (e) => {
     applyThemePreset(e.target.value);
@@ -4209,35 +4615,61 @@ function openSettingsModal() {
 
   const bgModeSel = form.querySelector("#set-bg-mode");
   const bgImgOpts = form.querySelector("#set-bg-image-opts");
+  const bgAnimOpts = form.querySelector("#set-bg-anim-opts");
+  const bgEffectSel = form.querySelector("#set-bg-effect");
+  const cardHoverSel = form.querySelector("#set-card-hover");
   const previewBg = () => {
     bgImgOpts.classList.toggle("hidden", bgModeSel.value !== "image");
+    bgAnimOpts?.classList.toggle("hidden", !["aurora", "mesh", "stars", "grid", "particles"].includes(bgModeSel.value));
     const gb = form.querySelector('[name="glass_blur"]').value;
     const bb = form.querySelector('[name="bg_blur"]').value;
     const bd = form.querySelector('[name="bg_dim"]').value;
-    form.querySelector("#lbl-glass-blur").textContent = gb;
-    form.querySelector("#lbl-bg-blur").textContent = bb;
-    form.querySelector("#lbl-bg-dim").textContent = bd;
+    const bs = form.querySelector('[name="bg_anim_speed"]')?.value || 100;
+    form.querySelector("#lbl-glass-blur").textContent = `${gb} px`;
+    form.querySelector("#lbl-bg-blur").textContent = `${bb} px`;
+    form.querySelector("#lbl-bg-dim").textContent = `${bd}%`;
+    const speedLbl = form.querySelector("#lbl-bg-speed");
+    if (speedLbl) speedLbl.textContent = `${bs}%`;
     applyBackground({
       bg_mode: bgModeSel.value,
       bg_image_url: form.querySelector('[name="bg_image_url"]').value,
       bg_blur: Number(bb),
       bg_dim: Number(bd),
       glass_blur: Number(gb),
+      bg_effect: bgEffectSel?.value || "none",
+      bg_anim_speed: Number(bs),
+      card_hover_effect: cardHoverSel?.value || "lift",
     });
   };
   bgModeSel.addEventListener("change", previewBg);
-  ['[name="glass_blur"]', '[name="bg_blur"]', '[name="bg_dim"]', '[name="bg_image_url"]'].forEach((sel) => {
+  bgEffectSel?.addEventListener("change", previewBg);
+  cardHoverSel?.addEventListener("change", previewBg);
+  ['[name="glass_blur"]', '[name="bg_blur"]', '[name="bg_dim"]', '[name="bg_image_url"]', '[name="bg_anim_speed"]'].forEach((sel) => {
     form.querySelector(sel)?.addEventListener("input", previewBg);
   });
-  ['[name="card_radius"]', '[name="card_opacity"]'].forEach((sel) => {
+  ['[name="card_radius"]', '[name="card_transparency"]', '[name="icon_bg_transparency"]'].forEach((sel) => {
     form.querySelector(sel)?.addEventListener("input", () => {
       const r = form.querySelector('[name="card_radius"]').value;
-      const o = form.querySelector('[name="card_opacity"]').value;
-      form.querySelector("#lbl-card-radius").textContent = r;
-      form.querySelector("#lbl-card-opacity").textContent = o;
+      const tr = Number(form.querySelector('[name="card_transparency"]').value);
+      const op = Math.max(0, Math.min(100, 100 - tr));
+      const itr = Number(form.querySelector('[name="icon_bg_transparency"]')?.value ?? 50);
+      const iop = Math.max(0, Math.min(100, 100 - itr));
+      form.querySelector("#lbl-card-radius").textContent = `${r} px`;
+      form.querySelector("#lbl-card-transparency").textContent = `${tr}%`;
+      const ilbl = form.querySelector("#lbl-icon-bg-transparency");
+      if (ilbl) ilbl.textContent = `${itr}%`;
       document.documentElement.style.setProperty("--radius-lg", `${r}px`);
-      document.documentElement.style.setProperty("--card-opacity", String(Number(o) / 100));
+      document.documentElement.style.setProperty("--card-opacity", String(op / 100));
+      document.documentElement.style.setProperty("--icon-bg-opacity", String(iop / 100));
     });
+  });
+  form.querySelector('[name="backup_interval_hours"]')?.addEventListener("input", (e) => {
+    const lbl = form.querySelector("#lbl-backup-interval");
+    if (lbl) lbl.textContent = `${e.target.value} h`;
+  });
+  form.querySelector('[name="backup_retention_days"]')?.addEventListener("input", (e) => {
+    const lbl = form.querySelector("#lbl-backup-retention");
+    if (lbl) lbl.textContent = `${e.target.value} j`;
   });
 
   form.querySelector("#btn-test-alert")?.addEventListener("click", async () => {
@@ -4501,6 +4933,9 @@ function openSettingsModal() {
         bg_image_url: fd.get("bg_image_url") || "",
         bg_blur: Number(fd.get("bg_blur") || 0),
         bg_dim: Number(fd.get("bg_dim") || 45),
+        bg_effect: fd.get("bg_effect") || "none",
+        bg_anim_speed: Number(fd.get("bg_anim_speed") || 100),
+        card_hover_effect: fd.get("card_hover_effect") || "lift",
         glass_blur: Number(fd.get("glass_blur") ?? 0),
         search_engine: fd.get("search_engine"),
         search_custom_url: fd.get("search_custom_url") || "",
@@ -4523,7 +4958,8 @@ function openSettingsModal() {
         theme_preset: fd.get("theme_preset") || "default",
         layout_mode: fd.get("layout_mode") || "canvas",
         card_radius: Number(fd.get("card_radius") ?? 18),
-        card_opacity: Number(fd.get("card_opacity") ?? 92),
+        card_opacity: Math.max(0, Math.min(100, 100 - Number(fd.get("card_transparency") ?? 10))),
+        icon_bg_opacity: Math.max(0, Math.min(100, 100 - Number(fd.get("icon_bg_transparency") ?? 50))),
         custom_css: fd.get("custom_css") || "",
         new_password: fd.get("new_password") || undefined,
       });
@@ -4537,14 +4973,14 @@ function openSettingsModal() {
       renderTabsBar();
       renderInfobar();
       renderGrid();
-      closeModal();
+      closeSettingsPanel(false);
       toast("Paramètres enregistrés");
     } catch (err) {
       toast(err.message);
     }
   });
 
-  openModal("Configuration de Dadash", form, { wide: true });
+  openSettingsPanel("Configuration de Dadash", form);
 }
 
 function bindGlobalEvents() {
@@ -4667,6 +5103,12 @@ function bindGlobalEvents() {
       const tag = (document.activeElement?.tagName || "").toLowerCase();
       const inField = tag === "input" || tag === "textarea" || tag === "select";
       if (e.key === "Escape" && !inField) closeModal();
+      return;
+    }
+    if (isSettingsPanelOpen()) {
+      const tag = (document.activeElement?.tagName || "").toLowerCase();
+      const inField = tag === "input" || tag === "textarea" || tag === "select";
+      if (e.key === "Escape" && !inField) closeSettingsPanel(true);
       return;
     }
     if (loginOpen) return;

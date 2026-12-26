@@ -27,6 +27,143 @@ function renderDegraded(error, widgetId, onRefresh) {
 let sharedDraggedBm = null; // { id, sourceWidgetId }
 let sharedDraggedCat = null; // { id, sourceWidgetId }
 
+// Helpers pour le widget météo (ambiance, icônes colorées et animées 100% hors-ligne)
+function inferWeatherMood(icon) {
+  switch (icon) {
+    case "sun": return "clear-day";
+    case "moon": return "clear-night";
+    case "cloud-sun": return "partly-day";
+    case "cloud-moon": return "partly-night";
+    case "cloud-fog": return "fog";
+    case "cloud-drizzle":
+    case "cloud-rain": return "rain";
+    case "cloud-snow": return "snow";
+    case "cloud-lightning": return "storm";
+    default: return "cloudy";
+  }
+}
+
+function weatherMiniIcon(name) {
+  const paths = {
+    thermometer: `<path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/>`,
+    droplet: `<path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>`,
+    wind: `<path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2"/><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/>`,
+    sunrise: `<path d="M12 2v8"/><path d="m4.93 10.93 1.41 1.41"/><path d="M2 18h2"/><path d="M20 18h2"/><path d="m19.07 10.93-1.41 1.41"/><path d="M22 22H2"/><path d="m8 6 4-4 4 4"/><path d="M16 18a4 4 0 0 0-8 0"/>`,
+  };
+  return `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">${paths[name] || ""}</svg>`;
+}
+
+function weatherIconSVG(name = "cloud-sun", size = 48, animated = true) {
+  const anim = animated ? " wi-anim" : "";
+  const cloudBack = `<path class="wi-cloud-back" d="M18.5 18.5h-9a5.5 5.5 0 1 1 5.2-7.3h1.3a3.6 3.6 0 1 1 2.5 7.3Z"/>`;
+  const cloudFront = `<path class="wi-cloud" d="M17.5 19H9a6 6 0 1 1 5.75-7.7h1.5a3.85 3.85 0 1 1 1.25 7.7Z"/>`;
+
+  let body = "";
+  switch (name) {
+    case "sun":
+      body = `
+        <g class="wi-sun-rays">
+          <line x1="12" y1="2.2" x2="12" y2="4.6"/><line x1="12" y1="19.4" x2="12" y2="21.8"/>
+          <line x1="2.2" y1="12" x2="4.6" y2="12"/><line x1="19.4" y1="12" x2="21.8" y2="12"/>
+          <line x1="5.1" y1="5.1" x2="6.8" y2="6.8"/><line x1="17.2" y1="17.2" x2="18.9" y2="18.9"/>
+          <line x1="18.9" y1="5.1" x2="17.2" y2="6.8"/><line x1="6.8" y1="17.2" x2="5.1" y2="18.9"/>
+        </g>
+        <circle class="wi-sun-halo" cx="12" cy="12" r="6.8"/>
+        <circle class="wi-sun-core" cx="12" cy="12" r="4.8"/>
+      `;
+      break;
+    case "moon":
+      body = `
+        <g class="wi-stars">
+          <circle class="wi-star wi-star-1" cx="18.5" cy="5.5" r="1.1"/>
+          <circle class="wi-star wi-star-2" cx="20.2" cy="10" r="0.75"/>
+          <circle class="wi-star wi-star-3" cx="14.5" cy="3.8" r="0.7"/>
+        </g>
+        <path class="wi-moon" d="M15.5 13.8A6.2 6.2 0 0 1 9.7 5.2a6.6 6.6 0 1 0 9.1 9.1 6.2 6.2 0 0 1-3.3-.5Z"/>
+      `;
+      break;
+    case "cloud-sun":
+      body = `
+        <g class="wi-sun-peek">
+          <circle class="wi-sun-halo" cx="15.8" cy="8.4" r="5"/>
+          <circle class="wi-sun-core" cx="15.8" cy="8.4" r="3.4"/>
+          <g class="wi-sun-rays-sm">
+            <line x1="15.8" y1="2.4" x2="15.8" y2="3.8"/>
+            <line x1="20.4" y1="8.4" x2="21.8" y2="8.4"/>
+            <line x1="19.1" y1="5.1" x2="20.1" y2="4.1"/>
+            <line x1="12.5" y1="5.1" x2="11.5" y2="4.1"/>
+          </g>
+        </g>
+        ${cloudFront}
+      `;
+      break;
+    case "cloud-moon":
+      body = `
+        <g class="wi-moon-peek">
+          <circle class="wi-star wi-star-1" cx="20.5" cy="4.6" r="0.85"/>
+          <path class="wi-moon" d="M16.2 10.6a4.4 4.4 0 0 1-3.8-6.4 4.8 4.8 0 1 0 6.8 6.8 4.4 4.4 0 0 1-3-.4Z"/>
+        </g>
+        ${cloudFront}
+      `;
+      break;
+    case "cloud-fog":
+      body = `
+        <g class="wi-cloud-group">${cloudFront}</g>
+        <g class="wi-fog">
+          <line class="wi-fog-1" x1="5" y1="19.5" x2="17" y2="19.5"/>
+          <line class="wi-fog-2" x1="7.5" y1="22" x2="19.5" y2="22"/>
+        </g>
+      `;
+      break;
+    case "cloud-drizzle":
+      body = `
+        <g class="wi-cloud-group">${cloudFront}</g>
+        <g class="wi-rain">
+          <line class="wi-drop wi-drop-1" x1="8.5" y1="19.2" x2="7.8" y2="21.4"/>
+          <line class="wi-drop wi-drop-2" x1="12.5" y1="19.8" x2="11.8" y2="22"/>
+          <line class="wi-drop wi-drop-3" x1="16.2" y1="19.2" x2="15.5" y2="21.4"/>
+        </g>
+      `;
+      break;
+    case "cloud-rain":
+      body = `
+        <g class="wi-cloud-group">${cloudFront}</g>
+        <g class="wi-rain">
+          <line class="wi-drop wi-drop-1" x1="8.2" y1="18.2" x2="6.8" y2="22"/>
+          <line class="wi-drop wi-drop-2" x1="12.2" y1="18.8" x2="10.8" y2="22.6"/>
+          <line class="wi-drop wi-drop-3" x1="16.2" y1="18.2" x2="14.8" y2="22"/>
+        </g>
+      `;
+      break;
+    case "cloud-snow":
+      body = `
+        <g class="wi-cloud-group">${cloudFront}</g>
+        <g class="wi-snow">
+          <circle class="wi-flake wi-flake-1" cx="8.2" cy="20.6" r="1.2"/>
+          <circle class="wi-flake wi-flake-2" cx="12.4" cy="21.8" r="1.2"/>
+          <circle class="wi-flake wi-flake-3" cx="16.2" cy="20.4" r="1.15"/>
+        </g>
+      `;
+      break;
+    case "cloud-lightning":
+      body = `
+        <g class="wi-cloud-group">${cloudBack}</g>
+        <polygon class="wi-bolt" points="13.2,12.5 9.2,18.2 12.2,18.2 10.8,23.2 15.8,16.8 12.6,16.8"/>
+      `;
+      break;
+    default:
+      body = `
+        <g class="wi-cloud-group">
+          ${cloudBack}
+          ${cloudFront}
+        </g>
+      `;
+      break;
+  }
+
+  return `<svg class="wi-svg wi-${esc(name)}${anim}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" aria-hidden="true">${body}</svg>`;
+}
+
 // Registre modulaire des renderers frontend par type de widget
 export const widgetRenderers = {
   clock(container, widget, payload) {
@@ -182,43 +319,93 @@ export const widgetRenderers = {
   },
 
   weather(container, widget, payload, ctx) {
+    const hostCard = container.closest('[data-widget-type="weather"]');
     if (payload.status === "degraded" && !payload.data) {
+      if (hostCard) {
+        delete hostCard.dataset.weatherMood;
+        hostCard.classList.remove("weather-no-bg");
+      }
       container.innerHTML = "";
       container.appendChild(renderDegraded(payload.error, widget.id, ctx.refreshWidget));
       return;
     }
     const d = payload.data || {};
     const sym = d.unit_symbol || "°C";
+    const theme = widget.config?.theme === "aurora" ? "aurora" : "ambiance";
+    const rawBgStyle = widget.config?.bg_style;
+    const bgStyle = (rawBgStyle === "ambiance" || rawBgStyle === "none" || rawBgStyle === "default")
+      ? rawBgStyle
+      : (widget.config?.show_ambiance === true ? "ambiance" : "default");
     const showTemp = widget.config?.show_temp !== false;
+    const showMinMax = widget.config?.show_minmax !== false;
     const showIcon = widget.config?.show_icon !== false;
     const showCity = widget.config?.show_city !== false;
     const showCondition = widget.config?.show_condition !== false;
     const showDetails = widget.config?.show_details !== false;
+    const showSun = widget.config?.show_sun === true;
     const showForecast = widget.config?.show_forecast !== false;
     const showLocation = showCity || (showCondition && d.condition);
-    const forecastHTML = showForecast
-      ? (d.forecast || [])
-          .map((f) => {
-            const day = new Date(f.date + "T12:00:00").toLocaleDateString("fr-FR", { weekday: "short" });
-            return `
-          <div class="forecast-day">
+    const hasMinMax = showMinMax && typeof d.today_min === "number" && typeof d.today_max === "number" && (d.today_min !== 0 || d.today_max !== 0);
+
+    const mood = d.mood || inferWeatherMood(d.icon);
+    if (hostCard) {
+      if (bgStyle === "ambiance" && mood) hostCard.dataset.weatherMood = mood;
+      else delete hostCard.dataset.weatherMood;
+      hostCard.classList.toggle("weather-no-bg", bgStyle === "none");
+    }
+
+    const forecastList = showForecast && Array.isArray(d.forecast) ? d.forecast : [];
+    let forecastHTML = "";
+    if (forecastList.length > 0) {
+      const allMins = forecastList.map((f) => Number(f.min ?? 0));
+      const allMaxs = forecastList.map((f) => Number(f.max ?? 0));
+      const weekMin = Math.min(...allMins);
+      const weekMax = Math.max(...allMaxs);
+      const span = Math.max(1, weekMax - weekMin);
+
+      forecastHTML = forecastList
+        .map((f) => {
+          const day = new Date(f.date + "T12:00:00").toLocaleDateString("fr-FR", { weekday: "short" }).replace(/\.$/, "");
+          const fMin = Number(f.min ?? 0);
+          const fMax = Number(f.max ?? 0);
+          const leftPct = Math.max(0, Math.min(88, ((fMin - weekMin) / span) * 100));
+          const widthPct = Math.max(12, Math.min(100 - leftPct, ((fMax - fMin) / span) * 100));
+          const pp = Number(f.precip_prob ?? 0);
+          const title = f.condition ? `${day} — ${f.condition}${pp > 0 ? ` (${pp}% pluie)` : ""}` : day;
+          return `
+          <div class="forecast-day" title="${esc(title)}">
             <span class="forecast-weekday">${esc(day)}</span>
-            <span class="forecast-icon" aria-hidden="true">${iconSVG(f.icon || "cloud", 16)}</span>
-            <span class="forecast-temps mono">${Math.round(f.min)}° / ${Math.round(f.max)}°</span>
+            <span class="forecast-icon" aria-hidden="true">${weatherIconSVG(f.icon || "cloud", 20, false)}</span>
+            ${pp >= 20 ? `<span class="forecast-precip mono">${pp}%</span>` : `<span class="forecast-precip forecast-precip-empty" aria-hidden="true"></span>`}
+            <div class="forecast-range">
+              <span class="forecast-min mono">${Math.round(fMin)}°</span>
+              <span class="forecast-bar" aria-hidden="true"><span class="forecast-bar-fill" style="left:${leftPct.toFixed(1)}%;width:${widthPct.toFixed(1)}%"></span></span>
+              <span class="forecast-max mono">${Math.round(fMax)}°</span>
+            </div>
           </div>
         `;
-          })
-          .join("")
-      : "";
+        })
+        .join("");
+    }
+
+    const windText = `${Math.round(d.wind_kmh ?? 0)} km/h${d.wind_cardinal ? ` ${d.wind_cardinal}` : ""}`;
+    const precipProb = Number(d.precip_prob ?? 0);
 
     container.innerHTML = `
-      <div class="weather-widget">
+      <div class="weather-widget weather-theme-${esc(theme)}${bgStyle === "ambiance" ? " weather-ambient" : ""}" data-mood="${esc(mood || "cloudy")}" data-forecast-count="${forecastList.length}">
         ${(showIcon || showTemp || showLocation) ? `
         <div class="weather-hero">
-          ${showIcon ? `<div class="weather-icon" aria-hidden="true">${iconSVG(d.icon || "cloud-sun", 48)}</div>` : ""}
+          ${showIcon ? `<div class="weather-icon" aria-hidden="true">${weatherIconSVG(d.icon || "cloud-sun", 54, true)}</div>` : ""}
           ${(showTemp || showLocation) ? `
           <div class="weather-primary">
-            ${showTemp ? `<div class="weather-temp">${Math.round(d.temperature ?? 0)}<span class="weather-unit">${esc(sym)}</span></div>` : ""}
+            <div class="weather-temp-row">
+              ${showTemp ? `<div class="weather-temp">${Math.round(d.temperature ?? 0)}<span class="weather-unit">${esc(sym)}</span></div>` : ""}
+              ${hasMinMax ? `
+              <div class="weather-minmax mono" title="Températures min / max du jour">
+                <span class="weather-minmax-lo">↓${Math.round(d.today_min)}°</span>
+                <span class="weather-minmax-hi">↑${Math.round(d.today_max)}°</span>
+              </div>` : ""}
+            </div>
             ${showLocation ? `
             <div class="weather-location">
               ${showCity ? `<span class="weather-city">${esc(d.city || "Local")}</span>` : ""}
@@ -229,21 +416,30 @@ export const widgetRenderers = {
         </div>` : ""}
         ${showDetails ? `
           <div class="weather-meta">
-            <div class="weather-meta-item">
+            <div class="weather-meta-item" title="Température ressentie">
+              <span class="weather-meta-ico" aria-hidden="true">${weatherMiniIcon("thermometer")}</span>
               <span class="weather-meta-label">Ressenti</span>
               <strong class="mono">${Math.round(d.apparent ?? 0)}${esc(sym)}</strong>
             </div>
-            <div class="weather-meta-item">
-              <span class="weather-meta-label">Humidité</span>
+            <div class="weather-meta-item" title="Humidité${precipProb > 0 ? ` · Risque de pluie ${precipProb}%` : ""}">
+              <span class="weather-meta-ico" aria-hidden="true">${weatherMiniIcon("droplet")}</span>
+              <span class="weather-meta-label">Hum.</span>
               <strong class="mono">${d.humidity ?? 0}%</strong>
+              ${precipProb >= 20 ? `<span class="weather-rain-badge mono">${precipProb}%</span>` : ""}
             </div>
-            <div class="weather-meta-item">
+            <div class="weather-meta-item" title="Vent">
+              <span class="weather-meta-ico" aria-hidden="true">${weatherMiniIcon("wind")}</span>
               <span class="weather-meta-label">Vent</span>
-              <strong class="mono">${Math.round(d.wind_kmh ?? 0)} km/h</strong>
+              <strong class="mono">${esc(windText)}</strong>
             </div>
+            ${(showSun && d.sunrise && d.sunset) ? `
+            <div class="weather-meta-item weather-meta-sun" title="Lever et coucher du soleil">
+              <span class="weather-meta-ico" aria-hidden="true">${weatherMiniIcon("sunrise")}</span>
+              <strong class="mono">${esc(d.sunrise)}–${esc(d.sunset)}</strong>
+            </div>` : ""}
           </div>
         ` : ""}
-        ${forecastHTML ? `<div class="weather-forecast">${forecastHTML}</div>` : ""}
+        ${forecastHTML ? `<div class="weather-forecast" style="--forecast-cols:${forecastList.length}">${forecastHTML}</div>` : ""}
       </div>
     `;
   },

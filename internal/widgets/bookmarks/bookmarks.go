@@ -47,7 +47,7 @@ func (p *Provider) Metadata() widgets.WidgetMeta {
 			{Key: "columns", Label: "Colonnes par catégorie", Type: "select", Options: []string{"2", "3", "4", "5", "6", "auto"}, Default: "3"},
 			{Key: "display_mode", Label: "Affichage des applications", Type: "select", Options: []string{"icon_name_url", "icon_name", "icon_url", "icon_only"}, Default: "icon_name_url"},
 			{Key: "card_layout", Label: "Disposition icône / texte", Type: "select", Options: []string{"auto", "stacked", "horizontal"}, Default: "auto"},
-			{Key: "frameless", Label: "Style sans cadre (façon Homepage)", Type: "boolean", Default: true},
+			{Key: "frameless", Label: "Style sans cadre", Type: "boolean", Default: true},
 			{Key: "show_ping", Label: "Afficher la pastille de statut (ping)", Type: "boolean", Default: true},
 			{Key: "show_category_title", Label: "Afficher le titre des catégories", Type: "boolean", Default: true},
 		},

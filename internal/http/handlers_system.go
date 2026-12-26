@@ -81,6 +81,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		BgImageURL      *string `json:"bg_image_url"`
 		BgBlur          *int    `json:"bg_blur"`
 		BgDim           *int    `json:"bg_dim"`
+		BgEffect        *string `json:"bg_effect"`
+		BgAnimSpeed     *int    `json:"bg_anim_speed"`
+		CardHoverEffect *string `json:"card_hover_effect"`
 		GlassBlur       *int    `json:"glass_blur"`
 		InfobarEnabled  *bool   `json:"infobar_enabled"`
 		InfobarConfig   *string `json:"infobar_config"`
@@ -92,6 +95,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		CustomCSS       *string `json:"custom_css"`
 		CardRadius      *int    `json:"card_radius"`
 		CardOpacity     *int    `json:"card_opacity"`
+		IconBgOpacity   *int    `json:"icon_bg_opacity"`
 		ThemePreset           *string `json:"theme_preset"`
 		ReadonlyMode          *bool   `json:"readonly_mode"`
 		ForwardAuthEnabled    *bool   `json:"forward_auth_enabled"`
@@ -144,8 +148,23 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.BgMode != nil {
 		switch *body.BgMode {
-		case "orbs", "solid", "image":
+		case "orbs", "aurora", "mesh", "stars", "grid", "particles", "solid", "image":
 			_ = s.store.SetSetting("bg_mode", *body.BgMode)
+		}
+	}
+	if body.BgEffect != nil {
+		switch *body.BgEffect {
+		case "none", "vignette", "grain", "scanlines":
+			_ = s.store.SetSetting("bg_effect", *body.BgEffect)
+		}
+	}
+	if body.BgAnimSpeed != nil && *body.BgAnimSpeed >= 20 && *body.BgAnimSpeed <= 200 {
+		_ = s.store.SetSetting("bg_anim_speed", strconv.Itoa(*body.BgAnimSpeed))
+	}
+	if body.CardHoverEffect != nil {
+		switch *body.CardHoverEffect {
+		case "lift", "glow", "border", "none":
+			_ = s.store.SetSetting("card_hover_effect", *body.CardHoverEffect)
 		}
 	}
 	if body.BgImageURL != nil {
@@ -197,6 +216,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.CardOpacity != nil && *body.CardOpacity >= 0 && *body.CardOpacity <= 100 {
 		_ = s.store.SetSetting("card_opacity", strconv.Itoa(*body.CardOpacity))
+	}
+	if body.IconBgOpacity != nil && *body.IconBgOpacity >= 0 && *body.IconBgOpacity <= 100 {
+		_ = s.store.SetSetting("icon_bg_opacity", strconv.Itoa(*body.IconBgOpacity))
 	}
 	if body.ThemePreset != nil {
 		switch *body.ThemePreset {
@@ -265,7 +287,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	if body.AlertsChatID != nil {
 		_ = s.store.SetSetting("alerts_chat_id", strings.TrimSpace(*body.AlertsChatID))
 	}
-	if body.LayoutMode != nil && (*body.LayoutMode == "canvas" || *body.LayoutMode == "bento" || *body.LayoutMode == "classic") {
+	if body.LayoutMode != nil && (*body.LayoutMode == "canvas" || *body.LayoutMode == "bento") {
 		_ = s.store.SetSetting("layout_mode", *body.LayoutMode)
 	}
 	if body.BentoSizes != nil {
@@ -549,7 +571,8 @@ func (s *Server) handleImportConfig(w http.ResponseWriter, r *http.Request) {
 		"bg_mode": true, "bg_image_url": true, "bg_blur": true, "bg_dim": true, "glass_blur": true,
 		"infobar_enabled": true, "infobar_config": true,
 		"search_engine": true, "search_custom_url": true, "search_prefixes": true,
-		"custom_css": true, "card_radius": true, "card_opacity": true, "theme_preset": true, "readonly_mode": true,
+		"custom_css": true, "card_radius": true, "card_opacity": true, "icon_bg_opacity": true, "theme_preset": true, "readonly_mode": true,
+		"bg_effect": true, "bg_anim_speed": true, "card_hover_effect": true,
 		"layout_mode": true, "bento_sizes": true, "canvas_layout": true,
 	}
 	for k, v := range in.Settings {
