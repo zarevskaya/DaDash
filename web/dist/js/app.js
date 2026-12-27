@@ -762,7 +762,7 @@ function applyUnifiedSearch(rawInput) {
       ? `<div class="search-res-list">
           ${otherTabMatches.slice(0, 5).map((b) => `
             <a class="search-res-item" href="${escHTML(b.url)}" target="_blank" rel="noopener noreferrer" data-other-tab="${escHTML(b.tab_id)}">
-              <span><strong>${escHTML(b.name)}</strong> <span class="muted">· ${escHTML(b.category_name)}</span></span>
+              <span><strong>${escHTML(b.name)}</strong> <span class="muted">· ${escHTML(b.category_name === "__free__" ? "Libre" : b.category_name)}</span></span>
               <span class="search-pill">${escHTML(b.tab_name)}</span>
             </a>
           `).join("")}
@@ -1252,7 +1252,7 @@ function getCategoryContentRows(appEntries) {
 function computeCategoryMinHeight(appEntries, outerRowH = 78, outerGap = 12, _innerRowH = 68, innerGap = 8, chromePx = 38) {
   const maxRow = getCategoryContentRows(appEntries);
   // Chrome catégorie : onglet (24-38px) + padding panel (12px) + bordures (2px) (14px si titre masqué hors édition)
-  const minUsableRowH = Math.min(68, Math.max(56, Math.floor(outerRowH * 0.72)));
+  const minUsableRowH = maxRow === 1 ? 56 : Math.min(68, Math.max(56, Math.floor(outerRowH * 0.72)));
   let h = maxRow;
   while (h < 24) {
     const totalTileH = h * outerRowH + Math.max(0, h - 1) * outerGap;
@@ -1641,6 +1641,7 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
     );
     const maxDragY = maxExistingRow + 4;
     const maxScrollYAtStart = Math.max(0, document.documentElement.scrollHeight - window.innerHeight) + Math.round(stepY * 3);
+    const prevContainerMinH = containerEl.style.minHeight;
     let target = { ...orig };
     let lastPushed = null;
     let moved = false;
@@ -1650,6 +1651,15 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
     let outerTarget = null;
     let lastClientX = startX;
     let lastClientY = startY;
+
+    const snapWithHysteresis = (rawFloat, currentVal, minVal, maxVal, deadzone = 0.18) => {
+      const clamped = Math.max(minVal, Math.min(maxVal, rawFloat));
+      const candidate = Math.round(clamped);
+      if (candidate === currentVal) return currentVal;
+      if (candidate > currentVal && clamped < currentVal + 0.5 + deadzone) return currentVal;
+      if (candidate < currentVal && clamped > currentVal - 0.5 - deadzone) return currentVal;
+      return candidate;
+    };
 
     const ghost = document.createElement("div");
     ghost.className = "canvas-drop-ghost";
@@ -1677,6 +1687,9 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       if (!moved && Math.hypot(dx, dy) < 5) return;
       if (!moved) {
         moved = true;
+        // Figer la hauteur minimale du conteneur pendant le drag pour éviter toute boucle scrollY <-> hauteur de grille
+        const curH = containerEl.getBoundingClientRect().height;
+        if (curH > 0) containerEl.style.minHeight = `${Math.ceil(curH)}px`;
         if (appDrag) {
           dragClone = tile.cloneNode(true);
           dragClone.classList.add("canvas-drag-clone");
@@ -1750,8 +1763,8 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
         ghost.style.display = "";
       }
 
-      const nx = Math.max(1, Math.min(cols + 1 - orig.w, Math.round(orig.x + dx / stepX)));
-      const ny = Math.max(1, Math.min(maxDragY, Math.round(orig.y + dy / stepY)));
+      const nx = snapWithHysteresis(orig.x + dx / stepX, target.x, 1, cols + 1 - orig.w);
+      const ny = snapWithHysteresis(orig.y + dy / stepY, target.y, 1, maxDragY);
       if (nx !== target.x || ny !== target.y) {
         target = { x: nx, y: ny, w: orig.w, h: orig.h };
         applyCanvasTileRect(ghost, target, cols);
@@ -1785,6 +1798,7 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       }
       tile.classList.remove("canvas-drag-origin", "canvas-dragging");
       tile.style.transform = "";
+      containerEl.style.minHeight = prevContainerMinH;
       ghost.remove();
 
       if (destCatGrid) {
@@ -1964,24 +1978,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         bmPayloads.forEach(({ p }) => {
           (p?.data?.categories || []).forEach((c) => allCategories.push(c));
         });
-        if (allCategories.length === 0) {
-          const fresh = await api.widgetData(targetBM.id).catch(() => null);
-          (fresh?.data?.categories || []).forEach((c) => allCategories.push(c));
-        }
-        if (allCategories.length === 0) {
-          const createdCat = await api.createCategory({ widget_id: targetBM.id, name: "Applications" });
-          if (createdCat?.id) {
-            allCategories.push({ id: createdCat.id, name: createdCat.name || "Applications", items: [] });
-          } else {
-            const fresh2 = await api.widgetData(targetBM.id).catch(() => null);
-            (fresh2?.data?.categories || []).forEach((c) => allCategories.push(c));
-          }
-        }
-        if (allCategories.length === 0) {
-          openCategoryModal(targetBM.id);
-          return;
-        }
-        openBookmarkModal(targetBM.id, allCategories, { category_id: allCategories[0].id });
+        openBookmarkModal(targetBM.id, allCategories, { category_id: "" });
       } catch (err) {
         toast(err.message || "Impossible d'ajouter une application");
       }
@@ -2029,13 +2026,29 @@ async function renderCanvasGrid(grid, visibleWidgets) {
   }
 
   // Construire la liste des tuiles de niveau supérieur :
-  // widgets (w:<id>) + catégories avec onglet (c:<catId>) + icônes libres hors catégorie (b:<bmId> avec free: true)
+  // widgets (w:<id>) + catégories avec onglet (c:<catId>) + icônes libres indépendantes (category_id NULL ou free: true)
   const items = [];
   otherWidgets.forEach((w) => {
     items.push({ key: `w:${w.id}`, kind: "widget", widget: w, def: defaultCanvasSizeForWidget(w) });
   });
+  const allTabCategories = [];
+  bmPayloads.forEach(({ p }) => {
+    (p?.data?.categories || []).forEach((c) => allTabCategories.push(c));
+  });
   bmPayloads.forEach(({ w, p }) => {
     const categories = p?.data?.categories || [];
+    const freeItems = (p?.data?.free_items || []).filter((item) => !String(item.url || "").startsWith("spacer://"));
+    freeItems.forEach((bm) => {
+      items.push({
+        key: `b:${bm.id}`,
+        kind: "free_app",
+        widget: w,
+        categories: allTabCategories,
+        category: null,
+        bookmark: bm,
+        def: { w: 1, h: 1 },
+      });
+    });
     categories.forEach((cat) => {
       const allCatApps = (cat.items || []).filter((item) => !String(item.url || "").startsWith("spacer://"));
       const insideApps = [];
@@ -2045,7 +2058,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
             key: `b:${bm.id}`,
             kind: "free_app",
             widget: w,
-            categories,
+            categories: allTabCategories,
             category: cat,
             bookmark: bm,
             def: { w: 1, h: 1 },
@@ -2434,9 +2447,31 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       });
       actions.querySelector("[data-cat-del]").addEventListener("click", async (e) => {
         e.stopPropagation();
-        if (!confirm(`Supprimer la catégorie "${cat.name}" et ses liens ?`)) return;
-        await api.deleteCategory(cat.id);
-        renderGrid();
+        const insideCount = it.appItems.length;
+        const msg = insideCount > 0
+          ? `Supprimer le cadre de catégorie "${cat.name}" ? Les ${insideCount} application(s) à l'intérieur resteront sur le dashboard en accès libre.`
+          : `Supprimer la catégorie vide "${cat.name}" ?`;
+        if (!confirm(msg)) return;
+        try {
+          // Conserver la position visuelle approximative des apps libérées sur le canvas
+          it.appItems.forEach((bm) => {
+            const innerR = layout[`b:${bm.id}`];
+            layout[`b:${bm.id}`] = {
+              x: Math.max(1, Math.min(12, (it.rect?.x || 1) + ((innerR?.x || 1) - 1))),
+              y: Math.max(1, (it.rect?.y || 1) + ((innerR?.y || 1) - 1)),
+              w: innerR?.w || 1,
+              h: innerR?.h || 1,
+              free: true,
+            };
+          });
+          delete layout[it.key];
+          delete layout[`cd:${cat.id}`];
+          await saveCanvasLayout(layout);
+          await api.deleteCategory(cat.id);
+          renderGrid();
+        } catch (err) {
+          toast(err.message || "Erreur lors de la suppression");
+        }
       });
       tabRow.appendChild(actions);
     }
@@ -2500,11 +2535,11 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       dirty = true;
     });
 
-    // Appliquer une hauteur interne qui épouse exactement la hauteur de la catégorie (sans jamais écraser ni couper l'icône du bas)
+    // Appliquer une hauteur interne identique en édition et en affichage normal (100% WYSIWYG)
     const getCatChrome = () => {
-      if (!state.editMode && getEffectiveCategoryDisplay(cat.id, it.widget, layout).hide_title) return 14;
+      if (getEffectiveCategoryDisplay(cat.id, it.widget, layout).hide_title) return 14;
       const measuredTab = tabRow.getBoundingClientRect().height;
-      const tabH = measuredTab > 0 ? Math.ceil(measuredTab) : (state.editMode ? 38 : 25);
+      const tabH = measuredTab > 0 ? Math.ceil(measuredTab) : 24;
       return tabH + 15; // 12px padding (6+6) + 2px bordure + 1px marge de sécurité
     };
     const getCatMinH = () => computeCategoryMinHeight(appEntries, liveSquareSize, 12, liveSquareSize, 8, getCatChrome());
@@ -2580,11 +2615,23 @@ async function renderCanvasGrid(grid, visibleWidgets) {
             getOuterItems: () => items,
             onDropInCategory: makeDropInCategoryHandler(item, ae.key),
             onDropOnOuter: async ({ rect }) => {
-              layout[ae.key] = { ...rect, free: true };
-              pushDownOverlappingOuterItems(ae.key, rect, items, layout);
-              await saveCanvasLayout(layout);
-              toast(`"${item.name}" placé hors catégorie`);
-              renderGrid();
+              try {
+                await api.updateBookmark(item.id, {
+                  widget_id: it.widget.id,
+                  category_id: "",
+                  name: item.name,
+                  url: item.url,
+                  icon_override: item.icon_override || "",
+                  ping_enabled: !!item.ping_enabled,
+                });
+                layout[ae.key] = { ...rect, free: true };
+                pushDownOverlappingOuterItems(ae.key, rect, items, layout);
+                await saveCanvasLayout(layout);
+                toast(`"${item.name}" détaché en icône libre`);
+                renderGrid();
+              } catch (err) {
+                toast(err.message || "Impossible de sortir l'application");
+              }
             },
           },
         }
@@ -2869,7 +2916,7 @@ async function renderBentoGrid(grid, visibleWidgets) {
 
       sec.innerHTML = `
         <div class="bento-section-head">
-          <span class="bento-section-title">${escHTML(cat.name)}</span>
+          <span class="bento-section-title">${escHTML(cat.name === "__free__" ? "Hors catégorie" : cat.name)}</span>
           <div class="bento-section-actions">
             <button type="button" class="btn btn-ghost btn-sm cat-health-btn" data-b-health title="Vérifier le statut des services de ${escHTML(cat.name)}">${iconSVG("activity", 13)} Vérifier le statut</button>
             ${state.editMode ? `
@@ -3102,11 +3149,6 @@ function renderGrid() {
   const visibleWidgets = isTabsEnabled()
     ? state.widgets.filter((w) => (w.tab_id || "tab-default") === state.activeTabId)
     : state.widgets;
-
-  if (state.settings.layout_mode === "bento") {
-    renderBentoGrid(grid, visibleWidgets);
-    return;
-  }
 
   renderCanvasGrid(grid, visibleWidgets);
   return;
@@ -3555,7 +3597,7 @@ function openAddWidgetModal() {
       const iconHTML = meta._isIntegration && meta.icon_url
         ? `<img src="${meta.icon_url}" alt="" style="width:20px;height:20px;object-fit:contain;" onerror="this.style.display='none'" />`
         : iconSVG(meta.icon, 19);
-      const badgeText = meta._isIntegration ? "Intégration" : `${meta.default_col_span || 4} col`;
+      const badgeText = meta._isIntegration ? "Intégration" : (categoryOf(meta) === "infra" ? "Infra" : (categoryOf(meta) === "media" ? "Média" : "Utilitaire"));
       btn.innerHTML = `
         <div class="wg-card-top">
           <div class="wg-icon">${iconHTML}</div>
@@ -3648,22 +3690,14 @@ function openEditWidgetModal(widget) {
       <label>Titre du widget</label>
       <input class="input" name="title" value="${escHTML(widget.title)}" required />
     </div>
-    <div class="form-row">
-      <div class="field" style="flex:1;">
-        <label>Largeur (sur 12 colonnes)</label>
-        <select class="select" name="col_span">
-          ${Array.from({ length: 13 - minColsForWidget(widget) }, (_, i) => i + minColsForWidget(widget)).map((n) => `<option value="${n}" ${Number(widget.col_span) === n ? "selected" : ""}>${n} colonne${n > 1 ? "s" : ""}</option>`).join("")}
-        </select>
-      </div>
-      <div class="field" style="flex:1;">
-        <label>Rafraîchissement auto</label>
-        <select class="select" name="refresh_interval_sec">
-          <option value="0" ${curRefresh === 0 ? "selected" : ""}>Manuel uniquement</option>
-          <option value="30" ${curRefresh === 30 ? "selected" : ""}>Toutes les 30 s</option>
-          <option value="60" ${curRefresh === 60 ? "selected" : ""}>Toutes les 60 s</option>
-          <option value="300" ${curRefresh === 300 ? "selected" : ""}>Toutes les 5 min</option>
-        </select>
-      </div>
+    <div class="field">
+      <label>Rafraîchissement auto</label>
+      <select class="select" name="refresh_interval_sec">
+        <option value="0" ${curRefresh === 0 ? "selected" : ""}>Manuel uniquement</option>
+        <option value="30" ${curRefresh === 30 ? "selected" : ""}>Toutes les 30 s</option>
+        <option value="60" ${curRefresh === 60 ? "selected" : ""}>Toutes les 60 s</option>
+        <option value="300" ${curRefresh === 300 ? "selected" : ""}>Toutes les 5 min</option>
+      </select>
     </div>
     ${isTabsEnabled() && state.tabs.length > 0 ? `
       <div class="field">
@@ -4182,7 +4216,7 @@ function openEditWidgetModal(widget) {
     await api.updateWidget(widget.id, {
       tab_id: fd.get("tab_id") || widget.tab_id || "tab-default",
       title: fd.get("title"),
-      col_span: Number(fd.get("col_span")),
+      col_span: Number(widget.col_span || 4),
       integration_id: fd.get("integration_id") || null,
       config,
     });
@@ -4563,12 +4597,7 @@ function openBookmarkModal(widgetId, categories, existing = {}) {
   const form = document.createElement("form");
   form.className = "form-stack";
   form.innerHTML = `
-    <div class="field">
-      <label>Catégorie</label>
-      <select class="select" name="category_id">
-        ${categories.map((c) => `<option value="${c.id}" ${c.id === existing.category_id ? "selected" : ""}>${escHTML(c.name)}</option>`).join("")}
-      </select>
-    </div>
+    <input type="hidden" name="category_id" value="${escHTML(existing.category_id || "")}" />
     <div class="field">
       <label>Nom de l'application</label>
       <input class="input" name="name" value="${escHTML(existing.name || "")}" placeholder="Ex: Immich, Komga, Proxmox VE" required />
@@ -4641,8 +4670,10 @@ function openBookmarkModal(widgetId, categories, existing = {}) {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(form);
+    const catId = fd.get("category_id") || "";
     const payload = {
-      category_id: fd.get("category_id"),
+      widget_id: widgetId,
+      category_id: catId,
       name: fd.get("name"),
       url: fd.get("url"),
       icon_override: fd.get("icon_override"),
@@ -4651,6 +4682,11 @@ function openBookmarkModal(widgetId, categories, existing = {}) {
     try {
       if (isEdit) {
         await api.updateBookmark(existing.id, payload);
+        const lmap = getCanvasLayout();
+        if (lmap[`b:${existing.id}`]) {
+          lmap[`b:${existing.id}`] = { ...lmap[`b:${existing.id}`], free: !catId };
+          await saveCanvasLayout(lmap);
+        }
       } else {
         await api.createBookmark(payload);
       }
@@ -4720,13 +4756,6 @@ function openSettingsModal() {
           <label>Sous-titre</label>
           <input class="input" name="subtitle" value="${escHTML(state.settings.subtitle || "")}" />
         </div>
-      </div>
-      <div class="field">
-        <label>Mode de mise en page</label>
-        <select class="select" name="layout_mode">
-          <option value="canvas" ${(state.settings.layout_mode || "canvas") !== "bento" ? "selected" : ""}>Grille libre 2D unifiée (recommandé)</option>
-          <option value="bento" ${state.settings.layout_mode === "bento" ? "selected" : ""}>Bento fluide (S / M / L / XL)</option>
-        </select>
       </div>
       <div class="field">
         <label>Mode d'affichage</label>
@@ -5520,6 +5549,7 @@ function openSettingsModal() {
           live.add(`cd:${c.id}`);
           (c.items || []).forEach((i) => live.add(`b:${i.id}`));
         }
+        (payload?.data?.free_items || []).forEach((i) => live.add(`b:${i.id}`));
       }
       const prunable = new Set(["w", "c", "cd", "b"]);
       const orphans = Object.keys(layoutMap).filter((k) => prunable.has(k.split(":")[0]) && !live.has(k));
@@ -5634,7 +5664,7 @@ function openSettingsModal() {
         alerts_token: fd.get("alerts_token") || "",
         alerts_chat_id: fd.get("alerts_chat_id") || "",
         theme_preset: fd.get("theme_preset") || "default",
-        layout_mode: fd.get("layout_mode") || "canvas",
+        layout_mode: "canvas",
         card_radius: Number(fd.get("card_radius") ?? 18),
         card_opacity: Math.max(0, Math.min(100, 100 - Number(fd.get("card_transparency") ?? 10))),
         icon_bg_opacity: Math.max(0, Math.min(100, 100 - Number(fd.get("icon_bg_transparency") ?? 50))),

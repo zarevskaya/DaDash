@@ -104,7 +104,59 @@ func (s *Store) migrate() error {
 		_, _ = s.DB.Exec(`INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('perf_blur_v1', 'true', CURRENT_TIMESTAMP)`)
 	}
 
+	// Migration unique : bookmarks indépendants (widget_id direct + category_id nullable ON DELETE SET NULL)
+	var bmIndep string
+	_ = s.DB.QueryRow(`SELECT value FROM settings WHERE key = 'bookmarks_independent_v1'`).Scan(&bmIndep)
+	if bmIndep != "true" {
+		if err := s.migrateIndependentBookmarks(); err != nil {
+			return fmt.Errorf("migrate independent bookmarks: %w", err)
+		}
+	}
+
 	return nil
+}
+
+func (s *Store) migrateIndependentBookmarks() error {
+	_, _ = s.DB.Exec(`PRAGMA foreign_keys = OFF`)
+	defer func() { _, _ = s.DB.Exec(`PRAGMA foreign_keys = ON`) }()
+
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	stmts := []string{
+		`CREATE TABLE IF NOT EXISTS bookmarks_new (
+			id TEXT PRIMARY KEY,
+			widget_id TEXT NOT NULL DEFAULT '' REFERENCES widgets(id) ON DELETE CASCADE,
+			category_id TEXT REFERENCES bookmark_categories(id) ON DELETE SET NULL,
+			name TEXT NOT NULL,
+			url TEXT NOT NULL,
+			icon_override TEXT NOT NULL DEFAULT '',
+			ping_enabled INTEGER NOT NULL DEFAULT 0,
+			position INTEGER NOT NULL DEFAULT 0
+		)`,
+		`INSERT INTO bookmarks_new (id, widget_id, category_id, name, url, icon_override, ping_enabled, position)
+		 SELECT b.id,
+		        COALESCE(c.widget_id, ''),
+		        CASE WHEN c.name = '__free__' THEN NULL ELSE b.category_id END,
+		        b.name, b.url, b.icon_override, b.ping_enabled, b.position
+		 FROM bookmarks b
+		 LEFT JOIN bookmark_categories c ON c.id = b.category_id`,
+		`DROP TABLE bookmarks`,
+		`ALTER TABLE bookmarks_new RENAME TO bookmarks`,
+		`CREATE INDEX IF NOT EXISTS idx_bookmarks_category ON bookmarks(category_id, position)`,
+		`CREATE INDEX IF NOT EXISTS idx_bookmarks_widget ON bookmarks(widget_id, position)`,
+		`DELETE FROM bookmark_categories WHERE name = '__free__'`,
+		`INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('bookmarks_independent_v1', 'true', CURRENT_TIMESTAMP)`,
+	}
+	for _, q := range stmts {
+		if _, err := tx.Exec(q); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // seedDefaultDashboard crée une disposition initiale soignée si aucun widget n'existe encore.
@@ -160,13 +212,13 @@ func (s *Store) seedDefaultDashboard() error {
 	}
 
 	_, err = tx.Exec(`
-		INSERT INTO bookmarks (id, category_id, name, url, icon_override, ping_enabled, position) VALUES
-		('bm-proxmox', 'cat-infra', 'Proxmox VE', 'https://proxmox.local:8006', '', 0, 0),
-		('bm-portainer', 'cat-infra', 'Portainer', 'https://portainer.local:9443', '', 0, 1),
-		('bm-adguard', 'cat-infra', 'AdGuard Home', 'http://adguard.local', '', 0, 2),
-		('bm-immich', 'cat-media', 'Immich', 'http://immich.local:2283', '', 0, 0),
-		('bm-komga', 'cat-media', 'Komga', 'http://komga.local:25600', '', 0, 1),
-		('bm-jellyfin', 'cat-media', 'Jellyfin', 'http://jellyfin.local:8096', '', 0, 2)
+		INSERT INTO bookmarks (id, widget_id, category_id, name, url, icon_override, ping_enabled, position) VALUES
+		('bm-proxmox', 'w-bookmarks-default', 'cat-infra', 'Proxmox VE', 'https://proxmox.local:8006', '', 0, 0),
+		('bm-portainer', 'w-bookmarks-default', 'cat-infra', 'Portainer', 'https://portainer.local:9443', '', 0, 1),
+		('bm-adguard', 'w-bookmarks-default', 'cat-infra', 'AdGuard Home', 'http://adguard.local', '', 0, 2),
+		('bm-immich', 'w-bookmarks-default', 'cat-media', 'Immich', 'http://immich.local:2283', '', 0, 0),
+		('bm-komga', 'w-bookmarks-default', 'cat-media', 'Komga', 'http://komga.local:25600', '', 0, 1),
+		('bm-jellyfin', 'w-bookmarks-default', 'cat-media', 'Jellyfin', 'http://jellyfin.local:8096', '', 0, 2)
 	`)
 	if err != nil {
 		return err

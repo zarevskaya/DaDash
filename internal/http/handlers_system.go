@@ -392,6 +392,7 @@ type exportCategory struct {
 
 type exportBookmark struct {
 	ID           string `json:"id"`
+	WidgetID     string `json:"widget_id,omitempty"`
 	CategoryID   string `json:"category_id"`
 	Name         string `json:"name"`
 	URL          string `json:"url"`
@@ -493,13 +494,13 @@ func (s *Server) handleExportConfig(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	bRows, err := s.store.DB.Query(`SELECT id, category_id, name, url, icon_override, ping_enabled, position FROM bookmarks ORDER BY position ASC`)
+	bRows, err := s.store.DB.Query(`SELECT id, COALESCE(widget_id, ''), COALESCE(category_id, ''), name, url, icon_override, ping_enabled, position FROM bookmarks ORDER BY position ASC`)
 	if err == nil {
 		defer bRows.Close()
 		for bRows.Next() {
 			var eb exportBookmark
 			var p int
-			if err := bRows.Scan(&eb.ID, &eb.CategoryID, &eb.Name, &eb.URL, &eb.IconOverride, &p, &eb.Position); err == nil {
+			if err := bRows.Scan(&eb.ID, &eb.WidgetID, &eb.CategoryID, &eb.Name, &eb.URL, &eb.IconOverride, &p, &eb.Position); err == nil {
 				eb.PingEnabled = p == 1
 				out.Bookmarks = append(out.Bookmarks, eb)
 			}
@@ -687,7 +688,9 @@ func (s *Server) handleImportConfig(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	catWidgetMap := make(map[string]string, len(in.Categories))
 	for _, ec := range in.Categories {
+		catWidgetMap[ec.ID] = ec.WidgetID
 		_, err := tx.Exec(`INSERT INTO bookmark_categories (id, widget_id, name, position) VALUES (?, ?, ?, ?)`,
 			ec.ID, ec.WidgetID, ec.Name, ec.Position)
 		if err != nil {
@@ -701,8 +704,16 @@ func (s *Server) handleImportConfig(w http.ResponseWriter, r *http.Request) {
 		if eb.PingEnabled {
 			p = 1
 		}
-		_, err := tx.Exec(`INSERT INTO bookmarks (id, category_id, name, url, icon_override, ping_enabled, position) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			eb.ID, eb.CategoryID, eb.Name, eb.URL, eb.IconOverride, p, eb.Position)
+		wID := eb.WidgetID
+		if wID == "" {
+			wID = catWidgetMap[eb.CategoryID]
+		}
+		var catVal any
+		if eb.CategoryID != "" {
+			catVal = eb.CategoryID
+		}
+		_, err := tx.Exec(`INSERT INTO bookmarks (id, widget_id, category_id, name, url, icon_override, ping_enabled, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			eb.ID, wID, catVal, eb.Name, eb.URL, eb.IconOverride, p, eb.Position)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "erreur import favori")
 			return

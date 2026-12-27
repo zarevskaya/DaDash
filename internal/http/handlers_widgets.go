@@ -303,12 +303,24 @@ func (s *Server) handleDuplicateWidget(w http.ResponseWriter, r *http.Request) {
 						var bn, bu, bi string
 						var bp, bpos int
 						if err := bmRows.Scan(&bn, &bu, &bi, &bp, &bpos); err == nil {
-							_, _ = s.store.DB.Exec(`INSERT INTO bookmarks (id, category_id, name, url, icon_override, ping_enabled, position) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-								crypto.NewID(), cp.newID, bn, bu, bi, bp, bpos)
+							_, _ = s.store.DB.Exec(`INSERT INTO bookmarks (id, widget_id, category_id, name, url, icon_override, ping_enabled, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+								crypto.NewID(), newID, cp.newID, bn, bu, bi, bp, bpos)
 						}
 					}
 					bmRows.Close()
 				}
+			}
+			freeRows, err := s.store.DB.Query(`SELECT name, url, icon_override, ping_enabled, position FROM bookmarks WHERE widget_id = ? AND category_id IS NULL ORDER BY position ASC`, srcID)
+			if err == nil {
+				for freeRows.Next() {
+					var bn, bu, bi string
+					var bp, bpos int
+					if err := freeRows.Scan(&bn, &bu, &bi, &bp, &bpos); err == nil {
+						_, _ = s.store.DB.Exec(`INSERT INTO bookmarks (id, widget_id, category_id, name, url, icon_override, ping_enabled, position) VALUES (?, ?, NULL, ?, ?, ?, ?, ?)`,
+							crypto.NewID(), newID, bn, bu, bi, bp, bpos)
+					}
+				}
+				freeRows.Close()
 			}
 		}
 	}
@@ -644,6 +656,10 @@ func (s *Server) handleUpdateCategory(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeleteCategory(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
+	if r.URL.Query().Get("delete_items") == "true" {
+		_, _ = s.store.DB.Exec(`DELETE FROM bookmarks WHERE category_id = ?`, id)
+	}
+	// Par défaut : ON DELETE SET NULL conserve toutes les apps sur le canvas en accès libre
 	_, err := s.store.DB.Exec(`DELETE FROM bookmark_categories WHERE id = ?`, id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "erreur suppression catégorie")
@@ -678,27 +694,44 @@ func (s *Server) handleReorderCategories(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleCreateBookmark(w http.ResponseWriter, r *http.Request) {
 	var body struct {
+		WidgetID     string `json:"widget_id"`
 		CategoryID   string `json:"category_id"`
 		Name         string `json:"name"`
 		URL          string `json:"url"`
 		IconOverride string `json:"icon_override"`
 		PingEnabled  bool   `json:"ping_enabled"`
 	}
-	if err := decodeJSON(r, &body); err != nil || body.CategoryID == "" || strings.TrimSpace(body.Name) == "" || (!isValidHTTPURL(body.URL) && !strings.HasPrefix(body.URL, "spacer://")) {
-		writeError(w, http.StatusBadRequest, "category_id, nom et URL HTTP(S) valides requis")
+	if err := decodeJSON(r, &body); err != nil || strings.TrimSpace(body.Name) == "" || (!isValidHTTPURL(body.URL) && !strings.HasPrefix(body.URL, "spacer://")) {
+		writeError(w, http.StatusBadRequest, "nom et URL HTTP(S) valides requis")
+		return
+	}
+	widgetID := strings.TrimSpace(body.WidgetID)
+	catID := strings.TrimSpace(body.CategoryID)
+	if widgetID == "" && catID != "" {
+		_ = s.store.DB.QueryRow(`SELECT widget_id FROM bookmark_categories WHERE id = ?`, catID).Scan(&widgetID)
+	}
+	if widgetID == "" {
+		writeError(w, http.StatusBadRequest, "widget_id ou category_id requis")
 		return
 	}
 	var maxPos int
-	_ = s.store.DB.QueryRow(`SELECT COALESCE(MAX(position), -1) FROM bookmarks WHERE category_id = ?`, body.CategoryID).Scan(&maxPos)
+	var catVal any
+	if catID != "" {
+		catVal = catID
+		_ = s.store.DB.QueryRow(`SELECT COALESCE(MAX(position), -1) FROM bookmarks WHERE category_id = ?`, catID).Scan(&maxPos)
+	} else {
+		catVal = nil
+		_ = s.store.DB.QueryRow(`SELECT COALESCE(MAX(position), -1) FROM bookmarks WHERE widget_id = ? AND category_id IS NULL`, widgetID).Scan(&maxPos)
+	}
 	id := crypto.NewID()
 	pingInt := 0
 	if body.PingEnabled {
 		pingInt = 1
 	}
 	_, err := s.store.DB.Exec(`
-		INSERT INTO bookmarks (id, category_id, name, url, icon_override, ping_enabled, position)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`, id, body.CategoryID, strings.TrimSpace(body.Name), strings.TrimSpace(body.URL), strings.TrimSpace(body.IconOverride), pingInt, maxPos+1)
+		INSERT INTO bookmarks (id, widget_id, category_id, name, url, icon_override, ping_enabled, position)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`, id, widgetID, catVal, strings.TrimSpace(body.Name), strings.TrimSpace(body.URL), strings.TrimSpace(body.IconOverride), pingInt, maxPos+1)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "erreur création favori")
 		return
@@ -712,6 +745,7 @@ func (s *Server) handleCreateBookmark(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUpdateBookmark(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	var body struct {
+		WidgetID     string `json:"widget_id"`
 		CategoryID   string `json:"category_id"`
 		Name         string `json:"name"`
 		URL          string `json:"url"`
@@ -722,14 +756,33 @@ func (s *Server) handleUpdateBookmark(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "nom et URL HTTP(S) valides requis")
 		return
 	}
+	catID := strings.TrimSpace(body.CategoryID)
+	widgetID := strings.TrimSpace(body.WidgetID)
+	var catVal any
+	if catID != "" {
+		catVal = catID
+		if widgetID == "" {
+			_ = s.store.DB.QueryRow(`SELECT widget_id FROM bookmark_categories WHERE id = ?`, catID).Scan(&widgetID)
+		}
+	} else {
+		catVal = nil
+	}
 	pingInt := 0
 	if body.PingEnabled {
 		pingInt = 1
 	}
-	_, err := s.store.DB.Exec(`
-		UPDATE bookmarks SET category_id = ?, name = ?, url = ?, icon_override = ?, ping_enabled = ?
-		WHERE id = ?
-	`, body.CategoryID, strings.TrimSpace(body.Name), strings.TrimSpace(body.URL), strings.TrimSpace(body.IconOverride), pingInt, id)
+	var err error
+	if widgetID != "" {
+		_, err = s.store.DB.Exec(`
+			UPDATE bookmarks SET widget_id = ?, category_id = ?, name = ?, url = ?, icon_override = ?, ping_enabled = ?
+			WHERE id = ?
+		`, widgetID, catVal, strings.TrimSpace(body.Name), strings.TrimSpace(body.URL), strings.TrimSpace(body.IconOverride), pingInt, id)
+	} else {
+		_, err = s.store.DB.Exec(`
+			UPDATE bookmarks SET category_id = ?, name = ?, url = ?, icon_override = ?, ping_enabled = ?
+			WHERE id = ?
+		`, catVal, strings.TrimSpace(body.Name), strings.TrimSpace(body.URL), strings.TrimSpace(body.IconOverride), pingInt, id)
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "erreur mise à jour favori")
 		return
@@ -811,12 +864,12 @@ func (s *Server) handleTestAlert(w http.ResponseWriter, _ *http.Request) {
 // handleListAllBookmarks retourne tous les favoris de tous les onglets (pour la recherche globale Ctrl+K).
 func (s *Server) handleListAllBookmarks(w http.ResponseWriter, _ *http.Request) {
 	rows, err := s.store.DB.Query(`
-		SELECT b.id, b.name, b.url, b.icon_override, c.name, w.tab_id, COALESCE(t.name, 'Accueil')
+		SELECT b.id, b.name, b.url, b.icon_override, COALESCE(c.name, 'Libre'), w.tab_id, COALESCE(t.name, 'Accueil')
 		FROM bookmarks b
-		INNER JOIN bookmark_categories c ON c.id = b.category_id
-		INNER JOIN widgets w ON w.id = c.widget_id
+		LEFT JOIN bookmark_categories c ON c.id = b.category_id
+		INNER JOIN widgets w ON w.id = COALESCE(NULLIF(b.widget_id, ''), c.widget_id)
 		LEFT JOIN tabs t ON t.id = w.tab_id
-		ORDER BY c.position ASC, b.position ASC
+		ORDER BY COALESCE(c.position, 9999) ASC, b.position ASC
 	`)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "erreur lecture favoris")

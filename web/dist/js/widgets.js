@@ -900,7 +900,7 @@ export const widgetRenderers = {
       section.dataset.catId = cat.id;
       section.innerHTML = `
         <div class="bm-category-head ${ctx.editMode ? "draggable-cat" : ""} ${!showCatTitle && !ctx.editMode ? "hidden" : ""}" ${ctx.editMode ? 'draggable="true" title="Glisser pour déplacer la catégorie"' : ""}>
-          <span class="bm-category-title">${showCatTitle ? esc(cat.name) : ""}</span>
+          <span class="bm-category-title">${showCatTitle ? esc(cat.name === "__free__" ? "Hors catégorie" : cat.name) : ""}</span>
           <div class="bm-edit-actions">
             ${ctx.editMode ? `
               <button class="widget-ctrl-btn" data-add-spacer="${esc(cat.id)}" title="Ajouter une case vide (espace)">${iconSVG("square", 12)}</button>

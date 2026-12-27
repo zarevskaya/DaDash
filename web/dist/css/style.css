@@ -4668,11 +4668,26 @@ select option:checked, .select option:checked {
 .canvas-tile.canvas-category-tile.cat-hide-title:not(.canvas-editing) .canvas-cat-tab-row {
   display: none;
 }
-.canvas-tile.canvas-category-tile.cat-hide-title:not(.canvas-editing) .canvas-cat-panel {
+.canvas-tile.canvas-category-tile.cat-hide-title .canvas-cat-panel {
   border-radius: var(--radius-lg);
 }
+.canvas-tile.canvas-category-tile.cat-hide-title.canvas-editing .canvas-cat-tab-row {
+  position: absolute;
+  top: 4px;
+  left: 6px;
+  right: 6px;
+  z-index: 12;
+  pointer-events: none;
+}
+.canvas-tile.canvas-category-tile.cat-hide-title.canvas-editing .canvas-cat-tab,
+.canvas-tile.canvas-category-tile.cat-hide-title.canvas-editing .canvas-cat-tab-actions {
+  pointer-events: auto;
+}
 .canvas-tile.canvas-category-tile.cat-hide-title.canvas-editing .canvas-cat-tab {
-  opacity: 0.48;
+  opacity: 0.55;
+  border-bottom: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 8px;
+  margin-bottom: 0;
 }
 [data-glass="on"] .canvas-cat-tab {
   backdrop-filter: blur(var(--glass-blur, 12px));
@@ -4739,12 +4754,17 @@ select option:checked, .select option:checked {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 2px;
-  margin-bottom: 3px;
-  border-radius: 8px;
+  padding: 1px;
+  margin-bottom: 1px;
+  border-radius: 7px;
   background: var(--surface-solid);
   border: 1px solid var(--border-strong);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32);
+}
+.canvas-cat-tab-actions .widget-ctrl-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
 }
 
 /* Section title strip (legacy helper kept for compatibility) */

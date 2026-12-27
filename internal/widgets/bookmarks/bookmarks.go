@@ -2,6 +2,7 @@ package bookmarks
 
 import (
 	"context"
+	"database/sql"
 
 	"dashdash/internal/db"
 	"dashdash/internal/widgets"
@@ -9,6 +10,7 @@ import (
 
 type BookmarkItem struct {
 	ID           string `json:"id"`
+	WidgetID     string `json:"widget_id"`
 	CategoryID   string `json:"category_id"`
 	Name         string `json:"name"`
 	URL          string `json:"url"`
@@ -90,33 +92,40 @@ func (p *Provider) FetchData(ctx context.Context, req widgets.FetchRequest) (any
 		return nil, err
 	}
 
-	if len(categories) == 0 {
-		return map[string]any{"categories": []Category{}}, nil
-	}
-
 	bmRows, err := p.store.DB.QueryContext(ctx, `
-		SELECT b.id, b.category_id, b.name, b.url, b.icon_override, b.ping_enabled, b.position
+		SELECT b.id, COALESCE(NULLIF(b.widget_id, ''), c.widget_id, ''), b.category_id, b.name, b.url, b.icon_override, b.ping_enabled, b.position
 		FROM bookmarks b
-		INNER JOIN bookmark_categories c ON c.id = b.category_id
-		WHERE c.widget_id = ?
+		LEFT JOIN bookmark_categories c ON c.id = b.category_id
+		WHERE b.widget_id = ? OR c.widget_id = ?
 		ORDER BY b.position ASC, b.name ASC
-	`, req.WidgetID)
+	`, req.WidgetID, req.WidgetID)
 	if err != nil {
 		return nil, err
 	}
 	defer bmRows.Close()
 
+	freeItems := []BookmarkItem{}
 	for bmRows.Next() {
 		var item BookmarkItem
+		var catID sql.NullString
 		var pingInt int
-		if err := bmRows.Scan(&item.ID, &item.CategoryID, &item.Name, &item.URL, &item.IconOverride, &pingInt, &item.Position); err != nil {
+		if err := bmRows.Scan(&item.ID, &item.WidgetID, &catID, &item.Name, &item.URL, &item.IconOverride, &pingInt, &item.Position); err != nil {
 			return nil, err
 		}
 		item.PingEnabled = pingInt == 1
-		if idx, ok := catIndex[item.CategoryID]; ok {
-			categories[idx].Items = append(categories[idx].Items, item)
+		if catID.Valid && catID.String != "" {
+			item.CategoryID = catID.String
+			if idx, ok := catIndex[item.CategoryID]; ok {
+				categories[idx].Items = append(categories[idx].Items, item)
+				continue
+			}
 		}
+		item.CategoryID = ""
+		freeItems = append(freeItems, item)
 	}
 
-	return map[string]any{"categories": categories}, bmRows.Err()
+	if categories == nil {
+		categories = []Category{}
+	}
+	return map[string]any{"categories": categories, "free_items": freeItems}, bmRows.Err()
 }
