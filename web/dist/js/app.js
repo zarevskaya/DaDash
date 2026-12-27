@@ -1249,10 +1249,10 @@ function getCategoryContentRows(appEntries) {
   );
 }
 
-function computeCategoryMinHeight(appEntries, outerRowH = 78, outerGap = 12, _innerRowH = 68, innerGap = 8, chromePx = 37) {
+function computeCategoryMinHeight(appEntries, outerRowH = 78, outerGap = 12, _innerRowH = 68, innerGap = 8, chromePx = 38) {
   const maxRow = getCategoryContentRows(appEntries);
-  // Chrome catégorie : onglet (24px) + padding panel (12px) + bordures (2px) - chevauchement (1px) ≈ 37px (14px si le titre est masqué)
-  const minUsableRowH = 54;
+  // Chrome catégorie : onglet (24-38px) + padding panel (12px) + bordures (2px) (14px si titre masqué hors édition)
+  const minUsableRowH = Math.min(68, Math.max(56, Math.floor(outerRowH * 0.72)));
   let h = maxRow;
   while (h < 24) {
     const totalTileH = h * outerRowH + Math.max(0, h - 1) * outerGap;
@@ -1263,12 +1263,13 @@ function computeCategoryMinHeight(appEntries, outerRowH = 78, outerGap = 12, _in
   return Math.max(1, h);
 }
 
-function computeCategoryInnerRowHeight(catH, maxRow, outerRowH = 78, outerGap = 12, innerGap = 8, chromePx = 37) {
+function computeCategoryInnerRowHeight(catH, maxRow, outerRowH = 78, outerGap = 12, innerGap = 8, chromePx = 38) {
   const rows = Math.max(1, maxRow);
   const totalTileH = Math.max(1, catH) * outerRowH + Math.max(0, catH - 1) * outerGap;
   const availForRows = totalTileH - chromePx - Math.max(0, rows - 1) * innerGap;
   const ideal = Math.floor(availForRows / rows);
-  return Math.max(52, Math.min(Math.max(52, outerRowH - 4), ideal));
+  const maxRowH = Math.max(48, outerRowH - 4);
+  return Math.max(36, Math.min(maxRowH, ideal));
 }
 
 function getEffectiveCategoryDisplay(catId, widget, layout) {
@@ -2499,8 +2500,13 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       dirty = true;
     });
 
-    // Appliquer une hauteur interne qui épouse exactement la hauteur de la catégorie (sans espace vide entre catégories)
-    const getCatChrome = () => (!state.editMode && getEffectiveCategoryDisplay(cat.id, it.widget, layout).hide_title ? 14 : 37);
+    // Appliquer une hauteur interne qui épouse exactement la hauteur de la catégorie (sans jamais écraser ni couper l'icône du bas)
+    const getCatChrome = () => {
+      if (!state.editMode && getEffectiveCategoryDisplay(cat.id, it.widget, layout).hide_title) return 14;
+      const measuredTab = tabRow.getBoundingClientRect().height;
+      const tabH = measuredTab > 0 ? Math.ceil(measuredTab) : (state.editMode ? 38 : 25);
+      return tabH + 15; // 12px padding (6+6) + 2px bordure + 1px marge de sécurité
+    };
     const getCatMinH = () => computeCategoryMinHeight(appEntries, liveSquareSize, 12, liveSquareSize, 8, getCatChrome());
     const syncInnerRowHeight = () => {
       const maxRow = getCategoryContentRows(appEntries);
@@ -2563,7 +2569,9 @@ async function renderCanvasGrid(grid, visibleWidgets) {
           syncCatMinHeight(false);
           saveCanvasLayout(layout);
         },
-        null,
+        () => {
+          syncCatMinHeight(false);
+        },
         {
           getSiblings: () => appEntries,
           appDrag: {
