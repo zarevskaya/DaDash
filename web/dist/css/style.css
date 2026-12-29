@@ -853,7 +853,7 @@ body.kiosk-mode .edit-banner {
   z-index: 1;
   max-width: 1440px;
   margin: 0 auto;
-  padding: 24px clamp(20px, 3vw, 40px) max(200px, 24vh);
+  padding: 24px clamp(20px, 3vw, 40px) 64px;
 }
 
 /* Topbar */
@@ -4623,7 +4623,7 @@ select option:checked, .select option:checked {
   .search-wrap { order: 3; flex-basis: 100%; max-width: 100%; }
 }
 @media (max-width: 720px) {
-  .app-shell { padding: 16px 16px calc(72px + env(safe-area-inset-bottom, 0px)); }
+  .app-shell { padding: 16px 16px calc(56px + env(safe-area-inset-bottom, 0px)); }
   .dashboard-grid { grid-template-columns: 1fr; grid-auto-rows: auto; }
   .widget-card {
     grid-column: 1 / -1 !important;
@@ -4986,7 +4986,6 @@ select option:checked, .select option:checked {
   gap: 12px;
   position: relative;
   grid-column: 1 / -1;
-  margin-bottom: 24px;
 }
 .canvas-grid.canvas-editing {
   min-height: 460px;
