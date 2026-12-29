@@ -1706,13 +1706,13 @@ function saveCollapsedCategories(set) {
 
 function defaultGridStackSizeForWidget(w) {
   const type = w?.type || "";
-  if (type === "clock") return { w: 4, h: 2, minW: 2, minH: 2 };
-  if (type === "weather") return { w: 4, h: 3, minW: 3, minH: 2 };
-  if (["dns", "proxmox", "pbs", "uptime"].includes(type)) return { w: 4, h: 3, minW: 3, minH: 2 };
-  if (type === "docker") return { w: 12, h: 4, minW: 4, minH: 3 };
-  if (type === "iframe") return { w: 6, h: 5, minW: 3, minH: 3 };
-  if (type === "notes") return { w: 4, h: 3, minW: 2, minH: 2 };
-  return { w: 6, h: 3, minW: 3, minH: 2 };
+  if (type === "clock") return { w: 4, h: 2, minW: 2, minH: 1 };
+  if (type === "weather") return { w: 4, h: 2, minW: 3, minH: 2 };
+  if (["dns", "proxmox", "pbs", "uptime"].includes(type)) return { w: 4, h: 2, minW: 3, minH: 2 };
+  if (type === "docker") return { w: 12, h: 3, minW: 4, minH: 2 };
+  if (type === "iframe") return { w: 6, h: 4, minW: 3, minH: 2 };
+  if (type === "notes") return { w: 4, h: 2, minW: 2, minH: 2 };
+  return { w: 6, h: 2, minW: 3, minH: 2 };
 }
 
 function defaultGridStackSizeForApp(disp) {
@@ -1873,7 +1873,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
   const mainGrid = GS.init({
     column: 12,
     float: true,
-    cellHeight: 88,
+    cellHeight: "auto",
     margin: 7,
     animate: true,
     staticGrid: !state.editMode,
@@ -2287,7 +2287,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     const subGrid = GS.init({
       column: Math.max(1, Math.min(12, catW)),
       float: true,
-      cellHeight: 82,
+      cellHeight: "auto",
       margin: 5,
       animate: true,
       staticGrid: !state.editMode,
