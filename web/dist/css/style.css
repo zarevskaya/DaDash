@@ -5451,6 +5451,16 @@ select option:checked, .select option:checked {
 }
 
 @media (max-width: 720px) {
+  .canvas-tile.hide-on-mobile:not(.canvas-editing) {
+    display: none !important;
+  }
+  .canvas-tile.hide-on-mobile.canvas-editing {
+    opacity: 0.45;
+    border-style: dotted;
+  }
+  .canvas-tile[data-mobile-order] {
+    order: var(--mobile-order, 0);
+  }
   .canvas-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
     grid-auto-rows: auto !important;

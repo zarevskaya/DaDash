@@ -56,6 +56,7 @@ export const api = {
   reorderWidgets: (order) => request("/api/widgets/reorder", { method: "PUT", body: { order } }),
   saveLayout: (items) => request("/api/widgets/layout", { method: "PUT", body: { items } }),
   widgetData: (id, refresh = false) => request(`/api/widgets/${id}/data${refresh ? "?refresh=true" : ""}`),
+  widgetAction: (id, action, target = "") => request(`/api/widgets/${encodeURIComponent(id)}/action`, { method: "POST", body: { action, target } }),
 
   listIntegrations: () => request("/api/integrations"),
   createIntegration: (payload) => request("/api/integrations", { method: "POST", body: payload }),

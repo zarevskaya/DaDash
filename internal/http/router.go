@@ -104,6 +104,7 @@ func NewServer(
 		pr.Post("/api/widgets/{id}/duplicate", s.handleDuplicateWidget)
 		pr.Delete("/api/widgets/{id}", s.handleDeleteWidget)
 		pr.Get("/api/widgets/{id}/data", s.handleWidgetData)
+		pr.Post("/api/widgets/{id}/action", s.handleWidgetAction)
 		pr.Post("/api/actions/execute", s.handleExecuteAction)
 		pr.Post("/api/docker/containers/{id}/{action}", s.handleDockerAction)
 		pr.Get("/api/docker/containers/{id}/logs", s.handleDockerLogs)

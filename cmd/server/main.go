@@ -25,13 +25,16 @@ import (
 	"dashdash/internal/widgets/bookmarks"
 	"dashdash/internal/widgets/clock"
 	"dashdash/internal/widgets/customapi"
+	"dashdash/internal/widgets/dns"
 	"dashdash/internal/widgets/docker"
+	"dashdash/internal/widgets/downloads"
 	"dashdash/internal/widgets/ical"
 	"dashdash/internal/widgets/iframe"
 	"dashdash/internal/widgets/immich"
 	"dashdash/internal/widgets/jellyfin"
 	"dashdash/internal/widgets/komga"
 	"dashdash/internal/widgets/notes"
+	"dashdash/internal/widgets/pbs"
 	"dashdash/internal/widgets/proxmox"
 	"dashdash/internal/widgets/radarr"
 	"dashdash/internal/widgets/rss"
@@ -90,6 +93,9 @@ func main() {
 	registry.Register(radarr.New())
 	registry.Register(sonarr.New())
 	registry.Register(seerr.New())
+	registry.Register(downloads.New())
+	registry.Register(dns.New())
+	registry.Register(pbs.New())
 	registry.Register(proxmox.New())
 	registry.Register(notes.New())
 	registry.Register(rss.New())

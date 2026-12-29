@@ -310,6 +310,12 @@ function summarizeWidgetForInfobar(w, payload) {
         : `${d.series_count || 0} séries · ${d.episodes_count || 0} ép.`;
     case "seerr":
       return `${d.pending || 0} en attente · ${d.available || 0} dispos`;
+    case "downloads":
+      return d.paused ? "En pause" : `${d.active_count || 0} actif${(d.active_count || 0) > 1 ? "s" : ""}`;
+    case "dns":
+      return `${Number(d.blocked_pct || 0).toFixed(1)}% bloqué · ${d.queries || 0} req`;
+    case "pbs":
+      return `${d.used_human || "0 o"} / ${d.total_human || "0 o"}`;
     case "proxmox":
       return `VMs ${d.vms_running ?? 0}/${d.vms_total ?? 0} · LXC ${d.lxc_running ?? 0}/${d.lxc_total ?? 0}`;
     case "sysinfo":
@@ -1273,7 +1279,10 @@ function defaultCanvasSizeForWidget(w) {
     case "audiobookshelf":
     case "radarr":
     case "sonarr":
-    case "seerr": return { w: 8, h: 4 };
+    case "seerr":
+    case "downloads":
+    case "dns":
+    case "pbs": return { w: 8, h: 4 };
     default: return { w: 6, h: 4 };
   }
 }
@@ -1366,6 +1375,8 @@ function getEffectiveCategoryDisplay(catId, widget, layout) {
     card_layout: ov?.card_layout || base.card_layout || "auto",
     show_ping: ov?.show_ping !== undefined ? ov.show_ping : base.show_ping !== false,
     hide_title: ov?.hide_title !== undefined ? !!ov.hide_title : !!base.hide_cat_title,
+    hide_on_mobile: !!ov?.hide_on_mobile,
+    mobile_order: ov?.mobile_order !== undefined && ov?.mobile_order !== null && ov?.mobile_order !== "" ? Number(ov.mobile_order) : null,
     tile_opacity: Number.isFinite(tileOpacity) ? Math.max(0, Math.min(100, tileOpacity)) : null,
     panel_opacity: Number.isFinite(panelOpacity) ? Math.max(0, Math.min(100, panelOpacity)) : null,
     hasOverride: !!ov,
@@ -1465,6 +1476,18 @@ function openCategoryDisplayModal(cat, widget, layout) {
         <input type="checkbox" name="hide_title" ${cur.hide_title ? "checked" : ""} />
         <span>Masquer le titre (onglet) de la catégorie</span>
       </label>
+      ${cat ? `
+        <div class="form-row" style="align-items:center;">
+          <label class="checkbox-row" style="flex:1;">
+            <input type="checkbox" name="hide_on_mobile" ${cur.hide_on_mobile ? "checked" : ""} />
+            <span>Masquer sur mobile</span>
+          </label>
+          <div class="field" style="width:130px;">
+            <label>Ordre mobile</label>
+            <input class="input" type="number" name="mobile_order" value="${cur.mobile_order !== null ? cur.mobile_order : ""}" placeholder="Auto" />
+          </div>
+        </div>
+      ` : ""}
       <div class="modal-actions" style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
         ${cat && cur.hasOverride ? `<button type="button" class="btn btn-ghost btn-sm" id="cat-display-reset" style="margin-right:auto;">Revenir au défaut global</button>` : ""}
         <button type="button" class="btn btn-ghost" id="cat-display-cancel">Annuler</button>
@@ -1505,7 +1528,10 @@ function openCategoryDisplayModal(cat, widget, layout) {
     const tile_opacity = tileTouched ? Math.max(0, Math.min(100, 100 - Number(transpSlider.value))) : null;
     try {
       if (scope === "category" && cat) {
-        const entry = { display_mode, card_layout, show_ping, hide_title };
+        const hide_on_mobile = form.querySelector('[name="hide_on_mobile"]')?.checked || false;
+        const rawMobOrder = (fd.get("mobile_order") || "").trim();
+        const entry = { display_mode, card_layout, show_ping, hide_title, hide_on_mobile };
+        if (rawMobOrder !== "" && Number.isFinite(Number(rawMobOrder))) entry.mobile_order = Number(rawMobOrder);
         if (panel_opacity !== null) entry.panel_opacity = panel_opacity;
         if (tile_opacity !== null) entry.tile_opacity = tile_opacity;
         layout[`cd:${cat.id}`] = entry;
@@ -2301,6 +2327,11 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       const meta = state.catalog.find((c) => c.type === w.type) || { icon: "layout-grid", name: w.type };
       tile.classList.add("canvas-widget-tile", "widget-card");
       if (w.config?.hide_header) tile.classList.add("hide-tile-header");
+      if (w.config?.hide_on_mobile) tile.classList.add("hide-on-mobile");
+      if (w.config?.mobile_order !== undefined && w.config?.mobile_order !== null && w.config?.mobile_order !== "") {
+        tile.dataset.mobileOrder = String(w.config.mobile_order);
+        tile.style.setProperty("--mobile-order", String(Number(w.config.mobile_order)));
+      }
       tile.dataset.widgetId = w.id;
       tile.dataset.widgetType = w.type;
       tile.dataset.widgetTitle = w.title;
@@ -2731,6 +2762,11 @@ async function renderCanvasGrid(grid, visibleWidgets) {
 
     const disp = getEffectiveCategoryDisplay(cat.id, it.widget, layout);
     applyCategoryPanelOpacity(tile, disp);
+    if (disp.hide_on_mobile) tile.classList.add("hide-on-mobile");
+    if (disp.mobile_order !== null && disp.mobile_order !== undefined) {
+      tile.dataset.mobileOrder = String(disp.mobile_order);
+      tile.style.setProperty("--mobile-order", String(disp.mobile_order));
+    }
     if (disp.hide_title) {
       tile.classList.add("cat-hide-title");
       tile.classList.remove("cat-collapsed");
@@ -3686,6 +3722,14 @@ const NATIVE_WIDGET_FOR_TYPE = {
   seerr: "seerr",
   jellyseerr: "seerr",
   overseerr: "seerr",
+  downloads: "downloads",
+  qbittorrent: "downloads",
+  sabnzbd: "downloads",
+  dns: "dns",
+  "adguard-home": "dns",
+  "pi-hole": "dns",
+  pbs: "pbs",
+  "proxmox-backup-server": "pbs",
 };
 
 function integrationMatchesWidget(integ, integrationType) {
@@ -3694,6 +3738,15 @@ function integrationMatchesWidget(integ, integrationType) {
   if (integrationType === "seerr") {
     return ["seerr", "jellyseerr", "overseerr"].includes(integ.type);
   }
+  if (integrationType === "downloads") {
+    return ["downloads", "qbittorrent", "sabnzbd"].includes(integ.type);
+  }
+  if (integrationType === "dns") {
+    return ["dns", "adguard-home", "pi-hole"].includes(integ.type);
+  }
+  if (integrationType === "proxmox-backup-server" || integrationType === "pbs") {
+    return ["proxmox-backup-server", "pbs"].includes(integ.type);
+  }
   return integ.type === integrationType;
 }
 
@@ -3701,9 +3754,17 @@ function openQuickConnectWidgetModal({ title, presetId, widgetType, defaultColSp
   const preset =
     state.presets.find((p) => p.id === presetId) ||
     (presetId === "seerr" ? state.presets.find((p) => p.id === "jellyseerr") : null) ||
+    (presetId === "downloads" ? state.presets.find((p) => p.id === "qbittorrent") : null) ||
+    (presetId === "dns" ? state.presets.find((p) => p.id === "adguard-home") : null) ||
     null;
-  const effType = preset?.id || (presetId === "seerr" ? "jellyseerr" : presetId);
+  const effType = preset?.id || (presetId === "seerr" ? "jellyseerr" : (presetId === "downloads" ? "qbittorrent" : (presetId === "dns" ? "adguard-home" : presetId)));
   const effName = title || preset?.name || effType;
+
+  const variantOptions =
+    presetId === "seerr" ? [["jellyseerr", "Jellyseerr"], ["overseerr", "Overseerr"]] :
+    presetId === "downloads" ? [["qbittorrent", "qBittorrent"], ["sabnzbd", "SABnzbd"]] :
+    presetId === "dns" ? [["adguard-home", "AdGuard Home"], ["pi-hole", "Pi-hole"]] :
+    null;
 
   const form = document.createElement("form");
   form.className = "form-stack";
@@ -3712,12 +3773,11 @@ function openQuickConnectWidgetModal({ title, presetId, widgetType, defaultColSp
       Connectez votre serveur <strong>${escHTML(effName)}</strong> en 1 étape — le widget sera ajouté automatiquement sur votre dashboard.
     </p>
     ${preset?.auth_hint ? `<div class="preset-hint">${escHTML(preset.auth_hint)}</div>` : ""}
-    ${presetId === "seerr" ? `
+    ${variantOptions ? `
       <div class="field">
         <label>Service</label>
         <select class="select" name="service_variant">
-          <option value="jellyseerr" selected>Jellyseerr</option>
-          <option value="overseerr">Overseerr</option>
+          ${variantOptions.map(([v, l], idx) => `<option value="${v}" ${idx === 0 ? "selected" : ""}>${l}</option>`).join("")}
         </select>
       </div>
     ` : ""}
@@ -3834,8 +3894,8 @@ function openAddWidgetModal() {
   const categoryOf = (meta) => {
     if (meta._isIntegration) return "integrations";
     if (meta._isPreset) return "apps";
-    if (["sysinfo", "docker", "proxmox", "uptime", "wol", "customapi"].includes(meta.type)) return "infra";
-    if (["jellyfin", "immich", "komga", "audiobookshelf", "radarr", "sonarr", "seerr", "rss", "ical"].includes(meta.type)) return "media";
+    if (["sysinfo", "docker", "proxmox", "pbs", "dns", "uptime", "wol", "customapi"].includes(meta.type)) return "infra";
+    if (["jellyfin", "immich", "komga", "audiobookshelf", "radarr", "sonarr", "seerr", "downloads", "rss", "ical"].includes(meta.type)) return "media";
     return "utils";
   };
 
@@ -4360,6 +4420,16 @@ function openEditWidgetModal(widget) {
         <input type="checkbox" name="tile_hide_header" ${widget.config?.hide_header ? "checked" : ""} />
         <span>Masquer l'en-tête de la tuile (affiché au survol)</span>
       </label>
+      <div class="form-row" style="align-items:center;">
+        <label class="checkbox-row" style="flex:1;">
+          <input type="checkbox" name="tile_hide_on_mobile" ${widget.config?.hide_on_mobile ? "checked" : ""} />
+          <span>Masquer sur mobile</span>
+        </label>
+        <div class="field" style="width:130px;">
+          <label>Ordre mobile</label>
+          <input class="input" type="number" name="tile_mobile_order" value="${widget.config?.mobile_order !== undefined && widget.config?.mobile_order !== null ? escHTML(widget.config.mobile_order) : ""}" placeholder="Auto" />
+        </div>
+      </div>
     </div>
     <div class="form-actions">
       <button type="button" class="btn btn-danger" id="btn-del-widget">Supprimer</button>
@@ -4639,6 +4709,10 @@ function openEditWidgetModal(widget) {
     if (tRaEl && tRaEl.dataset.custom === "1") config.card_radius = Number(tRaEl.value);
     else delete config.card_radius;
     config.hide_header = form.querySelector('[name="tile_hide_header"]')?.checked || false;
+    config.hide_on_mobile = form.querySelector('[name="tile_hide_on_mobile"]')?.checked || false;
+    const rawMobOrder = (fd.get("tile_mobile_order") || "").trim();
+    if (rawMobOrder !== "" && Number.isFinite(Number(rawMobOrder))) config.mobile_order = Number(rawMobOrder);
+    else delete config.mobile_order;
     if (widget.type === "wol") {
       config.machines = wolMachines.filter((m) => m.name && m.mac);
     }
@@ -5324,7 +5398,7 @@ function openSettingsModal() {
   const tabsOn = state.settings.tabs_enabled === "true";
   const infobarOn = state.settings.infobar_enabled === "true";
   const infobarCfg = getInfobarConfig();
-  const pinnableWidgets = state.widgets.filter((w) => ["jellyfin", "immich", "komga", "audiobookshelf", "radarr", "sonarr", "seerr", "proxmox", "sysinfo", "customapi"].includes(w.type));
+  const pinnableWidgets = state.widgets.filter((w) => ["jellyfin", "immich", "komga", "audiobookshelf", "radarr", "sonarr", "seerr", "downloads", "dns", "pbs", "proxmox", "sysinfo", "customapi"].includes(w.type));
   let selectedAccent = state.settings.accent_color || "indigo";
   let selectedThemeMode = ["dark", "light", "auto"].includes(state.settings.theme) ? state.settings.theme : "dark";
   const antiCoilOn = state.settings.anti_coil_whine === "true";
@@ -5692,6 +5766,13 @@ function openSettingsModal() {
           <option value="discord" ${state.settings.alerts_provider === "discord" ? "selected" : ""}>Discord (Webhook)</option>
           <option value="gotify" ${state.settings.alerts_provider === "gotify" ? "selected" : ""}>Gotify</option>
           <option value="telegram" ${state.settings.alerts_provider === "telegram" ? "selected" : ""}>Telegram (Bot API)</option>
+          <option value="webhook" ${state.settings.alerts_provider === "webhook" ? "selected" : ""}>Webhook JSON générique (POST)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Seuil anti-faux-positifs (échecs consécutifs avant alerte)</label>
+        <select class="select" name="alerts_threshold">
+          ${[1, 2, 3, 5].map((n) => `<option value="${n}" ${Number(state.settings.alerts_threshold || 2) === n ? "selected" : ""}>${n} échec${n > 1 ? "s" : ""} consécutif${n > 1 ? "s" : ""}${n === 2 ? " (recommandé)" : ""}</option>`).join("")}
         </select>
       </div>
       <div class="field">
@@ -6276,6 +6357,7 @@ function openSettingsModal() {
         alerts_webhook_url: fd.get("alerts_webhook_url") || "",
         alerts_token: fd.get("alerts_token") || "",
         alerts_chat_id: fd.get("alerts_chat_id") || "",
+        alerts_threshold: Number(fd.get("alerts_threshold") || 2),
         theme_preset: fd.get("theme_preset") || "default",
         layout_mode: "canvas",
         card_radius: Number(fd.get("card_radius") ?? 18),

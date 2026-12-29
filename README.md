@@ -14,11 +14,10 @@
 ## Fonctionnalités
 
 ### Interface & Ergonomie
-- **Grille libre 2D** redimensionnable et réorganisable par glisser-déposer.
-- **Widgets entièrement responsives** : **Horloge & Date**, **Météo**, etc. s'adaptent jusqu'au format `1×1` sans débordement ni scrollbar.
-- **Panneau de configuration moderne**
-- **Galerie `+ Widget`** avec recherche instantanée et filtres par catégorie.
-- **Thèmes prêts à l'emploi** : Par défaut, OLED Noir pur, Catppuccin Mocha, Nord, Tokyo Night, Dracula + couleurs d'accentuation.
+- **Grille libre 2D en demi-unités (`0.5×0.5`, `1×1`, `1.5×1`, …)** redimensionnable et réorganisable par glisser-déposer, avec **grille mobile 4 colonnes** et option **« Masquer sur mobile » + ordre mobile** par widget et par catégorie.
+- **Widgets fluides & auto-adaptatifs** : en-tête unifié avec pastille de statut, hauteur auto-ajustée au contenu sur PC et mobile, et 3 modes automatiques (*Compact*, *Standard*, *Large 2 colonnes*) selon la taille réelle de la tuile.
+- **Panneau Intégrations moderne** : vue 2 onglets (*Mes services* en cartes 2 colonnes avec santé/latence en direct + bouton *+ Widget*, et *Ajouter une app* avec catalogue filtrable par catégorie + connexion côte à côte) et **ajout en 1 étape** depuis `+ Widget` sans champs techniques `endpoint`/`metric`.
+- **Thèmes prêts à l'emploi** : Par défaut, OLED Noir pur, Catppuccin Mocha, Nord, Tokyo Night, Dracula, Rosé Pine + couleurs d'accentuation.
 - **Vrai glassmorphism** : opacité du fond des cartes (`0 %` à `100 %`) et flou configurables globalement **et par tuile**.
 - **Onglets contextuels** (glisser-déposer pour réordonner ou déplacer un widget entre onglets) et **Mode Kiosque** (`Alt+K`).
 - **PWA installable**
@@ -37,7 +36,7 @@
 | **Page embarquée (iframe)** | Grafana, caméras, outils locaux (plein écran et sandbox optionnels). |
 | **Calendrier (iCal / .ics)** | Flux Radarr, Sonarr, Nextcloud, Google Calendar. |
 | **Notes Markdown**, **RSS**, **Wake-on-LAN** | Utilitaires intégrés. |
-| **Intégrations natives** | Jellyfin, Immich, Komga, Proxmox VE. |
+| **Intégrations natives** | **Jellyfin**, **Immich**, **Komga**, **Audiobookshelf**, **Radarr**, **Sonarr**, **Seerr (Jellyseerr / Overseerr)**, **Téléchargements (qBittorrent / SABnzbd)** avec pause/reprise, **DNS & Bloqueur (AdGuard Home / Pi-hole)** avec pause 5 min, **Proxmox VE** et **Proxmox Backup Server (PBS)**. |
 
 ### Intégrations API (50+ presets)
 Jellyfin, Immich, Komga, Plex, Emby, Overseerr, Jellyseerr, Tautulli, Audiobookshelf, Kavita, Radarr, Sonarr, Lidarr, Readarr, Prowlarr, Bazarr, autobrr, SABnzbd, NZBGet, **Transmission (JSON-RPC)**, **qBittorrent (cookie login)**, AdGuard Home, Pi-hole, **Nginx Proxy Manager (JWT login)**, Traefik, Glances, Netdata, Prometheus, Grafana, Uptime Kuma, Speedtest Tracker, Tailscale, OPNsense, Proxmox VE, Proxmox Backup Server, Portainer, Syncthing, TrueNAS, Home Assistant, **Nextcloud**, Paperless-ngx, Gitea / Forgejo, GitLab, GitHub, Authentik, Cloudflare, Miniflux, Gotify, Linkding, changedetection.io, n8n, Mealie, Vikunja…
@@ -47,7 +46,7 @@ Jellyfin, Immich, Komga, Plex, Emby, Overseerr, Jellyseerr, Tautulli, Audiobooks
 - **Cache DNS IPv4 intégré** (TTL 5 min, sémaphore DNS) pour éviter la saturation du résolveur interne Docker (`127.0.0.11`).
 - Méthode `HEAD` avec fallback `GET` sur `400`/`405`/`501` ; codes `2xx`/`3xx`/`401`/`403` considérés `up` (compatible SSO / Cosmos Cloud).
 - **Historique SQLite** avec purge automatique à 7 jours (`GET /api/services/health/history`).
-- **Alertes automatiques** sur transition `up → down` / `down → up` : **ntfy**, **Discord**, **Gotify**, **Telegram**.
+- **Alertes automatiques** sur transition `up → down` / `down → up` avec **seuil anti-faux-positifs** (échecs consécutifs configurables) : **ntfy**, **Discord**, **Gotify**, **Telegram**, **Webhook JSON générique**.
 
 ### Sécurité & Sauvegardes
 - Clés API chiffrées au repos en **AES-256-GCM**.

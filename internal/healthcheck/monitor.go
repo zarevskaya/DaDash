@@ -65,6 +65,8 @@ type Monitor struct {
 	alertClient    *http.Client
 	mu             sync.RWMutex
 	statuses       map[string]ServiceStatus
+	failStreak     map[string]int
+	alertedDown    map[string]bool
 	dnsMu          sync.RWMutex
 	dnsCache       map[string]dnsCacheEntry
 	dnsSem         chan struct{}
@@ -95,6 +97,8 @@ func NewMonitor(store *db.Store) *Monitor {
 		workers:        8,
 		insecureTLS:    insecure,
 		statuses:       make(map[string]ServiceStatus),
+		failStreak:     make(map[string]int),
+		alertedDown:    make(map[string]bool),
 		dnsCache:       make(map[string]dnsCacheEntry),
 		dnsSem:         make(chan struct{}, 2),
 		triggerRefresh: make(chan struct{}, 1),
@@ -374,6 +378,8 @@ func (m *Monitor) runScan(parentCtx context.Context) {
 	for id := range m.statuses {
 		if _, keep := activeIDs[id]; !keep {
 			delete(m.statuses, id)
+			delete(m.failStreak, id)
+			delete(m.alertedDown, id)
 		}
 	}
 	m.mu.Unlock()
@@ -395,16 +401,33 @@ func (m *Monitor) runScan(parentCtx context.Context) {
 				return
 			}
 			st := m.checkOne(parentCtx, t)
+			threshold := m.currentAlertThreshold()
 
 			m.mu.Lock()
-			prev, hadPrev := m.statuses[t.id]
+			_, hadPrev := m.statuses[t.id]
 			m.statuses[t.id] = st
+			shouldAlert := false
+			if st.Status == "down" {
+				if hadPrev {
+					m.failStreak[t.id]++
+					if m.failStreak[t.id] >= threshold && !m.alertedDown[t.id] {
+						m.alertedDown[t.id] = true
+						shouldAlert = true
+					}
+				}
+			} else {
+				m.failStreak[t.id] = 0
+				if m.alertedDown[t.id] {
+					m.alertedDown[t.id] = false
+					shouldAlert = true
+				}
+			}
 			m.mu.Unlock()
 
 			m.recordHistory(st)
 
-			// Trigger alert only on real transitions (never spam on initial boot scan).
-			if hadPrev && prev.Status != st.Status {
+			// Trigger alert only after N consecutive failures (anti-flapping) or on recovery.
+			if shouldAlert {
 				go m.dispatchTransitionAlert(st)
 			}
 		}(tgt)
@@ -523,6 +546,17 @@ func formatNetError(err error) string {
 	}
 }
 
+func (m *Monitor) currentAlertThreshold() int {
+	if m.store != nil {
+		if raw, err := m.store.GetSetting("alerts_threshold"); err == nil && raw != "" {
+			if v, convErr := strconv.Atoi(strings.TrimSpace(raw)); convErr == nil && v >= 1 && v <= 10 {
+				return v
+			}
+		}
+	}
+	return 2
+}
+
 // SendTestAlert dispatches a test message using the currently configured alert provider.
 func (m *Monitor) SendTestAlert() error {
 	title := "Dadash — Test d'alerte"
@@ -624,6 +658,20 @@ func (m *Monitor) sendAlert(title, body, status string) error {
 		req, err = http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 		if err == nil {
 			req.Header.Set("Content-Type", "application/json")
+		}
+	case "webhook":
+		payload, _ := json.Marshal(map[string]any{
+			"title":     title,
+			"message":   body,
+			"status":    status,
+			"timestamp": time.Now().UTC().Format(time.RFC3339),
+		})
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(payload))
+		if err == nil {
+			req.Header.Set("Content-Type", "application/json")
+			if token != "" {
+				req.Header.Set("Authorization", "Bearer "+token)
+			}
 		}
 	default:
 		return errors.New("fournisseur d'alerte inconnu")

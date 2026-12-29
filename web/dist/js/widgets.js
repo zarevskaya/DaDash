@@ -938,6 +938,200 @@ export const widgetRenderers = {
     `;
   },
 
+  downloads(container, widget, payload, ctx) {
+    if (payload.status === "degraded" && !payload.data) {
+      setWidgetHeaderStatus(container, payload, "Hors ligne");
+      container.innerHTML = "";
+      container.appendChild(renderDegraded(payload.error, widget.id, ctx.refreshWidget));
+      return;
+    }
+    const d = payload.data || {};
+    const limit = Number(widget.config?.recent_limit || 5);
+    const showStats = widget.config?.show_stats !== false;
+    const showItems = widget.config?.show_items !== false;
+    const showControls = widget.config?.show_controls !== false;
+    const items = (d.items || []).slice(0, limit);
+    const isSab = d.service_type === "sabnzbd";
+
+    const fmtSpeed = (bps) => {
+      const n = Number(bps || 0);
+      if (n <= 0) return "0 Ko/s";
+      if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} Ko/s`;
+      return `${(n / (1024 * 1024)).toFixed(1)} Mo/s`;
+    };
+
+    setWidgetHeaderStatus(
+      container,
+      payload,
+      d.paused ? "En pause" : (d.active_count > 0 ? `${d.active_count} actif${d.active_count > 1 ? "s" : ""}` : "En ligne"),
+      !d.paused && d.active_count > 0
+    );
+
+    container.innerHTML = `
+      ${showStats ? `
+        <div class="stat-grid cols-3">
+          <div class="stat-box"><div class="stat-label">Téléchargement</div><div class="stat-value">${fmtSpeed(d.dl_speed_bytes)}</div></div>
+          <div class="stat-box"><div class="stat-label">${isSab ? "Restant" : "Envoi (UL)"}</div><div class="stat-value">${isSab ? esc(d.size_left || "0") : fmtSpeed(d.ul_speed_bytes)}</div></div>
+          <div class="stat-box"><div class="stat-label">Actifs</div><div class="stat-value">${fmtNum(d.active_count)}</div></div>
+        </div>
+      ` : ""}
+      ${showControls ? `
+        <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-ghost btn-sm" data-dl-act="${d.paused ? "resume_all" : "pause_all"}">
+            ${d.paused ? "▶ Reprendre tout" : "⏸ Tout mettre en pause"}
+          </button>
+        </div>
+      ` : ""}
+      ${showItems && items.length > 0 ? `
+        <div class="w-sections">
+          <div class="w-section">
+            <div class="bm-category-title">Transferts en cours</div>
+            <div class="recent-list" style="margin-top:0;">
+              ${items.map((it) => `
+                <div class="stat-box" style="padding:7px 9px;">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                    <div class="recent-title"><strong>${esc(it.name)}</strong></div>
+                    <span class="mono muted" style="font-size:0.72rem;white-space:nowrap;">${it.progress_pct || 0}%${it.eta ? ` · ${esc(it.eta)}` : ""}</span>
+                  </div>
+                  <div class="progress-track"><div class="progress-fill" style="width:${it.progress_pct || 0}%"></div></div>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+        </div>
+      ` : ""}
+    `;
+
+    container.querySelectorAll("[data-dl-act]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        try {
+          await api.widgetAction(widget.id, btn.dataset.dlAct);
+          ctx.toast(btn.dataset.dlAct === "pause_all" ? "Téléchargements mis en pause" : "Téléchargements repris");
+          ctx.refreshWidget(widget.id, true);
+        } catch (err) {
+          ctx.toast(err.message || "Action impossible");
+          btn.disabled = false;
+        }
+      });
+    });
+  },
+
+  dns(container, widget, payload, ctx) {
+    if (payload.status === "degraded" && !payload.data) {
+      setWidgetHeaderStatus(container, payload, "Hors ligne");
+      container.innerHTML = "";
+      container.appendChild(renderDegraded(payload.error, widget.id, ctx.refreshWidget));
+      return;
+    }
+    const d = payload.data || {};
+    const showStats = widget.config?.show_stats !== false;
+    const showControls = widget.config?.show_controls !== false;
+    const protOn = d.protection_enabled !== false;
+
+    setWidgetHeaderStatus(container, payload, protOn ? "Protégé" : "En pause", protOn);
+
+    container.innerHTML = `
+      ${showStats ? `
+        <div class="stat-grid cols-3">
+          <div class="stat-box"><div class="stat-label">Requêtes</div><div class="stat-value">${fmtNum(d.queries)}</div></div>
+          <div class="stat-box"><div class="stat-label">Bloquées</div><div class="stat-value">${fmtNum(d.blocked)}</div></div>
+          <div class="stat-box"><div class="stat-label">% Bloqué</div><div class="stat-value">${Number(d.blocked_pct || 0).toFixed(1)}%</div></div>
+        </div>
+      ` : ""}
+      ${showControls ? `
+        <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;">
+          ${protOn ? `
+            <button type="button" class="btn btn-ghost btn-sm" data-dns-act="pause_5m">⏸ Pause 5 min</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-dns-act="disable">Désactiver</button>
+          ` : `
+            <button type="button" class="btn btn-primary btn-sm" data-dns-act="enable">▶ Réactiver la protection</button>
+          `}
+        </div>
+      ` : ""}
+    `;
+
+    container.querySelectorAll("[data-dns-act]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        try {
+          await api.widgetAction(widget.id, btn.dataset.dnsAct);
+          ctx.toast(btn.dataset.dnsAct === "enable" ? "Protection DNS activée" : "Protection DNS mise en pause");
+          ctx.refreshWidget(widget.id, true);
+        } catch (err) {
+          ctx.toast(err.message || "Action impossible");
+          btn.disabled = false;
+        }
+      });
+    });
+  },
+
+  pbs(container, widget, payload, ctx) {
+    if (payload.status === "degraded" && !payload.data) {
+      setWidgetHeaderStatus(container, payload, "Hors ligne");
+      container.innerHTML = "";
+      container.appendChild(renderDegraded(payload.error, widget.id, ctx.refreshWidget));
+      return;
+    }
+    const d = payload.data || {};
+    const limit = Number(widget.config?.recent_limit || 5);
+    const showDS = widget.config?.show_datastores !== false;
+    const showTasks = widget.config?.show_tasks !== false;
+    const datastores = d.datastores || [];
+    const tasks = (d.tasks || []).slice(0, limit);
+
+    setWidgetHeaderStatus(
+      container,
+      payload,
+      d.failed_tasks > 0 ? `${d.failed_tasks} erreur${d.failed_tasks > 1 ? "s" : ""}` : "En ligne",
+      d.failed_tasks === 0
+    );
+
+    const sections = [];
+    if (showDS && datastores.length > 0) {
+      sections.push(`
+        <div class="w-section">
+          <div class="bm-category-title">Datastores</div>
+          <div class="recent-list" style="margin-top:0;">
+            ${datastores.map((ds) => `
+              <div class="stat-box" style="padding:7px 9px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:0.78rem;">
+                  <strong>${esc(ds.name)}</strong>
+                  <span class="mono muted">${esc(ds.used_human)} / ${esc(ds.total_human)} (${Number(ds.used_pct || 0).toFixed(0)}%)</span>
+                </div>
+                <div class="progress-track"><div class="progress-fill" style="width:${Math.min(100, Math.max(0, Number(ds.used_pct || 0)))}%"></div></div>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      `);
+    }
+    if (showTasks && tasks.length > 0) {
+      sections.push(`
+        <div class="w-section w-section-secondary">
+          <div class="bm-category-title">Dernières tâches</div>
+          <div class="recent-list" style="margin-top:0;">
+            ${tasks.map((tk) => `
+              <div class="recent-item">
+                <div class="recent-title"><strong>${esc(tk.type)}</strong>${tk.target ? ` · <span class="muted">${esc(tk.target)}</span>` : ""}</div>
+                <span class="status-pill ${tk.ok ? "" : "degraded"}" style="font-size:0.66rem;">${tk.ok ? "OK" : esc(tk.status || "Err")}</span>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      `);
+    }
+
+    container.innerHTML = `
+      <div class="stat-grid cols-3">
+        <div class="stat-box"><div class="stat-label">Datastores</div><div class="stat-value">${fmtNum(d.datastores_count)}</div></div>
+        <div class="stat-box"><div class="stat-label">Utilisé</div><div class="stat-value">${esc(d.used_human || "0 o")}</div></div>
+        <div class="stat-box"><div class="stat-label">Capacité</div><div class="stat-value">${esc(d.total_human || "0 o")}</div></div>
+      </div>
+      ${sections.length ? `<div class="w-sections${sections.length > 1 ? " has-multi" : ""}">${sections.join("")}</div>` : ""}
+    `;
+  },
+
   proxmox(container, widget, payload, ctx) {
     if (payload.status === "degraded" && !payload.data) {
       container.innerHTML = "";

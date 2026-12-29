@@ -12,7 +12,9 @@ import (
 
 	"dashdash/internal/crypto"
 	"dashdash/internal/widgets"
+	"dashdash/internal/widgets/dns"
 	"dashdash/internal/widgets/docker"
+	"dashdash/internal/widgets/downloads"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -129,7 +131,7 @@ func (s *Server) handleCreateWidget(w http.ResponseWriter, r *http.Request) {
 		defaultRowSpan = 2
 	case "rss", "jellyfin", "proxmox":
 		defaultRowSpan = 4
-	case "bookmarks", "komga", "audiobookshelf", "radarr", "sonarr", "seerr":
+	case "bookmarks", "komga", "audiobookshelf", "radarr", "sonarr", "seerr", "downloads", "dns", "pbs":
 		defaultRowSpan = 5
 	}
 
@@ -457,6 +459,7 @@ func (s *Server) handleReorderWidgets(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"reordered": true})
 }
 
+
 func (s *Server) handleSaveLayout(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Items []struct {
@@ -692,6 +695,7 @@ func (s *Server) handleReorderCategories(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]any{"reordered": true})
 }
 
+
 func (s *Server) handleCreateBookmark(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		WidgetID     string `json:"widget_id"`
@@ -924,4 +928,52 @@ func (s *Server) handleReorderBookmarks(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"reordered": true})
+}
+
+// handleWidgetAction exécute une action rapide côté serveur (ex. pause/reprise qBittorrent/SABnzbd ou AdGuard/Pi-hole).
+func (s *Server) handleWidgetAction(w http.ResponseWriter, r *http.Request) {
+	widgetID := chi.URLParam(r, "id")
+	var body struct {
+		Action string `json:"action"`
+		Target string `json:"target"`
+	}
+	if err := decodeJSON(r, &body); err != nil || strings.TrimSpace(body.Action) == "" {
+		writeError(w, http.StatusBadRequest, "action requise")
+		return
+	}
+
+	var wType string
+	var intID sql.NullString
+	if err := s.store.DB.QueryRow(`SELECT type, integration_id FROM widgets WHERE id = ?`, widgetID).Scan(&wType, &intID); err != nil {
+		writeError(w, http.StatusNotFound, "widget introuvable")
+		return
+	}
+	if !intID.Valid || strings.TrimSpace(intID.String) == "" {
+		writeError(w, http.StatusBadRequest, "aucune intégration associée")
+		return
+	}
+	ic, err := s.loadDecryptedIntegration(intID.String)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "intégration introuvable")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+
+	switch wType {
+	case "downloads":
+		err = downloads.ExecuteAction(ctx, ic, body.Action, body.Target)
+	case "dns":
+		err = dns.ExecuteAction(ctx, ic, body.Action)
+	default:
+		writeError(w, http.StatusBadRequest, "actions non supportées pour ce widget")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	s.cache.Delete("widget:" + widgetID)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

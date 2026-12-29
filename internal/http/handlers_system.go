@@ -117,6 +117,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		AlertsWebhookURL      *string `json:"alerts_webhook_url"`
 		AlertsToken           *string `json:"alerts_token"`
 		AlertsChatID          *string `json:"alerts_chat_id"`
+		AlertsThreshold       *int    `json:"alerts_threshold"`
 		LayoutMode            *string `json:"layout_mode"`
 		BentoSizes            *string `json:"bento_sizes"`
 		CanvasLayout          *string `json:"canvas_layout"`
@@ -290,7 +291,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.AlertsProvider != nil {
 		switch strings.ToLower(strings.TrimSpace(*body.AlertsProvider)) {
-		case "ntfy", "discord", "gotify", "telegram":
+		case "ntfy", "discord", "gotify", "telegram", "webhook":
 			_ = s.store.SetSetting("alerts_provider", strings.ToLower(strings.TrimSpace(*body.AlertsProvider)))
 		}
 	}
@@ -302,6 +303,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.AlertsChatID != nil {
 		_ = s.store.SetSetting("alerts_chat_id", strings.TrimSpace(*body.AlertsChatID))
+	}
+	if body.AlertsThreshold != nil && *body.AlertsThreshold >= 1 && *body.AlertsThreshold <= 10 {
+		_ = s.store.SetSetting("alerts_threshold", strconv.Itoa(*body.AlertsThreshold))
 	}
 	if body.LayoutMode != nil && (*body.LayoutMode == "canvas" || *body.LayoutMode == "bento") {
 		_ = s.store.SetSetting("layout_mode", *body.LayoutMode)
