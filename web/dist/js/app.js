@@ -628,7 +628,7 @@ function applyUnifiedSearch(rawInput) {
   kbd?.classList.toggle("hidden", Boolean(q));
 
   // Réinitialiser les états visuels
-  document.querySelectorAll(".bm-card").forEach((el) => {
+  document.querySelectorAll(".bm-card, .gs-app-item").forEach((el) => {
     el.classList.remove("search-hidden", "search-match", "search-selected");
   });
   document.querySelectorAll(".bm-cat-section").forEach((el) => el.classList.remove("search-hidden"));
@@ -706,7 +706,7 @@ function applyUnifiedSearch(rawInput) {
     if (sec.closest('.widget-card[data-widget-type="bookmarks"]')) return;
     const catName = sec.dataset.catName || "";
     let secHasMatch = false;
-    sec.querySelectorAll(".bm-card").forEach((bm) => {
+    sec.querySelectorAll(".bm-card, .gs-app-item").forEach((bm) => {
       const hit =
         (bm.dataset.bmName || "").includes(lower) ||
         (bm.dataset.bmUrl || "").includes(lower) ||
@@ -1993,7 +1993,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     const iconURL = resolveAppIconURL(item.name, item.icon_override);
 
     const itemEl = document.createElement("div");
-    itemEl.className = "grid-stack-item gs-app-item bm-card";
+    itemEl.className = "grid-stack-item gs-app-item";
     itemEl.dataset.gsId = `b:${item.id}`;
     itemEl.dataset.bmId = item.id;
     itemEl.dataset.bmName = (item.name || "").toLowerCase();
@@ -2348,7 +2348,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       column: Math.max(1, Math.min(12, catW)),
       float: true,
       cellHeight: "auto",
-      margin: 8,
+      margin: 10,
       animate: true,
       staticGrid: !state.editMode,
       disableDrag: !state.editMode,

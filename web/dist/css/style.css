@@ -6750,6 +6750,13 @@ select option:checked, .select option:checked {
 }
 
 /* Tuiles d'applications (identiques libres ou dans une catégorie) */
+.grid-stack-item.gs-app-item {
+  background: transparent;
+  border: none;
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
 .gs-app-tile {
   position: absolute !important;
   width: auto !important;
