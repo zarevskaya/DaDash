@@ -631,7 +631,7 @@ function applyUnifiedSearch(rawInput) {
   document.querySelectorAll(".bm-card").forEach((el) => {
     el.classList.remove("search-hidden", "search-match", "search-selected");
   });
-  document.querySelectorAll(".bm-cat-section").forEach((el) => el.classList.remove("search-hidden"));
+  document.querySelectorAll(".bm-cat-section, .wb-free-card").forEach((el) => el.classList.remove("search-hidden"));
   document.querySelectorAll(".widget-card").forEach((el) => el.classList.remove("search-hidden"));
   state.searchMatches = [];
   state.searchSelectedIdx = -1;
@@ -700,8 +700,27 @@ function applyUnifiedSearch(rawInput) {
     return;
   }
 
-  // Cas 2 : Filtrage local instantané des favoris et widgets
+  // Cas 2 : Filtrage local instantané des favoris, catégories et widgets
   const matchedCards = [];
+  document.querySelectorAll(".bm-cat-section, .wb-free-card").forEach((sec) => {
+    if (sec.closest('.widget-card[data-widget-type="bookmarks"]')) return;
+    const catName = sec.dataset.catName || "";
+    let secHasMatch = false;
+    sec.querySelectorAll(".bm-card").forEach((bm) => {
+      const hit =
+        (bm.dataset.bmName || "").includes(lower) ||
+        (bm.dataset.bmUrl || "").includes(lower) ||
+        catName.includes(lower);
+      if (hit) {
+        bm.classList.add("search-match");
+        matchedCards.push(bm);
+        secHasMatch = true;
+      } else {
+        bm.classList.add("search-hidden");
+      }
+    });
+    if (!secHasMatch) sec.classList.add("search-hidden");
+  });
   document.querySelectorAll(".widget-card").forEach((card) => {
     const type = card.dataset.widgetType || "";
     const title = (card.dataset.widgetTitle || "").toLowerCase();
@@ -2112,203 +2131,845 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
   }
 }
 
+const BENTO_SPANS = [3, 4, 6, 8, 12];
+const BENTO_SIZE_OPTIONS = [
+  [3, "1/4"],
+  [4, "1/3"],
+  [6, "1/2"],
+  [8, "2/3"],
+  [12, "Large"],
+];
+
+function snapBentoSpan(raw, allowed = BENTO_SPANS) {
+  const n = Number(raw || 0);
+  if (!Number.isFinite(n) || n <= 0) return 6;
+  let best = allowed[0];
+  let bestDiff = Math.abs(n - best);
+  for (const s of allowed) {
+    const d = Math.abs(n - s);
+    if (d < bestDiff) {
+      best = s;
+      bestDiff = d;
+    }
+  }
+  return best;
+}
+
 function normalizeBentoWidgetSpan(w) {
   const s = Number(w.col_span || 0);
-  if (s >= 1 && s <= 4) return 4;
-  if (s >= 5 && s <= 8) return 6;
-  if (s >= 9) return 12;
+  if (s > 0) return snapBentoSpan(s);
   if (["clock", "weather", "dns", "proxmox", "pbs", "uptime"].includes(w.type)) return 4;
   if (w.type === "docker") return 12;
   return 6;
 }
 
-function renderWidgetsBentoBoard(grid, widgets) {
+function renderUnifiedBentoBoard(grid, bmWidgets, otherWidgets, bmPayloads) {
   grid.classList.remove("editing-grid");
   state.widgetFitters = new Map();
 
-  // Barre d'outils épurée en mode Édition
+  const layout = getCanvasLayout();
+  const tabKey = isTabsEnabled() ? (state.activeTabId || "tab-default") : "__all__";
+  const bentoOrderMap = (layout.__bento_order && typeof layout.__bento_order === "object") ? { ...layout.__bento_order } : {};
+  const bentoSpanMap = (layout.__bento_span && typeof layout.__bento_span === "object") ? { ...layout.__bento_span } : {};
+
+  const persistBentoMeta = async (nextOrderKeys = null, nextSpanPatch = null) => {
+    const nextLayout = { ...layout };
+    if (nextOrderKeys) {
+      bentoOrderMap[tabKey] = nextOrderKeys;
+      nextLayout.__bento_order = bentoOrderMap;
+    }
+    if (nextSpanPatch) {
+      Object.assign(bentoSpanMap, nextSpanPatch);
+      nextLayout.__bento_span = bentoSpanMap;
+    }
+    Object.assign(layout, nextLayout);
+    await saveCanvasLayout(layout);
+  };
+
+  const ensureBookmarksWidget = async () => {
+    let targetBM = bmWidgets[0];
+    if (!targetBM) {
+      const created = await api.createWidget({
+        tab_id: isTabsEnabled() ? state.activeTabId : (state.tabs[0]?.id || "tab-default"),
+        type: "bookmarks",
+        title: "Applications",
+        col_span: 12,
+      });
+      state.widgets = await api.listWidgets();
+      targetBM = state.widgets.find((x) => x.id === created.id) || state.widgets.find((x) => x.type === "bookmarks");
+    }
+    return targetBM;
+  };
+
+  // Collecter toutes les catégories, icônes libres et widgets de l'onglet
+  const allTabCategories = [];
+  bmPayloads.forEach(({ p }) => {
+    (p?.data?.categories || []).forEach((c) => allTabCategories.push(c));
+  });
+
+  const blocks = [];
+  const freeAppEntries = [];
+
+  otherWidgets.forEach((w, idx) => {
+    const key = `w:${w.id}`;
+    const legacy = layout[key];
+    const savedSpan = bentoSpanMap[key];
+    const span = savedSpan
+      ? snapBentoSpan(savedSpan)
+      : (legacy?.w ? snapBentoSpan(legacy.w / 2) : normalizeBentoWidgetSpan(w));
+    blocks.push({
+      key,
+      kind: "widget",
+      widget: w,
+      span,
+      sortY: Number.isFinite(Number(legacy?.y)) ? Number(legacy.y) : 1000 + (w.position ?? idx),
+      sortX: Number.isFinite(Number(legacy?.x)) ? Number(legacy.x) : idx,
+    });
+  });
+
+  bmPayloads.forEach(({ w, p }) => {
+    const categories = p?.data?.categories || [];
+    const freeItems = (p?.data?.free_items || []).filter((item) => !String(item.url || "").startsWith("spacer://"));
+    freeItems.forEach((bm) => {
+      freeAppEntries.push({ item: bm, widget: w, categories: allTabCategories, fromCat: null });
+    });
+    categories.forEach((cat, idx) => {
+      const allCatApps = (cat.items || []).filter((item) => !String(item.url || "").startsWith("spacer://"));
+      const insideApps = [];
+      allCatApps.forEach((bm) => {
+        if (layout[`b:${bm.id}`]?.free) {
+          freeAppEntries.push({ item: bm, widget: w, categories: allTabCategories, fromCat: cat });
+        } else {
+          insideApps.push(bm);
+        }
+      });
+      const key = `c:${cat.id}`;
+      const legacy = layout[key];
+      const savedSpan = bentoSpanMap[key];
+      const defaultSpan = insideApps.length > 0 && insideApps.length <= 4 ? 6 : 12;
+      const span = savedSpan
+        ? snapBentoSpan(savedSpan)
+        : (legacy?.w ? snapBentoSpan(legacy.w / 2) : defaultSpan);
+      blocks.push({
+        key,
+        kind: "category",
+        widget: w,
+        categories: allTabCategories,
+        category: cat,
+        appItems: insideApps,
+        span,
+        sortY: Number.isFinite(Number(legacy?.y)) ? Number(legacy.y) : 2000 + idx,
+        sortX: Number.isFinite(Number(legacy?.x)) ? Number(legacy.x) : idx,
+      });
+    });
+  });
+
+  if (freeAppEntries.length > 0) {
+    const key = `free:${tabKey}`;
+    const savedSpan = bentoSpanMap[key];
+    const firstLegacy = layout[`b:${freeAppEntries[0].item.id}`];
+    blocks.push({
+      key,
+      kind: "free_apps",
+      widget: freeAppEntries[0].widget,
+      entries: freeAppEntries,
+      span: savedSpan ? snapBentoSpan(savedSpan) : 12,
+      sortY: Number.isFinite(Number(firstLegacy?.y)) ? Number(firstLegacy.y) : 0,
+      sortX: Number.isFinite(Number(firstLegacy?.x)) ? Number(firstLegacy.x) : 0,
+    });
+  }
+
+  // Barre d'outils unifiée en mode Édition (sur tous les onglets)
   if (state.editMode) {
     const bar = document.createElement("div");
     bar.className = "canvas-toolbar wb-toolbar";
     bar.innerHTML = `
-      <button type="button" class="btn btn-primary btn-sm" id="wb-add-widget">${iconSVG("plus", 14)} Ajouter un widget</button>
-      <span class="muted" style="font-size:0.78rem;margin-left:auto;">Choisissez la largeur (1/3 · 1/2 · Large) · Glissez une carte sur une autre pour réorganiser</span>
+      <button type="button" class="btn btn-primary btn-sm" id="wb-add-app">${iconSVG("plus", 14)} App</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="wb-add-widget">${iconSVG("plus", 14)} Widget</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="wb-add-section">${iconSVG("plus", 14)} Catégorie</button>
+      ${bmWidgets[0] ? `<button type="button" class="btn btn-ghost btn-sm" id="wb-global-display">${iconSVG("sliders", 14)} Affichage icônes</button>` : ""}
+      <button type="button" class="btn btn-ghost btn-sm" id="wb-check-health">${iconSVG("activity", 14)} Vérifier statuts</button>
+      <span class="muted" style="font-size:0.78rem;margin-left:auto;">Choisissez la largeur (1/4 · 1/3 · 1/2 · 2/3 · Large) · Glissez cartes ou icônes pour réorganiser</span>
     `;
+    bar.querySelector("#wb-add-app")?.addEventListener("click", async () => {
+      try {
+        const targetBM = await ensureBookmarksWidget();
+        if (targetBM) openBookmarkModal(targetBM.id, allTabCategories, { category_id: allTabCategories[0]?.id || "" });
+      } catch (err) {
+        toast(err.message || "Impossible d'ajouter une application");
+      }
+    });
     bar.querySelector("#wb-add-widget")?.addEventListener("click", openAddWidgetModal);
+    bar.querySelector("#wb-add-section")?.addEventListener("click", async () => {
+      const targetBM = await ensureBookmarksWidget();
+      if (targetBM) openCategoryModal(targetBM.id);
+    });
+    bar.querySelector("#wb-global-display")?.addEventListener("click", () => {
+      openCategoryDisplayModal(null, bmWidgets[0], layout);
+    });
+    bar.querySelector("#wb-check-health")?.addEventListener("click", async () => {
+      await api.refreshServicesHealth().catch(() => {});
+      toast("Vérification des statuts lancée");
+    });
     grid.appendChild(bar);
   }
 
-  const ordered = [...widgets].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+  if (blocks.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "glass-card widget-card";
+    empty.style.cssText = "grid-column:1 / -1;text-align:center;padding:42px;";
+    empty.innerHTML = `
+      <p class="muted" style="margin-bottom:16px;">${isTabsEnabled() ? "Cet onglet est vide. Ajoutez une catégorie ou un widget." : "Votre dashboard est vide. Ajoutez votre première catégorie ou widget."}</p>
+      <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+        <button id="wb-empty-add-cat" class="btn btn-primary">Ajouter une catégorie</button>
+        <button id="wb-empty-add-widget" class="btn btn-ghost">Ajouter un widget</button>
+      </div>
+    `;
+    grid.appendChild(empty);
+    empty.querySelector("#wb-empty-add-widget")?.addEventListener("click", openAddWidgetModal);
+    empty.querySelector("#wb-empty-add-cat")?.addEventListener("click", async () => {
+      const targetBM = await ensureBookmarksWidget();
+      if (targetBM) openCategoryModal(targetBM.id);
+    });
+    return;
+  }
+
+  // Trier les blocs : ordre Bento enregistré en priorité, sinon position visuelle précédente (y puis x)
+  const savedOrder = Array.isArray(bentoOrderMap[tabKey]) ? bentoOrderMap[tabKey] : [];
+  const orderIdx = new Map(savedOrder.map((k, i) => [k, i]));
+  const ordered = [...blocks].sort((a, b) => {
+    const ia = orderIdx.has(a.key) ? orderIdx.get(a.key) : Infinity;
+    const ib = orderIdx.has(b.key) ? orderIdx.get(b.key) : Infinity;
+    if (ia !== ib) return ia - ib;
+    return a.sortY - b.sortY || a.sortX - b.sortX;
+  });
+
   const board = document.createElement("div");
   board.className = `wb-grid${state.editMode ? " wb-editing" : ""}`;
   grid.appendChild(board);
 
-  let draggedId = null;
+  const allDots = new Map();
+  let draggedBlockKey = null;
+  let draggedApp = null; // { item, sourceCatId, isFree, widget }
 
-  const persistOrder = async (nextOrdered) => {
-    const ids = nextOrdered.map((w) => w.id);
-    nextOrdered.forEach((w, idx) => { w.position = idx; });
+  const clearDragHighlights = () => {
+    board.querySelectorAll(".wb-card.drag-over, .wb-cat-drop-target, .wb-app-tile.bento-drag-over").forEach((el) => {
+      el.classList.remove("drag-over", "wb-cat-drop-target", "bento-drag-over");
+    });
+  };
+
+  const persistBlockOrder = async (nextOrdered) => {
+    const keys = nextOrdered.map((b) => b.key);
     try {
-      await api.reorderWidgets(ids);
+      await persistBentoMeta(keys, null);
+      const widgetIds = nextOrdered.filter((b) => b.kind === "widget").map((b) => b.widget.id);
+      if (widgetIds.length > 1) {
+        nextOrdered.filter((b) => b.kind === "widget").forEach((b, i) => { b.widget.position = i; });
+        api.reorderWidgets(widgetIds).catch(() => {});
+      }
       renderGrid();
     } catch (err) {
       toast(err.message || "Impossible d'enregistrer l'ordre");
     }
   };
 
-  ordered.forEach((w, idx) => {
-    const meta = state.catalog.find((c) => c.type === w.type) || { icon: "layout-grid", name: w.type };
-    const span = normalizeBentoWidgetSpan(w);
-    const card = document.createElement("section");
-    card.className = `glass-card wb-card widget-card wb-span-${span}${state.editMode ? " wb-card-editing" : ""}`;
-    if (w.config?.hide_header) card.classList.add("hide-tile-header");
-    if (w.config?.hide_on_mobile) card.classList.add("hide-on-mobile");
-    if (w.config?.mobile_order !== undefined && w.config?.mobile_order !== null && w.config?.mobile_order !== "") {
-      card.dataset.mobileOrder = String(w.config.mobile_order);
-      card.style.setProperty("--mobile-order", String(Number(w.config.mobile_order)));
+  const attachBlockDragAndMove = (card, block, idx) => {
+    if (!state.editMode) return;
+    card.querySelectorAll("[data-wb-move]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const delta = Number(btn.dataset.wbMove);
+        const swapIdx = idx + delta;
+        if (swapIdx < 0 || swapIdx >= ordered.length) return;
+        const next = [...ordered];
+        [next[idx], next[swapIdx]] = [next[swapIdx], next[idx]];
+        void persistBlockOrder(next);
+      });
+    });
+
+    card.draggable = true;
+    card.addEventListener("dragstart", (e) => {
+      if (draggedApp || e.target.closest(".wb-app-tile, button, a, input, select, textarea")) {
+        if (!draggedApp) e.preventDefault();
+        return;
+      }
+      draggedBlockKey = block.key;
+      card.classList.add("dragging");
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer?.setData("text/plain", block.key);
+    });
+    card.addEventListener("dragend", () => {
+      draggedBlockKey = null;
+      card.classList.remove("dragging");
+      clearDragHighlights();
+    });
+    card.addEventListener("dragover", (e) => {
+      if (!draggedBlockKey || draggedBlockKey === block.key) return;
+      e.preventDefault();
+      card.classList.add("drag-over");
+    });
+    card.addEventListener("dragleave", (e) => {
+      if (!card.contains(e.relatedTarget)) card.classList.remove("drag-over");
+    });
+    card.addEventListener("drop", (e) => {
+      if (!draggedBlockKey || draggedBlockKey === block.key) return;
+      e.preventDefault();
+      e.stopPropagation();
+      clearDragHighlights();
+      const fromIdx = ordered.findIndex((x) => x.key === draggedBlockKey);
+      const toIdx = ordered.findIndex((x) => x.key === block.key);
+      draggedBlockKey = null;
+      if (fromIdx < 0 || toIdx < 0) return;
+      const next = [...ordered];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      void persistBlockOrder(next);
+    });
+  };
+
+  const buildAppTile = (item, disp, categories, widget, sourceCatId, isFree, gridEl) => {
+    const showName = disp.display_mode === "icon_name_url" || disp.display_mode === "icon_name";
+    const showURL = disp.display_mode === "icon_name_url" || disp.display_mode === "icon_url";
+    const isIconOnly = disp.display_mode === "icon_only";
+    const layoutMode = isIconOnly
+      ? "icon-only"
+      : (disp.card_layout === "stacked" ? "stacked" : "horizontal");
+
+    let host = item.url;
+    try { host = new URL(item.url).host; } catch {}
+    const iconURL = resolveAppIconURL(item.name, item.icon_override);
+
+    const appTile = document.createElement("div");
+    appTile.className = `wb-app-tile bm-card wb-app-${layoutMode}${state.editMode ? " wb-app-editing" : ""}`;
+    applyAppTileOpacity(appTile, disp);
+    appTile.dataset.bmId = item.id;
+    appTile.dataset.bmName = (item.name || "").toLowerCase();
+    appTile.dataset.bmUrl = (item.url || "").toLowerCase();
+    appTile.dataset.bmHref = item.url || "";
+
+    const link = document.createElement(state.editMode ? "div" : "a");
+    link.className = `wb-app-link layout-${layoutMode}`;
+    link.title = `${item.name} — ${host}`;
+    if (!state.editMode) {
+      link.href = item.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
     }
-    card.dataset.widgetId = w.id;
-    card.dataset.widgetType = w.type;
-    card.dataset.widgetTitle = w.title;
+    const infoHTML = isIconOnly
+      ? ""
+      : `<div class="wb-app-info">${showName ? `<div class="wb-app-name">${escHTML(item.name)}</div>` : ""}${showURL ? `<div class="wb-app-host">${escHTML(host)}</div>` : ""}</div>`;
+    link.innerHTML = `<div class="wb-app-icon"><img src="${escHTML(iconURL)}" alt="${escHTML(item.name)}" loading="lazy" /></div>${infoHTML}`;
+    appTile.appendChild(link);
 
-    if (w.config?.card_opacity !== undefined && w.config?.card_opacity !== null && w.config?.card_opacity !== "") {
-      const wop = Math.max(0, Math.min(100, Number(w.config.card_opacity)));
-      card.style.setProperty("--card-opacity", String(wop / 100));
-      card.classList.toggle("tile-frameless", wop === 0);
-      card.classList.toggle("tile-has-frame", wop > 0);
-    }
-    if (w.config?.card_radius !== undefined && w.config?.card_radius !== null && w.config?.card_radius !== "") {
-      card.style.borderRadius = `${Number(w.config.card_radius)}px`;
-    }
-    if (w.config?.card_blur !== undefined && w.config?.card_blur !== null && w.config?.card_blur !== "") {
-      const b = Number(w.config.card_blur);
-      card.style.backdropFilter = b > 0 ? `blur(${b}px)` : "none";
-      card.style.webkitBackdropFilter = b > 0 ? `blur(${b}px)` : "none";
+    if (disp.show_ping && item.ping_enabled && !state.editMode) {
+      const dot = document.createElement("span");
+      dot.className = "ping-dot";
+      dot.dataset.pingId = item.id;
+      dot.title = "Vérification...";
+      appTile.appendChild(dot);
+      allDots.set(item.id, dot);
     }
 
-    const linkedInt = w.integration_id ? state.integrations.find((i) => i.id === w.integration_id) : null;
-    const brandSlug = linkedInt?.type || (["jellyfin", "immich", "komga", "audiobookshelf", "radarr", "sonarr", "seerr", "docker", "proxmox", "pbs"].includes(w.type) ? w.type : "");
-    const iconInner = brandSlug
-      ? `<img class="wb-brand-img" src="${resolveAppIconURL(brandSlug)}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex'" /><span style="display:none;align-items:center;justify-content:center;">${iconSVG(meta.icon, 15)}</span>`
-      : iconSVG(meta.icon, 15);
+    if (state.editMode) {
+      const actions = document.createElement("div");
+      actions.className = "canvas-tile-actions";
+      actions.innerHTML = `
+        <button type="button" class="widget-ctrl-btn" data-app-edit title="Modifier">${iconSVG("edit", 12)}</button>
+        <button type="button" class="widget-ctrl-btn danger" data-app-del title="Supprimer">${iconSVG("trash", 12)}</button>
+      `;
+      actions.querySelector("[data-app-edit]").addEventListener("click", (e) => {
+        e.stopPropagation();
+        openBookmarkModal(widget.id, categories, item);
+      });
+      actions.querySelector("[data-app-del]").addEventListener("click", async (e) => {
+        e.stopPropagation();
+        await api.deleteBookmark(item.id);
+        renderGrid();
+      });
+      appTile.appendChild(actions);
 
-    const titleHref = !state.editMode && linkedInt?.base_url ? linkedInt.base_url : "";
-    const titleGroupHTML = titleHref
-      ? `<a class="widget-title-group widget-title-link" href="${escHTML(titleHref)}" target="_blank" rel="noopener noreferrer" title="Ouvrir ${escHTML(w.title)}">
-          <div class="widget-title-icon wb-title-icon">${iconInner}</div>
-          <h2 class="widget-title">${escHTML(w.title)}</h2>
-        </a>`
-      : `<div class="widget-title-group">
-          <div class="widget-title-icon wb-title-icon">${iconInner}</div>
-          <h2 class="widget-title">${escHTML(w.title)}</h2>
-        </div>`;
+      appTile.draggable = true;
+      appTile.addEventListener("dragstart", (e) => {
+        if (e.target.closest("button")) { e.preventDefault(); return; }
+        e.stopPropagation();
+        draggedBlockKey = null;
+        draggedApp = { item, sourceCatId, isFree, widget };
+        appTile.classList.add("bento-dragging");
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer?.setData("text/plain", `app:${item.id}`);
+      });
+      appTile.addEventListener("dragend", (e) => {
+        e.stopPropagation();
+        draggedApp = null;
+        appTile.classList.remove("bento-dragging");
+        clearDragHighlights();
+      });
 
-    const sizeOptions = [
-      [4, "1/3"],
-      [6, "1/2"],
-      [12, "Large"],
-    ];
+      if (!isFree && sourceCatId) {
+        appTile.addEventListener("dragover", (e) => {
+          if (!draggedApp || draggedApp.item.id === item.id) return;
+          e.preventDefault();
+          e.stopPropagation();
+          appTile.classList.add("bento-drag-over");
+        });
+        appTile.addEventListener("dragleave", () => appTile.classList.remove("bento-drag-over"));
+        appTile.addEventListener("drop", async (e) => {
+          if (!draggedApp || draggedApp.item.id === item.id) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const moved = draggedApp;
+          draggedApp = null;
+          clearDragHighlights();
+          try {
+            if (moved.isFree || moved.sourceCatId !== sourceCatId) {
+              if (layout[`b:${moved.item.id}`]?.free) {
+                layout[`b:${moved.item.id}`] = { ...layout[`b:${moved.item.id}`], free: false };
+                await saveCanvasLayout(layout);
+              }
+              await api.updateBookmark(moved.item.id, {
+                category_id: sourceCatId,
+                name: moved.item.name,
+                url: moved.item.url,
+                icon_override: moved.item.icon_override || "",
+                ping_enabled: !!moved.item.ping_enabled,
+              });
+            }
+            const ids = Array.from(gridEl.querySelectorAll("[data-bm-id]"))
+              .map((x) => x.dataset.bmId)
+              .filter((id) => id && id !== moved.item.id);
+            const targetIdx = ids.indexOf(item.id);
+            if (targetIdx >= 0) ids.splice(targetIdx, 0, moved.item.id);
+            else ids.push(moved.item.id);
+            await api.reorderBookmarks({ category_id: sourceCatId, order: ids });
+            renderGrid();
+          } catch (err) {
+            toast(err.message || "Impossible de déplacer l'application");
+          }
+        });
+      }
+    }
 
-    card.innerHTML = `
-      <div class="widget-header wb-header">
-        ${titleGroupHTML}
-        <div class="widget-controls">
-          ${state.editMode ? `
-            <div class="widget-size-pills" role="group" aria-label="Largeur du widget">
-              ${sizeOptions.map(([sp, lbl]) => `<button type="button" class="widget-size-pill${span === sp ? " active" : ""}" data-wb-span="${sp}">${lbl}</button>`).join("")}
+    return appTile;
+  };
+
+  ordered.forEach((block, idx) => {
+    // 1. Carte Widget
+    if (block.kind === "widget") {
+      const w = block.widget;
+      const meta = state.catalog.find((c) => c.type === w.type) || { icon: "layout-grid", name: w.type };
+      const span = block.span;
+      const card = document.createElement("section");
+      card.className = `glass-card wb-card widget-card wb-span-${span}${state.editMode ? " wb-card-editing" : ""}`;
+      if (w.config?.hide_header) card.classList.add("hide-tile-header");
+      if (w.config?.hide_on_mobile) card.classList.add("hide-on-mobile");
+      if (w.config?.mobile_order !== undefined && w.config?.mobile_order !== null && w.config?.mobile_order !== "") {
+        card.dataset.mobileOrder = String(w.config.mobile_order);
+        card.style.setProperty("--mobile-order", String(Number(w.config.mobile_order)));
+      }
+      card.dataset.widgetId = w.id;
+      card.dataset.widgetType = w.type;
+      card.dataset.widgetTitle = w.title;
+
+      if (w.config?.card_opacity !== undefined && w.config?.card_opacity !== null && w.config?.card_opacity !== "") {
+        const wop = Math.max(0, Math.min(100, Number(w.config.card_opacity)));
+        card.style.setProperty("--card-opacity", String(wop / 100));
+        card.classList.toggle("tile-frameless", wop === 0);
+        card.classList.toggle("tile-has-frame", wop > 0);
+      }
+      if (w.config?.card_radius !== undefined && w.config?.card_radius !== null && w.config?.card_radius !== "") {
+        card.style.borderRadius = `${Number(w.config.card_radius)}px`;
+      }
+      if (w.config?.card_blur !== undefined && w.config?.card_blur !== null && w.config?.card_blur !== "") {
+        const b = Number(w.config.card_blur);
+        card.style.backdropFilter = b > 0 ? `blur(${b}px)` : "none";
+        card.style.webkitBackdropFilter = b > 0 ? `blur(${b}px)` : "none";
+      }
+
+      const linkedInt = w.integration_id ? state.integrations.find((i) => i.id === w.integration_id) : null;
+      const brandSlug = linkedInt?.type || (["jellyfin", "immich", "komga", "audiobookshelf", "radarr", "sonarr", "seerr", "docker", "proxmox", "pbs"].includes(w.type) ? w.type : "");
+      const iconInner = brandSlug
+        ? `<img class="wb-brand-img" src="${resolveAppIconURL(brandSlug)}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex'" /><span style="display:none;align-items:center;justify-content:center;">${iconSVG(meta.icon, 15)}</span>`
+        : iconSVG(meta.icon, 15);
+
+      const titleHref = !state.editMode && linkedInt?.base_url ? linkedInt.base_url : "";
+      const titleGroupHTML = titleHref
+        ? `<a class="widget-title-group widget-title-link" href="${escHTML(titleHref)}" target="_blank" rel="noopener noreferrer" title="Ouvrir ${escHTML(w.title)}">
+            <div class="widget-title-icon wb-title-icon">${iconInner}</div>
+            <h2 class="widget-title">${escHTML(w.title)}</h2>
+          </a>`
+        : `<div class="widget-title-group">
+            <div class="widget-title-icon wb-title-icon">${iconInner}</div>
+            <h2 class="widget-title">${escHTML(w.title)}</h2>
+          </div>`;
+
+      card.innerHTML = `
+        <div class="widget-header wb-header">
+          ${titleGroupHTML}
+          <div class="widget-controls">
+            ${state.editMode ? `
+              <div class="widget-size-pills" role="group" aria-label="Largeur du widget">
+                ${BENTO_SIZE_OPTIONS.map(([sp, lbl]) => `<button type="button" class="widget-size-pill${span === sp ? " active" : ""}" data-wb-span="${sp}">${lbl}</button>`).join("")}
+              </div>
+              <button type="button" class="widget-ctrl-btn" data-wb-move="-1" title="Déplacer avant" ${idx === 0 ? "disabled" : ""}>${iconSVG("chevron-left", 14)}</button>
+              <button type="button" class="widget-ctrl-btn" data-wb-move="1" title="Déplacer après" ${idx === ordered.length - 1 ? "disabled" : ""}>${iconSVG("chevron-right", 14)}</button>
+            ` : ""}
+            <button type="button" class="widget-ctrl-btn" data-action="refresh" title="Rafraîchir">${iconSVG("refresh", 13)}</button>
+            <button type="button" class="widget-ctrl-btn" data-action="edit" title="Configurer">${iconSVG("edit", 13)}</button>
+            ${state.editMode ? `<button type="button" class="widget-ctrl-btn danger" data-action="delete" title="Supprimer">${iconSVG("trash", 13)}</button>` : ""}
+          </div>
+        </div>
+        <div class="widget-body wb-body" data-body-for="${w.id}"><span class="muted">Chargement...</span></div>
+      `;
+
+      card.querySelector('[data-action="refresh"]')?.addEventListener("click", () => refreshWidget(w.id, true));
+      card.querySelector('[data-action="edit"]')?.addEventListener("click", () => openEditWidgetModal(w));
+      card.querySelector('[data-action="delete"]')?.addEventListener("click", async () => {
+        if (!confirm(`Supprimer le widget "${w.title}" ?`)) return;
+        await api.deleteWidget(w.id);
+        toast("Widget supprimé");
+        await loadDashboard();
+      });
+
+      if (state.editMode) {
+        card.querySelectorAll("[data-wb-span]").forEach((btn) => {
+          btn.addEventListener("click", async (e) => {
+            e.stopPropagation();
+            const nextSpan = Number(btn.dataset.wbSpan);
+            if (nextSpan === span) return;
+            try {
+              await persistBentoMeta(null, { [block.key]: nextSpan });
+              const updated = await api.updateWidget(w.id, { ...w, col_span: nextSpan });
+              w.col_span = updated?.col_span ?? nextSpan;
+              renderGrid();
+            } catch (err) {
+              toast(err.message || "Impossible de modifier la largeur");
+            }
+          });
+        });
+        attachBlockDragAndMove(card, block, idx);
+      }
+
+      board.appendChild(card);
+
+      const bodyEl = card.querySelector(`[data-body-for="${w.id}"]`);
+      if (bodyEl) {
+        if (w.type === "clock") {
+          mountWidgetPayload(w, bodyEl, { status: "ok", data: { tz: w.config?.custom_tz || w.config?.tz || "Europe/Paris" } });
+        } else if (w.type === "notes") {
+          mountWidgetPayload(w, bodyEl, { status: "ok", data: { content: w.config?.content || "" } });
+        } else if (state.payloadObjects?.has(w.id)) {
+          mountWidgetPayload(w, bodyEl, state.payloadObjects.get(w.id));
+        }
+      }
+      refreshWidget(w.id, false);
+      return;
+    }
+
+    // 2. Carte Catégorie d'applications
+    if (block.kind === "category") {
+      const cat = block.category;
+      const disp = getEffectiveCategoryDisplay(cat.id, block.widget, layout);
+      const collapsedSet = getCollapsedCategories();
+      const canCollapseNow = !state.editMode && !disp.hide_title;
+      const isCollapsed = canCollapseNow && collapsedSet.has(cat.id);
+      const span = block.span;
+
+      const card = document.createElement("section");
+      card.className = `glass-card wb-card wb-cat-card bm-cat-section wb-span-${span}${state.editMode ? " wb-card-editing" : ""}${isCollapsed ? " cat-collapsed" : ""}${disp.hide_title ? " cat-hide-title" : ""}`;
+      applyCategoryPanelOpacity(card, disp);
+      if (disp.hide_on_mobile) card.classList.add("hide-on-mobile");
+      if (disp.mobile_order !== null && disp.mobile_order !== undefined) {
+        card.dataset.mobileOrder = String(disp.mobile_order);
+        card.style.setProperty("--mobile-order", String(disp.mobile_order));
+      }
+      card.dataset.catId = cat.id;
+      card.dataset.catName = (cat.name || "").toLowerCase();
+
+      const header = document.createElement("div");
+      header.className = "widget-header wb-header wb-cat-header";
+
+      const titleBtn = document.createElement("button");
+      titleBtn.type = "button";
+      titleBtn.className = "wb-cat-toggle";
+      titleBtn.setAttribute("aria-expanded", isCollapsed ? "false" : "true");
+      titleBtn.title = isCollapsed ? "Déplier la catégorie" : "Replier la catégorie";
+      titleBtn.innerHTML = `
+        <span class="canvas-cat-chevron" aria-hidden="true">▾</span>
+        <h2 class="widget-title wb-cat-title">${escHTML(cat.name || "Catégorie")}</h2>
+        <span class="wb-cat-count" title="${block.appItems.length} application(s)">${block.appItems.length}</span>
+      `;
+      titleBtn.addEventListener("click", (e) => {
+        if (!canCollapseNow) return;
+        e.stopPropagation();
+        const next = getCollapsedCategories();
+        const willCollapse = !next.has(cat.id);
+        if (willCollapse) next.add(cat.id);
+        else next.delete(cat.id);
+        saveCollapsedCategories(next);
+        card.classList.toggle("cat-collapsed", willCollapse);
+        titleBtn.setAttribute("aria-expanded", willCollapse ? "false" : "true");
+        titleBtn.title = willCollapse ? "Déplier la catégorie" : "Replier la catégorie";
+      });
+      header.appendChild(titleBtn);
+
+      const controls = document.createElement("div");
+      controls.className = "widget-controls";
+
+      const triggerCatHealth = (btn) => {
+        triggerCategoryHealthCheck(btn, cat.name, block.appItems, (services) => {
+          Object.entries(services || {}).forEach(([id, st]) => {
+            const dot = allDots.get(id);
+            if (!dot || !st) return;
+            const isUp = st.status === "up";
+            dot.classList.remove("online", "offline");
+            dot.classList.add(isUp ? "online" : "offline");
+            dot.title = isUp
+              ? `En ligne · HTTP ${st.http_code || 200} · ${st.latency_ms} ms`
+              : `Hors ligne · ${st.error || "Injoignable"}`;
+          });
+        });
+      };
+
+      if (state.editMode) {
+        controls.innerHTML = `
+          <div class="widget-size-pills" role="group" aria-label="Largeur de la catégorie">
+            ${BENTO_SIZE_OPTIONS.map(([sp, lbl]) => `<button type="button" class="widget-size-pill${span === sp ? " active" : ""}" data-wb-span="${sp}">${lbl}</button>`).join("")}
+          </div>
+          <button type="button" class="widget-ctrl-btn" data-wb-move="-1" title="Déplacer avant" ${idx === 0 ? "disabled" : ""}>${iconSVG("chevron-left", 14)}</button>
+          <button type="button" class="widget-ctrl-btn" data-wb-move="1" title="Déplacer après" ${idx === ordered.length - 1 ? "disabled" : ""}>${iconSVG("chevron-right", 14)}</button>
+          <button type="button" class="widget-ctrl-btn" data-cat-add-app title="Ajouter une app dans cette catégorie">${iconSVG("plus", 13)}</button>
+          <button type="button" class="widget-ctrl-btn" data-cat-display title="Affichage des icônes (nom, URL, disposition...)">${iconSVG("sliders", 13)}</button>
+          <button type="button" class="widget-ctrl-btn cat-health-btn" data-cat-health title="Vérifier les statuts">${iconSVG("activity", 13)}</button>
+          <button type="button" class="widget-ctrl-btn" data-cat-edit title="Renommer">${iconSVG("edit", 13)}</button>
+          <button type="button" class="widget-ctrl-btn danger" data-cat-del title="Supprimer">${iconSVG("trash", 13)}</button>
+        `;
+        controls.querySelectorAll("[data-wb-span]").forEach((btn) => {
+          btn.addEventListener("click", async (e) => {
+            e.stopPropagation();
+            const nextSpan = Number(btn.dataset.wbSpan);
+            if (nextSpan === span) return;
+            await persistBentoMeta(null, { [block.key]: nextSpan });
+            renderGrid();
+          });
+        });
+        controls.querySelector("[data-cat-add-app]")?.addEventListener("click", (e) => {
+          e.stopPropagation();
+          openBookmarkModal(block.widget.id, block.categories, { category_id: cat.id });
+        });
+        controls.querySelector("[data-cat-display]")?.addEventListener("click", (e) => {
+          e.stopPropagation();
+          openCategoryDisplayModal(cat, block.widget, layout);
+        });
+        controls.querySelector("[data-cat-health]")?.addEventListener("click", (e) => {
+          e.stopPropagation();
+          triggerCatHealth(e.currentTarget);
+        });
+        controls.querySelector("[data-cat-edit]")?.addEventListener("click", (e) => {
+          e.stopPropagation();
+          openCategoryModal(block.widget.id, cat);
+        });
+        controls.querySelector("[data-cat-del]")?.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          const insideCount = block.appItems.length;
+          const msg = insideCount > 0
+            ? `Supprimer la catégorie "${cat.name}" ? Les ${insideCount} application(s) à l'intérieur resteront sur le dashboard en accès libre.`
+            : `Supprimer la catégorie vide "${cat.name}" ?`;
+          if (!confirm(msg)) return;
+          try {
+            block.appItems.forEach((bm) => {
+              layout[`b:${bm.id}`] = { ...(layout[`b:${bm.id}`] || {}), free: true };
+            });
+            delete layout[block.key];
+            delete layout[`cd:${cat.id}`];
+            await saveCanvasLayout(layout);
+            await api.deleteCategory(cat.id);
+            renderGrid();
+          } catch (err) {
+            toast(err.message || "Erreur lors de la suppression");
+          }
+        });
+      } else {
+        const healthBtn = document.createElement("button");
+        healthBtn.type = "button";
+        healthBtn.className = "widget-ctrl-btn cat-health-btn";
+        healthBtn.title = `Vérifier le statut des services de ${cat.name || "cette catégorie"}`;
+        healthBtn.innerHTML = iconSVG("activity", 13);
+        healthBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          triggerCatHealth(healthBtn);
+        });
+        controls.appendChild(healthBtn);
+      }
+
+      header.appendChild(controls);
+      card.appendChild(header);
+
+      const layoutCls = disp.display_mode === "icon_only"
+        ? "wb-apps-icon-only"
+        : (disp.card_layout === "stacked" ? "wb-apps-stacked" : "wb-apps-horizontal");
+      const appGrid = document.createElement("div");
+      appGrid.className = `wb-app-grid ${layoutCls}`;
+      appGrid.dataset.catId = cat.id;
+
+      if (block.appItems.length === 0) {
+        const emptyCat = document.createElement("div");
+        emptyCat.className = "canvas-cat-empty";
+        emptyCat.textContent = state.editMode ? "Glissez une app ici ou cliquez sur +" : "Aucune application";
+        appGrid.appendChild(emptyCat);
+      } else {
+        block.appItems.forEach((item) => {
+          appGrid.appendChild(buildAppTile(item, disp, block.categories, block.widget, cat.id, false, appGrid));
+        });
+      }
+
+      card.appendChild(appGrid);
+
+      if (state.editMode) {
+        attachBlockDragAndMove(card, block, idx);
+        // Accepter le dépôt d'une application venue d'une autre catégorie ou des apps libres
+        card.addEventListener("dragover", (e) => {
+          if (!draggedApp) return;
+          e.preventDefault();
+          card.classList.add("wb-cat-drop-target");
+        });
+        card.addEventListener("dragleave", (e) => {
+          if (!card.contains(e.relatedTarget)) card.classList.remove("wb-cat-drop-target");
+        });
+        card.addEventListener("drop", async (e) => {
+          if (!draggedApp) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const moved = draggedApp;
+          draggedApp = null;
+          clearDragHighlights();
+          if (!moved.isFree && moved.sourceCatId === cat.id) return;
+          try {
+            if (layout[`b:${moved.item.id}`]?.free) {
+              layout[`b:${moved.item.id}`] = { ...layout[`b:${moved.item.id}`], free: false };
+              await saveCanvasLayout(layout);
+            }
+            await api.updateBookmark(moved.item.id, {
+              category_id: cat.id,
+              name: moved.item.name,
+              url: moved.item.url,
+              icon_override: moved.item.icon_override || "",
+              ping_enabled: !!moved.item.ping_enabled,
+            });
+            toast(`"${moved.item.name}" placé dans ${cat.name}`);
+            renderGrid();
+          } catch (err) {
+            toast(err.message || "Impossible de déplacer l'application");
+          }
+        });
+      }
+
+      board.appendChild(card);
+      return;
+    }
+
+    // 3. Bande d'applications libres (hors catégorie)
+    if (block.kind === "free_apps") {
+      const disp = getEffectiveCategoryDisplay(null, block.widget, layout);
+      const span = block.span;
+      const card = document.createElement("section");
+      card.className = `glass-card wb-card wb-free-card wb-span-${span}${state.editMode ? " wb-card-editing" : ""}`;
+      card.dataset.catName = "accès rapide";
+
+      if (state.editMode) {
+        const header = document.createElement("div");
+        header.className = "widget-header wb-header wb-cat-header";
+        header.innerHTML = `
+          <div class="widget-title-group">
+            <h2 class="widget-title wb-cat-title muted">Applications hors catégorie</h2>
+          </div>
+          <div class="widget-controls">
+            <div class="widget-size-pills" role="group" aria-label="Largeur">
+              ${BENTO_SIZE_OPTIONS.map(([sp, lbl]) => `<button type="button" class="widget-size-pill${span === sp ? " active" : ""}" data-wb-span="${sp}">${lbl}</button>`).join("")}
             </div>
             <button type="button" class="widget-ctrl-btn" data-wb-move="-1" title="Déplacer avant" ${idx === 0 ? "disabled" : ""}>${iconSVG("chevron-left", 14)}</button>
             <button type="button" class="widget-ctrl-btn" data-wb-move="1" title="Déplacer après" ${idx === ordered.length - 1 ? "disabled" : ""}>${iconSVG("chevron-right", 14)}</button>
-          ` : ""}
-          <button type="button" class="widget-ctrl-btn" data-action="refresh" title="Rafraîchir">${iconSVG("refresh", 13)}</button>
-          <button type="button" class="widget-ctrl-btn" data-action="edit" title="Configurer">${iconSVG("edit", 13)}</button>
-          ${state.editMode ? `<button type="button" class="widget-ctrl-btn danger" data-action="delete" title="Supprimer">${iconSVG("trash", 13)}</button>` : ""}
-        </div>
-      </div>
-      <div class="widget-body wb-body" data-body-for="${w.id}"><span class="muted">Chargement...</span></div>
-    `;
-
-    card.querySelector('[data-action="refresh"]')?.addEventListener("click", () => refreshWidget(w.id, true));
-    card.querySelector('[data-action="edit"]')?.addEventListener("click", () => openEditWidgetModal(w));
-    card.querySelector('[data-action="delete"]')?.addEventListener("click", async () => {
-      if (!confirm(`Supprimer le widget "${w.title}" ?`)) return;
-      await api.deleteWidget(w.id);
-      toast("Widget supprimé");
-      await loadDashboard();
-    });
-
-    if (state.editMode) {
-      card.querySelectorAll("[data-wb-span]").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          const nextSpan = Number(btn.dataset.wbSpan);
-          if (nextSpan === span) return;
+          </div>
+        `;
+        header.querySelectorAll("[data-wb-span]").forEach((btn) => {
+          btn.addEventListener("click", async (e) => {
+            e.stopPropagation();
+            const nextSpan = Number(btn.dataset.wbSpan);
+            if (nextSpan === span) return;
+            await persistBentoMeta(null, { [block.key]: nextSpan });
+            renderGrid();
+          });
+        });
+        card.appendChild(header);
+        attachBlockDragAndMove(card, block, idx);
+        card.addEventListener("dragover", (e) => {
+          if (!draggedApp || draggedApp.isFree) return;
+          e.preventDefault();
+          card.classList.add("wb-cat-drop-target");
+        });
+        card.addEventListener("dragleave", (e) => {
+          if (!card.contains(e.relatedTarget)) card.classList.remove("wb-cat-drop-target");
+        });
+        card.addEventListener("drop", async (e) => {
+          if (!draggedApp || draggedApp.isFree) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const moved = draggedApp;
+          draggedApp = null;
+          clearDragHighlights();
           try {
-            const updated = await api.updateWidget(w.id, { ...w, col_span: nextSpan });
-            w.col_span = updated?.col_span ?? nextSpan;
+            layout[`b:${moved.item.id}`] = { ...(layout[`b:${moved.item.id}`] || {}), free: true };
+            await saveCanvasLayout(layout);
+            await api.updateBookmark(moved.item.id, {
+              widget_id: moved.widget.id,
+              category_id: "",
+              name: moved.item.name,
+              url: moved.item.url,
+              icon_override: moved.item.icon_override || "",
+              ping_enabled: !!moved.item.ping_enabled,
+            });
+            toast(`"${moved.item.name}" passé hors catégorie`);
             renderGrid();
           } catch (err) {
-            toast(err.message || "Impossible de modifier la largeur");
+            toast(err.message || "Impossible de détacher l'application");
           }
         });
-      });
-
-      card.querySelectorAll("[data-wb-move]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const delta = Number(btn.dataset.wbMove);
-          const swapIdx = idx + delta;
-          if (swapIdx < 0 || swapIdx >= ordered.length) return;
-          const next = [...ordered];
-          [next[idx], next[swapIdx]] = [next[swapIdx], next[idx]];
-          void persistOrder(next);
-        });
-      });
-
-      // Drag & drop simple entre cartes Bento
-      card.draggable = true;
-      card.addEventListener("dragstart", (e) => {
-        draggedId = w.id;
-        card.classList.add("dragging");
-        e.dataTransfer?.setData("text/plain", w.id);
-      });
-      card.addEventListener("dragend", () => {
-        draggedId = null;
-        card.classList.remove("dragging");
-        board.querySelectorAll(".wb-card.drag-over").forEach((el) => el.classList.remove("drag-over"));
-      });
-      card.addEventListener("dragover", (e) => {
-        if (!draggedId || draggedId === w.id) return;
-        e.preventDefault();
-        card.classList.add("drag-over");
-      });
-      card.addEventListener("dragleave", () => card.classList.remove("drag-over"));
-      card.addEventListener("drop", (e) => {
-        e.preventDefault();
-        card.classList.remove("drag-over");
-        if (!draggedId || draggedId === w.id) return;
-        const fromIdx = ordered.findIndex((x) => x.id === draggedId);
-        const toIdx = ordered.findIndex((x) => x.id === w.id);
-        if (fromIdx < 0 || toIdx < 0) return;
-        const next = [...ordered];
-        const [moved] = next.splice(fromIdx, 1);
-        next.splice(toIdx, 0, moved);
-        void persistOrder(next);
-      });
-    }
-
-    board.appendChild(card);
-
-    const bodyEl = card.querySelector(`[data-body-for="${w.id}"]`);
-    if (bodyEl) {
-      if (w.type === "clock") {
-        mountWidgetPayload(w, bodyEl, { status: "ok", data: { tz: w.config?.custom_tz || w.config?.tz || "Europe/Paris" } });
-      } else if (w.type === "notes") {
-        mountWidgetPayload(w, bodyEl, { status: "ok", data: { content: w.config?.content || "" } });
-      } else if (state.payloadObjects?.has(w.id)) {
-        mountWidgetPayload(w, bodyEl, state.payloadObjects.get(w.id));
       }
+
+      const layoutCls = disp.display_mode === "icon_only"
+        ? "wb-apps-icon-only"
+        : (disp.card_layout === "stacked" ? "wb-apps-stacked" : "wb-apps-horizontal");
+      const appGrid = document.createElement("div");
+      appGrid.className = `wb-app-grid ${layoutCls}`;
+      block.entries.forEach((en) => {
+        appGrid.appendChild(buildAppTile(en.item, disp, en.categories, en.widget, null, true, appGrid));
+      });
+      card.appendChild(appGrid);
+      board.appendChild(card);
     }
-    refreshWidget(w.id, false);
   });
+
+  // Polling léger des pastilles de statut (/api/services/health)
+  if (allDots.size > 0) {
+    const applyHealth = (services = {}) => {
+      Object.entries(services).forEach(([id, st]) => {
+        const dot = allDots.get(id);
+        if (!dot || !st) return;
+        const isUp = st.status === "up";
+        dot.classList.remove("online", "offline");
+        dot.classList.add(isUp ? "online" : "offline");
+        dot.title = isUp
+          ? `En ligne · HTTP ${st.http_code || 200} · ${st.latency_ms} ms`
+          : `Hors ligne · ${st.error || "Injoignable"}`;
+      });
+    };
+    const poll = () => {
+      if (document.hidden) return;
+      api.servicesHealth().then((r) => applyHealth(r?.services)).catch(() => {});
+    };
+    poll();
+    const t = setInterval(poll, 30000);
+    state.refreshTimers.set("__canvas_health__", t);
+  }
 }
 
 async function renderCanvasGrid(grid, visibleWidgets) {
@@ -2323,16 +2984,9 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     )
   );
 
-  // Onglet dédié aux widgets (aucune catégorie ni icône d'app) -> tableau de bord Bento fluide à hauteur auto
-  const hasAnyAppsOrCats = bmPayloads.some(({ p }) => {
-    const cats = p?.data?.categories || [];
-    const free = (p?.data?.free_items || []).filter((item) => !String(item.url || "").startsWith("spacer://"));
-    return cats.length > 0 || free.length > 0;
-  });
-  if (otherWidgets.length > 0 && !hasAnyAppsOrCats) {
-    renderWidgetsBentoBoard(grid, otherWidgets);
-    return;
-  }
+  // Tous les onglets utilisent désormais le tableau de bord Bento fluide 12 colonnes (hauteur auto, zéro écrasement)
+  renderUnifiedBentoBoard(grid, bmWidgets, otherWidgets, bmPayloads);
+  return;
 
   const layout = getCanvasLayout();
 
