@@ -3165,8 +3165,8 @@ body.readonly-mode .widget-controls [data-action="delete"] {
   .widget-size-pills [data-quick-w] { display: none; }
 }
 @container tile (max-width: 240px) {
-  .widget-header-status,
-  .widget-size-pills { display: none; }
+  .widget-header-status { display: none; }
+  .widget-card:not(.wb-card-editing) .widget-size-pills { display: none; }
   .widget-title { font-size: 0.82rem; }
 }
 @container tile (max-height: 110px) {
@@ -5856,6 +5856,14 @@ select option:checked, .select option:checked {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
   cursor: grab;
 }
+.wb-card.wb-card-editing .wb-header {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.wb-card.wb-card-editing .widget-controls {
+  opacity: 1 !important;
+  flex-wrap: wrap;
+}
 .wb-card.wb-card-editing:active {
   cursor: grabbing;
 }
@@ -6397,11 +6405,13 @@ select option:checked, .select option:checked {
   }
 }
 
-@container tile (max-width: 380px) {
-  .wb-card .widget-size-pills [data-wb-span="3"],
-  .wb-card .widget-size-pills [data-wb-span="8"] {
-    display: none;
-  }
+/* En mode édition, toujours afficher toutes les pastilles de largeur (1/4 à Large) */
+.wb-card.wb-card-editing .widget-size-pills {
+  display: inline-flex !important;
+  flex-wrap: wrap;
+}
+.wb-card.wb-card-editing .widget-size-pills [data-wb-span] {
+  display: inline-flex !important;
 }
 
 /* Hauteurs équilibrées pour les widgets visuels sans contenu liste */
