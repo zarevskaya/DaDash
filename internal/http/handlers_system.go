@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +21,7 @@ import (
 )
 
 // Version est la version applicative exposée par /api/health (injectable via -ldflags).
-var Version = "2.3.1"
+var Version = "2.5.4"
 
 func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -71,6 +72,18 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	settings["default_tz"] = s.cfg.TZ
+	alertsURL, _ := s.store.GetSetting("alerts_webhook_url")
+	if strings.TrimSpace(alertsURL) != "" {
+		settings["alerts_webhook_url_configured"] = "true"
+	} else {
+		settings["alerts_webhook_url_configured"] = "false"
+	}
+	alertsTok, _ := s.store.GetSetting("alerts_token")
+	if strings.TrimSpace(alertsTok) != "" {
+		settings["alerts_token_configured"] = "true"
+	} else {
+		settings["alerts_token_configured"] = "false"
+	}
 	writeJSON(w, http.StatusOK, settings)
 }
 
@@ -296,10 +309,26 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if body.AlertsWebhookURL != nil {
-		_ = s.store.SetSetting("alerts_webhook_url", strings.TrimSpace(*body.AlertsWebhookURL))
+		rawURL := strings.TrimSpace(*body.AlertsWebhookURL)
+		if rawURL != "" {
+			encURL, err := s.cipher.Encrypt(rawURL)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "erreur chiffrement URL d'alerte")
+				return
+			}
+			_ = s.store.SetSetting("alerts_webhook_url", encURL)
+		}
 	}
 	if body.AlertsToken != nil {
-		_ = s.store.SetSetting("alerts_token", strings.TrimSpace(*body.AlertsToken))
+		rawTok := strings.TrimSpace(*body.AlertsToken)
+		if rawTok != "" {
+			encTok, err := s.cipher.Encrypt(rawTok)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "erreur chiffrement token d'alerte")
+				return
+			}
+			_ = s.store.SetSetting("alerts_token", encTok)
+		}
 	}
 	if body.AlertsChatID != nil {
 		_ = s.store.SetSetting("alerts_chat_id", strings.TrimSpace(*body.AlertsChatID))
@@ -384,6 +413,8 @@ type exportWidget struct {
 	Position      int            `json:"position"`
 	ColSpan       int            `json:"col_span"`
 	RowSpan       int            `json:"row_span"`
+	GridX         int            `json:"grid_x"`
+	GridY         int            `json:"grid_y"`
 	Enabled       bool           `json:"enabled"`
 }
 
@@ -426,9 +457,6 @@ func (s *Server) handleExportConfig(w http.ResponseWriter, r *http.Request) {
 
 	if includeInts {
 		passphrase := strings.TrimSpace(r.Header.Get("X-Export-Passphrase"))
-		if passphrase == "" {
-			passphrase = strings.TrimSpace(r.URL.Query().Get("passphrase"))
-		}
 		if passphrase != "" {
 			out.IntegrationsEncrypted = true
 		}
@@ -466,7 +494,7 @@ func (s *Server) handleExportConfig(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	wRows, err := s.store.DB.Query(`SELECT id, tab_id, type, title, integration_id, config_json, position, col_span, row_span, enabled FROM widgets ORDER BY position ASC`)
+	wRows, err := s.store.DB.Query(`SELECT id, tab_id, type, title, integration_id, config_json, position, col_span, row_span, grid_x, grid_y, enabled FROM widgets ORDER BY position ASC`)
 	if err == nil {
 		defer wRows.Close()
 		for wRows.Next() {
@@ -474,7 +502,7 @@ func (s *Server) handleExportConfig(w http.ResponseWriter, r *http.Request) {
 			var intID sql.NullString
 			var cfgRaw string
 			var en int
-			if err := wRows.Scan(&ew.ID, &ew.TabID, &ew.Type, &ew.Title, &intID, &cfgRaw, &ew.Position, &ew.ColSpan, &ew.RowSpan, &en); err == nil {
+			if err := wRows.Scan(&ew.ID, &ew.TabID, &ew.Type, &ew.Title, &intID, &cfgRaw, &ew.Position, &ew.ColSpan, &ew.RowSpan, &ew.GridX, &ew.GridY, &en); err == nil {
 				if intID.Valid {
 					v := intID.String
 					ew.IntegrationID = &v
@@ -515,18 +543,26 @@ func (s *Server) handleExportConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// handleBackupDB permet de télécharger une sauvegarde complète SQLite de dashboard.db.
-func (s *Server) handleBackupDB(w http.ResponseWriter, _ *http.Request) {
-	data, err := os.ReadFile(s.cfg.DBPath)
+// handleBackupDB permet de télécharger une sauvegarde cohérente SQLite (VACUUM INTO, compatible WAL).
+func (s *Server) handleBackupDB(w http.ResponseWriter, r *http.Request) {
+	tmpFile, err := os.CreateTemp("", "dashdash-backup-*.db")
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "impossible de lire la base SQLite")
+		writeError(w, http.StatusInternalServerError, "impossible de créer le fichier temporaire")
+		return
+	}
+	tmpPath := tmpFile.Name()
+	_ = tmpFile.Close()
+	_ = os.Remove(tmpPath)
+	defer func() { _ = os.Remove(tmpPath) }()
+
+	if _, err := s.store.DB.Exec(`VACUUM INTO ?`, tmpPath); err != nil {
+		writeError(w, http.StatusInternalServerError, "impossible de sauvegarder la base SQLite")
 		return
 	}
 	filename := "dashdash-backup-" + time.Now().Format("20060102-150405") + ".db"
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(data)
+	http.ServeFile(w, r, tmpPath)
 }
 
 func (s *Server) handleListBackups(w http.ResponseWriter, _ *http.Request) {
@@ -566,8 +602,9 @@ func (s *Server) handleDownloadBackup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "sauvegarde introuvable")
 		return
 	}
+	safeName := filepath.Base(full)
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+safeName+`"`)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 }
@@ -683,9 +720,9 @@ func (s *Server) handleImportConfig(w http.ResponseWriter, r *http.Request) {
 			tabID = "tab-default"
 		}
 		_, err := tx.Exec(`
-			INSERT INTO widgets (id, tab_id, type, title, integration_id, config_json, position, col_span, row_span, enabled)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, ew.ID, tabID, ew.Type, ew.Title, validIntID, string(cfgBytes), ew.Position, ew.ColSpan, ew.RowSpan, en)
+			INSERT INTO widgets (id, tab_id, type, title, integration_id, config_json, position, col_span, row_span, grid_x, grid_y, enabled)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, ew.ID, tabID, ew.Type, ew.Title, validIntID, string(cfgBytes), ew.Position, ew.ColSpan, ew.RowSpan, ew.GridX, ew.GridY, en)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "erreur import widget")
 			return

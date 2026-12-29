@@ -2,8 +2,10 @@ package auth
 
 import (
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"dashdash/internal/config"
 	"dashdash/internal/db"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -25,10 +28,11 @@ const (
 
 // Manager gère l'authentification optionnelle par mot de passe et les cookies de session HMAC.
 type Manager struct {
-	store     *db.Store
-	hmacKey   []byte
-	mu        sync.Mutex
-	failedIPs map[string][]time.Time
+	store          *db.Store
+	hmacKey        []byte
+	trustedProxies []string
+	mu             sync.Mutex
+	failedIPs      map[string][]time.Time
 }
 
 // NewManager initialise le gestionnaire d'authentification.
@@ -39,6 +43,37 @@ func NewManager(store *db.Store, masterKey []byte) *Manager {
 		hmacKey:   sum[:],
 		failedIPs: make(map[string][]time.Time),
 	}
+}
+
+// SetTrustedProxies configure les IP/CIDR autorisés à transmettre des en-têtes Forward Auth.
+func (m *Manager) SetTrustedProxies(proxies []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.trustedProxies = append([]string(nil), proxies...)
+}
+
+func (m *Manager) isTrustedRemote(r *http.Request) bool {
+	m.mu.Lock()
+	proxies := m.trustedProxies
+	m.mu.Unlock()
+	return config.IsTrustedProxy(r.RemoteAddr, proxies)
+}
+
+func (m *Manager) sessionEpoch() string {
+	if m.store == nil {
+		return ""
+	}
+	v, err := m.store.GetSetting("auth_session_epoch")
+	if err != nil {
+		return ""
+	}
+	return v
+}
+
+func (m *Manager) rotateSessionEpoch() {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	_ = m.store.SetSetting("auth_session_epoch", hex.EncodeToString(b))
 }
 
 // IsEnabled indique si l'authentification est activée dans les paramètres.
@@ -63,6 +98,7 @@ func (m *Manager) SetPassword(password string) error {
 	if err := m.store.SetSetting("auth_password_hash", string(hash)); err != nil {
 		return err
 	}
+	m.rotateSessionEpoch()
 	return m.store.SetSetting("auth_enabled", "true")
 }
 
@@ -92,11 +128,11 @@ func (m *Manager) VerifyPassword(ip, password string) error {
 // IssueSession écrit un cookie de session signé HttpOnly.
 func (m *Manager) IssueSession(w http.ResponseWriter, r *http.Request) {
 	exp := time.Now().Add(sessionTTL).Unix()
-	payload := fmt.Sprintf("admin|%d", exp)
+	payload := fmt.Sprintf("admin|%d|%s", exp, m.sessionEpoch())
 	sig := m.sign(payload)
 	token := base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." + sig
 
-	isHTTPS := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	isHTTPS := r.TLS != nil || (m.isTrustedRemote(r) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"))
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieName,
 		Value:    token,
@@ -143,14 +179,23 @@ func (m *Manager) IsAuthenticated(r *http.Request) bool {
 		return false
 	}
 	fields := strings.Split(payload, "|")
-	if len(fields) != 2 {
+	if len(fields) != 2 && len(fields) != 3 {
 		return false
 	}
 	exp, err := strconv.ParseInt(fields[1], 10, 64)
 	if err != nil {
 		return false
 	}
-	return time.Now().Unix() < exp
+	if time.Now().Unix() >= exp {
+		return false
+	}
+	currentEpoch := m.sessionEpoch()
+	if currentEpoch != "" {
+		if len(fields) != 3 || !hmac.Equal([]byte(fields[2]), []byte(currentEpoch)) {
+			return false
+		}
+	}
+	return true
 }
 
 // UserIdentity représente l'utilisateur courant et son rôle ("admin" ou "viewer").
@@ -162,8 +207,8 @@ type UserIdentity struct {
 
 // ResolveIdentity détermine l'identité et le rôle à partir du cookie de session ou des headers Forward Auth (Authentik/Authelia/Pocket ID).
 func (m *Manager) ResolveIdentity(r *http.Request) (UserIdentity, bool) {
-	// 1. Vérifier d'abord Forward Auth / SSO si activé
-	if faEnabled, _ := m.store.GetSetting("forward_auth_enabled"); faEnabled == "true" {
+	// 1. Vérifier d'abord Forward Auth / SSO si activé ET la requête provient d'un proxy de confiance
+	if faEnabled, _ := m.store.GetSetting("forward_auth_enabled"); faEnabled == "true" && m.isTrustedRemote(r) {
 		userHeader, _ := m.store.GetSetting("forward_auth_user_header")
 		if strings.TrimSpace(userHeader) == "" {
 			userHeader = "Remote-User"
@@ -176,7 +221,13 @@ func (m *Manager) ResolveIdentity(r *http.Request) (UserIdentity, bool) {
 				groupsHeader = "Remote-Groups"
 			}
 			adminGroupsRaw, _ := m.store.GetSetting("forward_auth_admin_groups")
-			groupsVal := strings.ToLower(r.Header.Get(groupsHeader))
+			userGroups := make(map[string]struct{})
+			for _, grp := range strings.Split(r.Header.Get(groupsHeader), ",") {
+				gg := strings.ToLower(strings.TrimSpace(grp))
+				if gg != "" {
+					userGroups[gg] = struct{}{}
+				}
+			}
 
 			if strings.TrimSpace(adminUsersRaw) == "" && strings.TrimSpace(adminGroupsRaw) == "" {
 				// Aucune restriction de liste configurée -> admin par défaut pour ne pas verrouiller l'instance
@@ -191,7 +242,7 @@ func (m *Manager) ResolveIdentity(r *http.Request) (UserIdentity, bool) {
 				if role != "admin" {
 					for _, g := range strings.Split(adminGroupsRaw, ",") {
 						gg := strings.ToLower(strings.TrimSpace(g))
-						if gg != "" && strings.Contains(groupsVal, gg) {
+						if _, ok := userGroups[gg]; gg != "" && ok {
 							role = "admin"
 							break
 						}
@@ -228,11 +279,10 @@ func (m *Manager) Middleware(next http.Handler) http.Handler {
 			_, _ = w.Write([]byte(`{"error":"authentication required"}`))
 			return
 		}
-		// Enforcement serveur du rôle viewer : interdit toute modification sauf logout / paramètres de désactivation quand open
+		// Enforcement serveur du rôle viewer : interdit toute modification sauf logout
 		if id.Role == "viewer" && isMutatingMethod(r.Method) {
 			path := r.URL.Path
-			allowViewer := path == "/api/auth/logout" || path == "/api/settings" && id.Source == "open"
-			if !allowViewer {
+			if path != "/api/auth/logout" {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusForbidden)
 				_, _ = w.Write([]byte(`{"error":"mode lecture seule (rôle viewer)"}`))
@@ -275,7 +325,24 @@ func (m *Manager) isRateLimited(ip string) bool {
 func (m *Manager) recordFailure(ip string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.failedIPs[ip] = append(m.failedIPs[ip], time.Now())
+	now := time.Now()
+	if len(m.failedIPs) > 100 {
+		cutoff := now.Add(-lockWindow)
+		for k, times := range m.failedIPs {
+			var valid []time.Time
+			for _, t := range times {
+				if t.After(cutoff) {
+					valid = append(valid, t)
+				}
+			}
+			if len(valid) == 0 {
+				delete(m.failedIPs, k)
+			} else {
+				m.failedIPs[k] = valid
+			}
+		}
+	}
+	m.failedIPs[ip] = append(m.failedIPs[ip], now)
 }
 
 func (m *Manager) clearFailures(ip string) {

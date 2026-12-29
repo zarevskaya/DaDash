@@ -5852,12 +5852,12 @@ function openSettingsModal() {
       </div>
       <div class="field">
         <label>URL (topic ntfy, webhook Discord, base URL Gotify)</label>
-        <input class="input" name="alerts_webhook_url" value="${escHTML(state.settings.alerts_webhook_url || "")}" placeholder="https://ntfy.local/dadash-alerts" />
+        <input class="input" type="password" name="alerts_webhook_url" value="" placeholder="${state.settings.alerts_webhook_url_configured === "true" ? "Configurée — laisser vide pour conserver" : "https://ntfy.local/dadash-alerts"}" autocomplete="new-password" />
       </div>
       <div class="form-row">
         <div class="field" style="flex:1;">
           <label>Token (ntfy Bearer / Gotify / Telegram Bot Token)</label>
-          <input class="input" type="password" name="alerts_token" value="${escHTML(state.settings.alerts_token || "")}" placeholder="Optionnel selon le service" />
+          <input class="input" type="password" name="alerts_token" value="" placeholder="${state.settings.alerts_token_configured === "true" ? "Configuré — laisser vide pour conserver" : "Optionnel selon le service"}" autocomplete="new-password" />
         </div>
         <div class="field" style="flex:1;">
           <label>Chat ID (Telegram uniquement)</label>
@@ -6429,8 +6429,8 @@ function openSettingsModal() {
         backup_retention_days: Number(fd.get("backup_retention_days") || 14),
         alerts_enabled: form.querySelector('[name="alerts_enabled"]')?.checked || false,
         alerts_provider: fd.get("alerts_provider") || "ntfy",
-        alerts_webhook_url: fd.get("alerts_webhook_url") || "",
-        alerts_token: fd.get("alerts_token") || "",
+        alerts_webhook_url: (fd.get("alerts_webhook_url") || "").trim() || undefined,
+        alerts_token: (fd.get("alerts_token") || "").trim() || undefined,
         alerts_chat_id: fd.get("alerts_chat_id") || "",
         alerts_threshold: Number(fd.get("alerts_threshold") || 2),
         theme_preset: fd.get("theme_preset") || "default",

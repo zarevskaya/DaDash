@@ -63,7 +63,7 @@ func NewServer(
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
-	r.Use(middleware.RealIP)
+	r.Use(trustedRealIP(cfg.TrustedProxies))
 	r.Use(middleware.Recoverer)
 	r.Use(securityHeaders)
 
@@ -159,6 +159,20 @@ func NewServer(
 	r.Head("/*", spaHandler)
 
 	return r
+}
+
+func trustedRealIP(trusted []string) func(http.Handler) http.Handler {
+	realIP := middleware.RealIP
+	return func(next http.Handler) http.Handler {
+		wrapped := realIP(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if config.IsTrustedProxy(r.RemoteAddr, trusted) {
+				wrapped.ServeHTTP(w, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 func securityHeaders(next http.Handler) http.Handler {

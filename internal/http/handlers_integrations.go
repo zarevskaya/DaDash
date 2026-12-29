@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"dashdash/internal/crypto"
@@ -82,7 +83,6 @@ func (s *Server) handleCreateIntegration(w http.ResponseWriter, r *http.Request)
 	body.BaseURL = strings.TrimSpace(body.BaseURL)
 	body.AuthType = normalizeAuthType(body.AuthType)
 	body.AuthHeader = strings.TrimSpace(body.AuthHeader)
-	body.AuthPrefix = body.AuthPrefix
 
 	if body.Type == "" || body.Name == "" || !isValidHTTPURL(body.BaseURL) {
 		writeError(w, http.StatusBadRequest, "type, nom et URL HTTP(S) valides requis")
@@ -341,13 +341,19 @@ func (s *Server) handleTestAllIntegrations(w http.ResponseWriter, r *http.Reques
 		LatencyMs int64  `json:"latency_ms"`
 		Error     string `json:"error,omitempty"`
 	}
-	results := make([]testResult, 0, len(refs))
-	for _, ref := range refs {
-		res := testResult{ID: ref.id, Name: ref.name, Type: ref.typ}
+	type intJob struct {
+		idx int
+		ref intRef
+		ic  *widgets.IntegrationConfig
+		ep  customapi.EndpointSpec
+	}
+	results := make([]testResult, len(refs))
+	jobs := make([]intJob, 0, len(refs))
+	for i, ref := range refs {
+		results[i] = testResult{ID: ref.id, Name: ref.name, Type: ref.typ}
 		ic, loadErr := s.loadDecryptedIntegration(ref.id)
 		if loadErr != nil {
-			res.Error = "secret illisible"
-			results = append(results, res)
+			results[i].Error = "secret illisible"
 			continue
 		}
 		var ep customapi.EndpointSpec
@@ -358,18 +364,36 @@ func (s *Server) handleTestAllIntegrations(w http.ResponseWriter, r *http.Reques
 				break
 			}
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), s.cfg.RequestTimeout)
-		start := time.Now()
-		_, fetchErr := customapi.FetchJSONWithSpec(ctx, ic, ep)
-		res.LatencyMs = time.Since(start).Milliseconds()
-		cancel()
-		if fetchErr != nil {
-			res.Error = fetchErr.Error()
-		} else {
-			res.OK = true
-		}
-		results = append(results, res)
+		jobs = append(jobs, intJob{idx: i, ref: ref, ic: ic, ep: ep})
 	}
+
+	const maxWorkers = 8
+	sem := make(chan struct{}, maxWorkers)
+	var wg sync.WaitGroup
+	for _, job := range jobs {
+		wg.Add(1)
+		go func(j intJob) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-r.Context().Done():
+				results[j.idx].Error = r.Context().Err().Error()
+				return
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), s.cfg.RequestTimeout)
+			start := time.Now()
+			_, fetchErr := customapi.FetchJSONWithSpec(ctx, j.ic, j.ep)
+			results[j.idx].LatencyMs = time.Since(start).Milliseconds()
+			cancel()
+			if fetchErr != nil {
+				results[j.idx].Error = fetchErr.Error()
+			} else {
+				results[j.idx].OK = true
+			}
+		}(job)
+	}
+	wg.Wait()
 	writeJSON(w, http.StatusOK, results)
 }
 

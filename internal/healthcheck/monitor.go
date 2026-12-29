@@ -57,6 +57,7 @@ type dnsCacheEntry struct {
 // and dispatches alerts on status transitions (up -> down / down -> up).
 type Monitor struct {
 	store          *db.Store
+	decryptFn      func(string) (string, error)
 	interval       time.Duration
 	timeout        time.Duration
 	workers        int
@@ -107,6 +108,13 @@ func NewMonitor(store *db.Store) *Monitor {
 	m.rebuildClient(insecure)
 	m.ensureSchema()
 	return m
+}
+
+// SetDecryptFunc configures optional AES-256-GCM decryption for stored alert secrets.
+func (m *Monitor) SetDecryptFunc(fn func(string) (string, error)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.decryptFn = fn
 }
 
 func (m *Monitor) ensureSchema() {
@@ -589,6 +597,21 @@ func (m *Monitor) sendAlert(title, body, status string) error {
 	provider, _ := m.store.GetSetting("alerts_provider")
 	targetURL, _ := m.store.GetSetting("alerts_webhook_url")
 	token, _ := m.store.GetSetting("alerts_token")
+	m.mu.RLock()
+	dec := m.decryptFn
+	m.mu.RUnlock()
+	if dec != nil {
+		if targetURL != "" {
+			if plain, decErr := dec(targetURL); decErr == nil {
+				targetURL = plain
+			}
+		}
+		if token != "" {
+			if plain, decErr := dec(token); decErr == nil {
+				token = plain
+			}
+		}
+	}
 	chatID, _ := m.store.GetSetting("alerts_chat_id")
 	targetURL = strings.TrimSpace(targetURL)
 	if targetURL == "" && provider != "telegram" {

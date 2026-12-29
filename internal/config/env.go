@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -17,6 +18,7 @@ type Config struct {
 	MasterKey      string
 	TZ             string
 	RequestTimeout time.Duration
+	TrustedProxies []string
 }
 
 // Load lit la configuration depuis l'environnement avec des valeurs par défaut sûres.
@@ -43,6 +45,15 @@ func Load() *Config {
 		}
 	}
 
+	var trustedProxies []string
+	if raw := strings.TrimSpace(os.Getenv("TRUSTED_PROXIES")); raw != "" {
+		for _, part := range strings.Split(raw, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				trustedProxies = append(trustedProxies, p)
+			}
+		}
+	}
+
 	return &Config{
 		Port:           port,
 		DataDir:        dataDir,
@@ -51,5 +62,35 @@ func Load() *Config {
 		MasterKey:      strings.TrimSpace(os.Getenv("DASHBOARD_MASTER_KEY")),
 		TZ:             tz,
 		RequestTimeout: time.Duration(timeoutSec) * time.Second,
+		TrustedProxies: trustedProxies,
 	}
+}
+
+// IsTrustedProxy vérifie si remoteAddr (host:port ou IP) appartient à la liste TrustedProxies.
+func IsTrustedProxy(remoteAddr string, trusted []string) bool {
+	if len(trusted) == 0 {
+		return false
+	}
+	host := remoteAddr
+	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		host = h
+	}
+	ip := net.ParseIP(strings.TrimSpace(host))
+	if ip == nil {
+		return false
+	}
+	for _, entry := range trusted {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if strings.Contains(entry, "/") {
+			if _, cidr, err := net.ParseCIDR(entry); err == nil && cidr.Contains(ip) {
+				return true
+			}
+		} else if pip := net.ParseIP(entry); pip != nil && pip.Equal(ip) {
+			return true
+		}
+	}
+	return false
 }

@@ -6,7 +6,8 @@ COPY go.mod go.sum* ./
 RUN go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/dashdash ./cmd/server
+ARG VERSION=dev
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X dashdash/internal/http.Version=${VERSION}" -o /out/dashdash ./cmd/server
 
 # Stage 2: Minimal non-root runtime (< 30 MB)
 FROM alpine:3.21

@@ -158,7 +158,7 @@ func (s *Server) handleCreateWidget(w http.ResponseWriter, r *http.Request) {
 		Config:        cfg,
 		Position:      maxPos + 1,
 		ColSpan:       colSpan,
-		RowSpan:       1,
+		RowSpan:       defaultRowSpan,
 		Enabled:       true,
 	})
 }
@@ -330,6 +330,16 @@ func (s *Server) handleDuplicateWidget(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"id": newID, "title": newTitle})
 }
 
+var actionHTTPClient = &http.Client{
+	Timeout: 8 * time.Second,
+	Transport: &http.Transport{
+		MaxIdleConns:        32,
+		MaxIdleConnsPerHost: 8,
+		IdleConnTimeout:     60 * time.Second,
+		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true}, //nolint:gosec
+	},
+}
+
 // handleExecuteAction déclenche une action HTTP webhook côté serveur (évite CORS et garde le payload privé).
 func (s *Server) handleExecuteAction(w http.ResponseWriter, r *http.Request) {
 	var body struct {
@@ -380,13 +390,7 @@ func (s *Server) handleExecuteAction(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	client := &http.Client{
-		Timeout: 8 * time.Second,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec
-		},
-	}
-	resp, err := client.Do(hreq)
+	resp, err := actionHTTPClient.Do(hreq)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 		return
@@ -900,15 +904,19 @@ func (s *Server) handleListAllBookmarks(w http.ResponseWriter, _ *http.Request) 
 	writeJSON(w, http.StatusOK, out)
 }
 
-// handleReorderBookmarks réordonne les favoris dans une catégorie (et permet de changer de catégorie).
+// handleReorderBookmarks réordonne les favoris dans une catégorie (ou en accès libre si category_id est vide).
 func (s *Server) handleReorderBookmarks(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		CategoryID string   `json:"category_id"`
 		Order      []string `json:"order"`
 	}
-	if err := decodeJSON(r, &body); err != nil || body.CategoryID == "" {
-		writeError(w, http.StatusBadRequest, "category_id et order requis")
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "JSON invalide")
 		return
+	}
+	var catVal any
+	if cid := strings.TrimSpace(body.CategoryID); cid != "" {
+		catVal = cid
 	}
 	tx, err := s.store.DB.Begin()
 	if err != nil {
@@ -918,7 +926,7 @@ func (s *Server) handleReorderBookmarks(w http.ResponseWriter, r *http.Request) 
 	defer func() { _ = tx.Rollback() }()
 
 	for idx, bmID := range body.Order {
-		if _, err := tx.Exec(`UPDATE bookmarks SET category_id = ?, position = ? WHERE id = ?`, body.CategoryID, idx, bmID); err != nil {
+		if _, err := tx.Exec(`UPDATE bookmarks SET category_id = ?, position = ? WHERE id = ?`, catVal, idx, bmID); err != nil {
 			writeError(w, http.StatusInternalServerError, "erreur réorganisation favoris")
 			return
 		}

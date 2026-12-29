@@ -96,24 +96,46 @@ func (m *Manager) runIfDue() {
 	m.Prune(retentionDays)
 }
 
-// Create writes a timestamped copy of the SQLite database into backupDir.
+// Create writes a consistent, WAL-safe timestamped snapshot of the SQLite database using VACUUM INTO.
 func (m *Manager) Create() (Info, error) {
 	if err := os.MkdirAll(m.backupDir, 0o750); err != nil {
 		return Info{}, err
 	}
-	data, err := os.ReadFile(m.dbPath)
-	if err != nil {
-		return Info{}, fmt.Errorf("read db: %w", err)
-	}
 	now := time.Now().UTC()
 	name := "dashdash-" + now.Format("20060102-150405") + ".db"
 	full := filepath.Join(m.backupDir, name)
-	if err := os.WriteFile(full, data, 0o640); err != nil {
+	tmp := full + ".tmp"
+	_ = os.Remove(tmp)
+
+	if m.store != nil && m.store.DB != nil {
+		if _, err := m.store.DB.Exec(`VACUUM INTO ?`, tmp); err != nil {
+			_ = os.Remove(tmp)
+			return Info{}, fmt.Errorf("vacuum into backup: %w", err)
+		}
+	} else {
+		data, err := os.ReadFile(m.dbPath)
+		if err != nil {
+			return Info{}, fmt.Errorf("read db: %w", err)
+		}
+		if err := os.WriteFile(tmp, data, 0o640); err != nil {
+			return Info{}, err
+		}
+	}
+	if err := os.Chmod(tmp, 0o640); err != nil {
+		_ = os.Remove(tmp)
+		return Info{}, err
+	}
+	if err := os.Rename(tmp, full); err != nil {
+		_ = os.Remove(tmp)
+		return Info{}, err
+	}
+	fi, err := os.Stat(full)
+	if err != nil {
 		return Info{}, err
 	}
 	return Info{
 		Name:      name,
-		Size:      int64(len(data)),
+		Size:      fi.Size(),
 		CreatedAt: now.Format(time.RFC3339),
 	}, nil
 }

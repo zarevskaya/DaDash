@@ -74,8 +74,10 @@ func main() {
 
 	memCache := cache.New()
 	authMgr := auth.NewManager(store, cipher.KeyBytes())
+	authMgr.SetTrustedProxies(cfg.TrustedProxies)
 	backupMgr := backup.NewManager(store, cfg.DBPath, cfg.DataDir)
 	healthMon := healthcheck.NewMonitor(store)
+	healthMon.SetDecryptFunc(cipher.Decrypt)
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	defer bgCancel()
 	backupMgr.StartScheduler(bgCtx)
@@ -119,6 +121,9 @@ func main() {
 		Addr:              ":" + cfg.Port,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	go func() {

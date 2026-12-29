@@ -247,9 +247,9 @@ func (s *Store) SetSetting(key, value string) error {
 	return err
 }
 
-// GetAllSettings retourne toutes les clés publiques (hors hash de mot de passe).
+// GetAllSettings retourne toutes les clés publiques (hors secrets d'authentification et alertes).
 func (s *Store) GetAllSettings() (map[string]string, error) {
-	rows, err := s.DB.Query(`SELECT key, value FROM settings WHERE key != 'auth_password_hash'`)
+	rows, err := s.DB.Query(`SELECT key, value FROM settings WHERE key NOT IN ('auth_password_hash', 'auth_session_epoch', 'alerts_token', 'alerts_webhook_url')`)
 	if err != nil {
 		return nil, err
 	}

@@ -17,6 +17,9 @@ services:
       - TZ=${TZ:-Europe/Paris}
       - DASHBOARD_MASTER_KEY=${DASHBOARD_MASTER_KEY:-}
       - WIDGET_TIMEOUT_SEC=${WIDGET_TIMEOUT_SEC:-5}
+      - HEALTHCHECK_INTERVAL_SEC=${HEALTHCHECK_INTERVAL_SEC:-30}
+      - HEALTHCHECK_INSECURE_TLS=${HEALTHCHECK_INSECURE_TLS:-true}
+      - TRUSTED_PROXIES=${TRUSTED_PROXIES:-}
     volumes:
       - ./data:/app/data
     tmpfs:
