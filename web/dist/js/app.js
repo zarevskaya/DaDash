@@ -721,7 +721,7 @@ function applyUnifiedSearch(rawInput) {
     });
     if (!secHasMatch) sec.classList.add("search-hidden");
   });
-  document.querySelectorAll(".wb-free-tile.bm-card").forEach((bm) => {
+  document.querySelectorAll(".wb-free-tile.bm-card, .canvas-grid > .bm-card").forEach((bm) => {
     const hit =
       (bm.dataset.bmName || "").includes(lower) ||
       (bm.dataset.bmUrl || "").includes(lower);
@@ -2341,8 +2341,16 @@ function renderUnifiedBentoBoard(grid, bmWidgets, otherWidgets, bmPayloads) {
       <button type="button" class="btn btn-ghost btn-sm" id="wb-add-section">${iconSVG("plus", 14)} Catégorie</button>
       ${bmWidgets[0] ? `<button type="button" class="btn btn-ghost btn-sm" id="wb-global-display">${iconSVG("sliders", 14)} Affichage icônes</button>` : ""}
       <button type="button" class="btn btn-ghost btn-sm" id="wb-check-health">${iconSVG("activity", 14)} Vérifier statuts</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="wb-switch-canvas" title="Passer cet onglet en placement libre X/Y">${iconSVG("layout-grid", 14)} Mode Libre (X/Y)</button>
       <span class="muted" style="font-size:0.78rem;margin-left:auto;">Choisissez la largeur (1/4 · 1/3 · 1/2 · 2/3 · Large) · Glissez cartes ou icônes pour réorganiser</span>
     `;
+    bar.querySelector("#wb-switch-canvas")?.addEventListener("click", async () => {
+      const nextModes = (layout.__tab_layout_mode && typeof layout.__tab_layout_mode === "object") ? { ...layout.__tab_layout_mode } : {};
+      nextModes[tabKey] = "canvas";
+      layout.__tab_layout_mode = nextModes;
+      await saveCanvasLayout(layout);
+      renderGrid();
+    });
     bar.querySelector("#wb-add-app")?.addEventListener("click", async () => {
       try {
         const targetBM = await ensureBookmarksWidget();
@@ -3167,11 +3175,18 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     )
   );
 
-  // Tous les onglets utilisent désormais le tableau de bord Bento fluide 12 colonnes (hauteur auto, zéro écrasement)
-  renderUnifiedBentoBoard(grid, bmWidgets, otherWidgets, bmPayloads);
-  return;
-
   const layout = getCanvasLayout();
+  const tabKey = isTabsEnabled() ? (state.activeTabId || "tab-default") : "__all__";
+  const savedTabMode = layout.__tab_layout_mode?.[tabKey];
+  // Par défaut : Canvas libre (X/Y) sur les onglets avec apps/catégories, Bento fluide sur les onglets widgets seuls
+  const effectiveMode = savedTabMode === "bento" || savedTabMode === "canvas"
+    ? savedTabMode
+    : (bmWidgets.length > 0 ? "canvas" : "bento");
+
+  if (effectiveMode === "bento") {
+    renderUnifiedBentoBoard(grid, bmWidgets, otherWidgets, bmPayloads);
+    return;
+  }
 
   // Barre d'outils en mode Édition
   if (state.editMode) {
@@ -3183,8 +3198,16 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       <button type="button" class="btn btn-ghost btn-sm" id="canvas-add-section">${iconSVG("plus", 14)} Catégorie</button>
       ${bmWidgets[0] ? `<button type="button" class="btn btn-ghost btn-sm" id="canvas-global-display">${iconSVG("sliders", 14)} Affichage icônes</button>` : ""}
       <button type="button" class="btn btn-ghost btn-sm" id="canvas-check-health">${iconSVG("activity", 14)} Vérifier statuts</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="canvas-switch-bento" title="Passer cet onglet en grille Bento automatique">${iconSVG("layout-grid", 14)} Mode Bento</button>
       <span class="muted" style="font-size:0.78rem;margin-left:auto;">Glissez librement (hors ou dans une catégorie) · Redimensionnez par le coin ou les bords</span>
     `;
+    bar.querySelector("#canvas-switch-bento")?.addEventListener("click", async () => {
+      const nextModes = (layout.__tab_layout_mode && typeof layout.__tab_layout_mode === "object") ? { ...layout.__tab_layout_mode } : {};
+      nextModes[tabKey] = "bento";
+      layout.__tab_layout_mode = nextModes;
+      await saveCanvasLayout(layout);
+      renderGrid();
+    });
     const ensureBookmarksWidget = async () => {
       let targetBM = bmWidgets[0];
       if (!targetBM) {
@@ -3378,9 +3401,10 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     try { host = new URL(item.url).host; } catch {}
     const iconURL = resolveAppIconURL(item.name, item.icon_override);
     const link = document.createElement(state.editMode ? "div" : "a");
+    const shape = normalizeTileShape(disp.card_layout);
     const layoutCls = isIconOnly
       ? " layout-icon-only"
-      : (disp.card_layout === "stacked" ? " layout-stacked" : (disp.card_layout === "horizontal" ? " layout-horizontal" : ""));
+      : (shape === "horizontal" ? " layout-horizontal" : " layout-stacked");
     link.className = `canvas-app${layoutCls}`;
     link.title = `${item.name} — ${host}`;
     if (!state.editMode) {
