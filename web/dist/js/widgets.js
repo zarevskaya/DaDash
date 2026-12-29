@@ -1134,11 +1134,13 @@ export const widgetRenderers = {
 
   proxmox(container, widget, payload, ctx) {
     if (payload.status === "degraded" && !payload.data) {
+      setWidgetHeaderStatus(container, payload, "Hors ligne");
       container.innerHTML = "";
       container.appendChild(renderDegraded(payload.error, widget.id, ctx.refreshWidget));
       return;
     }
     const d = payload.data || {};
+    setWidgetHeaderStatus(container, payload, `${d.vms_running ?? 0} VM · ${d.lxc_running ?? 0} LXC`, true);
     const fmtUptime = (sec) => {
       const s = Number(sec || 0);
       if (s <= 0) return "—";
@@ -1151,18 +1153,18 @@ export const widgetRenderers = {
         const cpu = Math.min(100, Math.max(0, Number(n.cpu_pct || 0)));
         const mem = Math.min(100, Math.max(0, Number(n.mem_pct || 0)));
         return `
-          <div class="stat-box" style="margin-top:8px;">
-            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
-              <div><strong>${esc(n.name)}</strong> <span class="muted" style="font-size:0.74rem;">· up ${fmtUptime(n.uptime)}</span></div>
+          <div class="stat-box proxmox-node-card">
+            <div class="proxmox-node-head">
+              <div class="recent-title"><strong>${esc(n.name)}</strong> <span class="muted proxmox-node-up">· up ${fmtUptime(n.uptime)}</span></div>
               <span class="status-pill ${n.status === "online" ? "" : "offline"}"><span class="status-dot"></span>${esc(n.status)}</span>
             </div>
             <div class="proxmox-metrics">
               <div>
-                <div style="display:flex;justify-content:space-between;"><span class="muted">CPU</span><span class="mono">${cpu.toFixed(1)}%</span></div>
+                <div class="sysinfo-metric-head"><span class="muted">CPU</span><span class="mono">${cpu.toFixed(1)}%</span></div>
                 <div class="progress-track"><div class="progress-fill" style="width:${cpu}%"></div></div>
               </div>
               <div>
-                <div style="display:flex;justify-content:space-between;"><span class="muted">RAM</span><span class="mono">${mem.toFixed(1)}%</span></div>
+                <div class="sysinfo-metric-head"><span class="muted">RAM</span><span class="mono">${mem.toFixed(1)}%</span></div>
                 <div class="progress-track"><div class="progress-fill" style="width:${mem}%"></div></div>
               </div>
             </div>
@@ -1176,7 +1178,7 @@ export const widgetRenderers = {
         <div class="stat-box"><div class="stat-label">VMs actives</div><div class="stat-value">${d.vms_running ?? 0} / ${d.vms_total ?? 0}</div></div>
         <div class="stat-box"><div class="stat-label">Conteneurs LXC</div><div class="stat-value">${d.lxc_running ?? 0} / ${d.lxc_total ?? 0}</div></div>
       </div>
-      ${nodesHTML}
+      ${nodesHTML ? `<div class="proxmox-nodes w-section-secondary">${nodesHTML}</div>` : ""}
     `;
   },
 
@@ -1296,6 +1298,7 @@ export const widgetRenderers = {
 
   sysinfo(container, widget, payload, ctx) {
     if (payload.status === "degraded" && !payload.data) {
+      setWidgetHeaderStatus(container, payload, "Hors ligne");
       container.innerHTML = "";
       container.appendChild(renderDegraded(payload.error, widget.id, ctx.refreshWidget));
       return;
@@ -1319,48 +1322,52 @@ export const widgetRenderers = {
     const cpu = Math.min(100, Math.max(0, Number(d.cpu_pct || 0)));
     const ram = Math.min(100, Math.max(0, Number(d.mem_pct || 0)));
     const disk = Math.min(100, Math.max(0, Number(d.disk_pct || 0)));
+    const upTxt = fmtUptime(d.uptime_sec);
+    setWidgetHeaderStatus(container, payload, `up ${upTxt}`, true);
 
     container.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;font-size:0.78rem;">
-        <span class="status-pill"><span class="status-dot"></span>${esc(d.hostname || "Hôte")}</span>
-        <span class="mono muted">up ${fmtUptime(d.uptime_sec)}</span>
-      </div>
-      <div class="form-stack" style="gap:9px;">
-        ${showCPU ? `
-          <div>
-            <div style="display:flex;justify-content:space-between;font-size:0.78rem;">
-              <span class="muted">CPU ${d.load_avg ? `(${esc(d.load_avg)})` : ""}</span>
-              <span class="mono">${cpu.toFixed(1)}%</span>
-            </div>
-            <div class="progress-track"><div class="progress-fill" style="width:${cpu}%"></div></div>
-          </div>
-        ` : ""}
-        ${showRAM ? `
-          <div>
-            <div style="display:flex;justify-content:space-between;font-size:0.78rem;">
-              <span class="muted">RAM (${esc(d.mem_used_human)} / ${esc(d.mem_total_human)})</span>
-              <span class="mono">${ram.toFixed(1)}%</span>
-            </div>
-            <div class="progress-track"><div class="progress-fill" style="width:${ram}%"></div></div>
-          </div>
-        ` : ""}
-        ${showDisk ? `
-          <div>
-            <div style="display:flex;justify-content:space-between;font-size:0.78rem;">
-              <span class="muted">Disque (${esc(d.disk_used_human)} / ${esc(d.disk_total_human)})</span>
-              <span class="mono">${disk.toFixed(1)}%</span>
-            </div>
-            <div class="progress-track"><div class="progress-fill" style="width:${disk}%"></div></div>
-          </div>
-        ` : ""}
-      </div>
-      ${showDocker ? `
-        <div class="stat-grid cols-3" style="margin-top:12px;">
-          <div class="stat-box"><div class="stat-label">Docker Actifs</div><div class="stat-value" style="color:var(--success);">${d.docker.running}</div></div>
-          <div class="stat-box"><div class="stat-label">Arrêtés</div><div class="stat-value">${d.docker.stopped}</div></div>
-          <div class="stat-box"><div class="stat-label">Unhealthy</div><div class="stat-value" style="color:${d.docker.unhealthy > 0 ? "var(--danger)" : "inherit"};">${d.docker.unhealthy}</div></div>
+      <div class="sysinfo-widget">
+        <div class="sysinfo-meta">
+          <span class="status-pill"><span class="status-dot"></span><span class="sysinfo-host">${esc(d.hostname || "Hôte")}</span></span>
+          <span class="mono muted sysinfo-uptime">up ${upTxt}</span>
         </div>
-      ` : ""}
+        <div class="sysinfo-bars">
+          ${showCPU ? `
+            <div class="sysinfo-metric" title="CPU ${cpu.toFixed(1)}%${d.load_avg ? ` · load ${esc(d.load_avg)}` : ""}">
+              <div class="sysinfo-metric-head">
+                <span class="sysinfo-label">CPU${d.load_avg ? `<span class="sysinfo-detail"> (${esc(d.load_avg)})</span>` : ""}</span>
+                <span class="mono sysinfo-pct">${cpu.toFixed(1)}%</span>
+              </div>
+              <div class="progress-track"><div class="progress-fill" style="width:${cpu}%"></div></div>
+            </div>
+          ` : ""}
+          ${showRAM ? `
+            <div class="sysinfo-metric" title="RAM ${ram.toFixed(1)}% (${esc(d.mem_used_human)} / ${esc(d.mem_total_human)})">
+              <div class="sysinfo-metric-head">
+                <span class="sysinfo-label">RAM<span class="sysinfo-detail"> (${esc(d.mem_used_human)} / ${esc(d.mem_total_human)})</span></span>
+                <span class="mono sysinfo-pct">${ram.toFixed(1)}%</span>
+              </div>
+              <div class="progress-track"><div class="progress-fill" style="width:${ram}%"></div></div>
+            </div>
+          ` : ""}
+          ${showDisk ? `
+            <div class="sysinfo-metric" title="Disque ${disk.toFixed(1)}% (${esc(d.disk_used_human)} / ${esc(d.disk_total_human)})">
+              <div class="sysinfo-metric-head">
+                <span class="sysinfo-label">Disque<span class="sysinfo-detail"> (${esc(d.disk_used_human)} / ${esc(d.disk_total_human)})</span></span>
+                <span class="mono sysinfo-pct">${disk.toFixed(1)}%</span>
+              </div>
+              <div class="progress-track"><div class="progress-fill" style="width:${disk}%"></div></div>
+            </div>
+          ` : ""}
+        </div>
+        ${showDocker ? `
+          <div class="stat-grid cols-3 sysinfo-docker w-section-secondary">
+            <div class="stat-box"><div class="stat-label">Actifs</div><div class="stat-value" style="color:var(--success);">${d.docker.running}</div></div>
+            <div class="stat-box"><div class="stat-label">Arrêtés</div><div class="stat-value">${d.docker.stopped}</div></div>
+            <div class="stat-box"><div class="stat-label">Unhealthy</div><div class="stat-value" style="color:${d.docker.unhealthy > 0 ? "var(--danger)" : "inherit"};">${d.docker.unhealthy}</div></div>
+          </div>
+        ` : ""}
+      </div>
     `;
   },
 
@@ -1865,6 +1872,7 @@ export const widgetRenderers = {
 
   uptime(container, widget, payload, ctx) {
     if (payload.status === "degraded" && !payload.data) {
+      setWidgetHeaderStatus(container, payload, "Hors ligne");
       container.innerHTML = "";
       container.appendChild(renderDegraded(payload.error, widget.id, ctx.refreshWidget));
       return;
@@ -1876,9 +1884,10 @@ export const widgetRenderers = {
       return;
     }
     const allOk = Number(d.offline || 0) === 0;
+    setWidgetHeaderStatus(container, payload, `${d.online ?? 0}/${d.total ?? 0} en ligne`, allOk);
     let histHours = Number(widget.config?.history_hours || 24) === 168 ? 168 : 24;
     container.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;gap:8px;">
+      <div class="widget-inline-bar">
         <span class="status-pill ${allOk ? "" : "degraded"}">
           <span class="status-dot"></span>${d.online ?? 0} / ${d.total ?? 0} en ligne
         </span>
@@ -1887,7 +1896,7 @@ export const widgetRenderers = {
           <button type="button" data-up-h="168" class="${histHours === 168 ? "active" : ""}" style="padding:2px 8px;font-size:0.7rem;">7j</button>
         </div>
       </div>
-      <div class="rss-list">
+      <div class="rss-list uptime-list">
         ${services.map((s) => {
           const detail = s.online
             ? `En ligne${s.status_code ? ` (HTTP ${s.status_code}, ${s.latency_ms} ms)` : ` (${s.latency_ms} ms)`}`
@@ -1939,33 +1948,36 @@ export const widgetRenderers = {
 
   docker(container, widget, payload, ctx) {
     if (payload.status === "degraded" && !payload.data) {
+      setWidgetHeaderStatus(container, payload, "Hors ligne");
       container.innerHTML = "";
       container.appendChild(renderDegraded(payload.error, widget.id, ctx.refreshWidget));
       return;
     }
     const d = payload?.data || {};
     if (d.available === false) {
+      setWidgetHeaderStatus(container, payload, "Indisponible");
       container.innerHTML = `<p class="muted">${esc(d.message || "Socket Docker non disponible.")}</p>`;
       return;
     }
     const containers = d.containers || [];
     const allowControls = widget.config?.allow_controls !== false;
+    setWidgetHeaderStatus(container, payload, `${d.running ?? 0}/${d.total ?? 0} actifs`, Number(d.running || 0) > 0);
     container.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+      <div class="widget-inline-bar">
         <span class="status-pill"><span class="status-dot"></span>${d.running ?? 0} actifs / ${d.total ?? 0}</span>
         ${d.stopped > 0 ? `<span class="muted" style="font-size:0.76rem;">${d.stopped} arrêté${d.stopped > 1 ? "s" : ""}</span>` : ""}
       </div>
-      <div class="rss-list" style="overflow-y:auto;">
+      <div class="rss-list docker-list">
         ${containers.map((c) => `
-          <div class="rss-item" style="cursor:default;align-items:center;">
+          <div class="rss-item docker-item" style="cursor:default;align-items:center;">
             <div style="min-width:0;display:flex;align-items:center;gap:8px;flex:1;">
               <span class="ping-dot ${c.state === "running" ? "online" : "offline"}"></span>
-              <div style="min-width:0;">
+              <div style="min-width:0;flex:1;">
                 <div class="rss-title" style="font-weight:500;">${esc(c.name)}</div>
-                <div class="muted" style="font-size:0.7rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(c.status)}</div>
+                <div class="muted docker-status">${esc(c.status)}</div>
               </div>
             </div>
-            <div style="display:flex;gap:3px;flex-shrink:0;">
+            <div class="docker-acts">
               <button type="button" class="widget-ctrl-btn" data-dk-logs="${esc(c.id)}" data-dk-name="${esc(c.name)}" title="Voir les 100 dernières lignes de logs">${iconSVG("file-text", 13)}</button>
               ${allowControls ? (c.state === "running" ? `
                 <button type="button" class="widget-ctrl-btn" data-dk-id="${esc(c.id)}" data-dk-act="restart" title="Redémarrer">${iconSVG("refresh", 13)}</button>

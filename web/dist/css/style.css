@@ -2992,6 +2992,105 @@ body.readonly-mode .widget-controls [data-action="delete"] {
 }
 
 /* Adaptation automatique en 3 modes (Compact / Standard / Large) selon la taille réelle du widget */
+.sysinfo-widget {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(8px, 3cqh, 14px);
+  min-height: 0;
+  width: 100%;
+}
+.sysinfo-meta,
+.widget-inline-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.78rem;
+  min-width: 0;
+  flex-shrink: 0;
+}
+.widget-inline-bar {
+  margin-bottom: 8px;
+}
+.sysinfo-host {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 180px;
+}
+.sysinfo-uptime {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.sysinfo-bars {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: clamp(7px, 2.8cqh, 12px);
+  min-width: 0;
+}
+.sysinfo-metric {
+  min-width: 0;
+}
+.sysinfo-metric-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.78rem;
+  min-width: 0;
+}
+.sysinfo-label {
+  color: var(--text-muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sysinfo-pct {
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.sysinfo-docker {
+  margin-top: 2px;
+}
+.proxmox-nodes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+.proxmox-node-card {
+  padding: 9px 11px;
+}
+.proxmox-node-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  min-width: 0;
+}
+.proxmox-node-up {
+  font-size: 0.74rem;
+}
+.docker-list {
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+}
+.docker-status {
+  font-size: 0.7rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.docker-acts {
+  display: flex;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
 @container widget-content (min-width: 480px) {
   .w-sections.has-multi {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2999,26 +3098,76 @@ body.readonly-mode .widget-controls [data-action="delete"] {
   }
 }
 @container widget-content (max-width: 360px) {
-  .stat-grid.cols-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .stat-box { padding: 8px 9px; }
-  .stat-value { font-size: 1.04rem; }
+  .stat-grid.cols-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .stat-box { padding: 7px 8px; }
+  .stat-label { font-size: 0.62rem; letter-spacing: 0.02em; }
+  .stat-value { font-size: clamp(0.84rem, 4.2cqw, 1.04rem); }
 }
-@container widget-content (max-width: 230px) {
+@container widget-content (max-width: 290px) {
+  .sysinfo-detail,
+  .proxmox-node-up,
+  .uptime-bars,
+  .docker-status {
+    display: none;
+  }
+}
+@container widget-content (max-width: 235px) {
   .stat-grid,
   .stat-grid.cols-3 { grid-template-columns: 1fr; gap: 6px; }
   .stat-box { padding: 6px 8px; }
-  .stat-label { font-size: 0.68rem; }
+  .stat-label { font-size: 0.66rem; }
   .stat-value { font-size: 0.94rem; }
   .recent-item { flex-wrap: wrap; gap: 2px 6px; padding: 5px 8px; font-size: 0.74rem; }
   .w-section-secondary { display: none; }
 }
+@container widget-content (max-height: 175px) {
+  .w-section-secondary { display: none; }
+  .sysinfo-meta,
+  .widget-inline-bar { display: none; }
+  .sysinfo-widget { gap: 6px; }
+  .sysinfo-bars { gap: 6px; }
+  .stat-box { padding: 7px 9px; }
+  .stat-value { font-size: 0.98rem; }
+}
+@container widget-content (min-width: 320px) and (max-height: 118px) {
+  .sysinfo-widget {
+    height: 100%;
+    justify-content: center;
+  }
+  .sysinfo-bars {
+    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+    gap: clamp(6px, 2cqw, 12px);
+  }
+  .sysinfo-metric {
+    padding: 7px 10px;
+    border-radius: var(--radius-sm);
+    background: linear-gradient(180deg, rgba(148, 163, 184, 0.08), rgba(148, 163, 184, 0.03));
+    border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+  }
+  .sysinfo-detail { display: none; }
+  .sysinfo-metric-head { font-size: 0.74rem; }
+  .sysinfo-metric .progress-track { margin-top: 5px; }
+}
+@container widget-content (max-width: 319px) and (max-height: 118px) {
+  .sysinfo-bars { gap: 4px; }
+  .sysinfo-detail { display: none; }
+  .sysinfo-metric-head { font-size: 0.72rem; }
+  .sysinfo-metric .progress-track { height: 4px; margin-top: 3px; }
+}
 @container tile (max-height: 145px) {
   .w-section-secondary { display: none; }
   .stat-box { padding: 6px 8px; }
-  .stat-value { font-size: 0.98rem; }
+  .stat-value { font-size: 0.96rem; }
+}
+@container tile (max-width: 340px) {
+  .widget-size-pills [data-quick-w] { display: none; }
 }
 @container tile (max-width: 240px) {
-  .widget-header-status { display: none; }
+  .widget-header-status,
+  .widget-size-pills { display: none; }
   .widget-title { font-size: 0.82rem; }
 }
 @container tile (max-height: 110px) {
@@ -4835,7 +4984,7 @@ select option:checked, .select option:checked {
   display: grid;
   grid-template-columns: repeat(24, minmax(0, 1fr));
   grid-auto-rows: 44px;
-  gap: 8px;
+  gap: 12px;
   position: relative;
   grid-column: 1 / -1;
   margin-bottom: 24px;
@@ -5523,12 +5672,12 @@ select option:checked, .select option:checked {
   padding: 0;
 }
 .canvas-tile.canvas-widget-tile:not([data-widget-type="clock"]):not([data-widget-type="weather"]) > .widget-header {
-  padding: 12px 14px 9px;
+  padding: clamp(9px, 3cqmin, 15px) clamp(12px, 4cqmin, 18px) clamp(7px, 2.4cqmin, 11px);
   margin-bottom: 0;
   flex-shrink: 0;
 }
 .canvas-tile.canvas-widget-tile > .widget-body {
-  padding: 10px 14px 12px;
+  padding: clamp(10px, 3.4cqmin, 16px) clamp(12px, 4cqmin, 18px) clamp(11px, 3.8cqmin, 17px);
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -5543,8 +5692,35 @@ select option:checked, .select option:checked {
   justify-content: center;
   align-items: center;
 }
+@container tile (max-height: 122px) {
+  .canvas-tile.canvas-widget-tile:not([data-widget-type="clock"]):not([data-widget-type="weather"]) > .widget-header {
+    padding: 5px 12px 4px;
+    gap: 6px;
+    border-bottom-color: color-mix(in srgb, var(--border) 45%, transparent);
+  }
+  .canvas-tile.canvas-widget-tile:not([data-widget-type="clock"]):not([data-widget-type="weather"]) > .widget-header .widget-title-icon {
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+  }
+  .canvas-tile.canvas-widget-tile:not([data-widget-type="clock"]):not([data-widget-type="weather"]) > .widget-header .widget-title-icon svg {
+    width: 11px;
+    height: 11px;
+  }
+  .canvas-tile.canvas-widget-tile:not([data-widget-type="clock"]):not([data-widget-type="weather"]) > .widget-header .widget-title {
+    font-size: 0.78rem;
+  }
+  .canvas-tile.canvas-widget-tile:not([data-widget-type="clock"]):not([data-widget-type="weather"]) > .widget-header .widget-ctrl-btn {
+    width: 22px;
+    height: 22px;
+  }
+  .canvas-tile.canvas-widget-tile:not([data-widget-type="clock"]):not([data-widget-type="weather"]) > .widget-body {
+    padding: 6px 12px 8px;
+  }
+}
 @container tile (max-height: 110px) {
-  .canvas-tile.canvas-widget-tile > .widget-header {
+  .canvas-tile.canvas-widget-tile[data-widget-type="clock"] > .widget-header,
+  .canvas-tile.canvas-widget-tile[data-widget-type="weather"] > .widget-header {
     position: absolute;
     top: 4px;
     right: 6px;
@@ -5557,11 +5733,14 @@ select option:checked, .select option:checked {
     justify-content: flex-end;
     transition: opacity 140ms ease;
   }
-  .canvas-tile.canvas-widget-tile > .widget-header .widget-title-group {
+  .canvas-tile.canvas-widget-tile[data-widget-type="clock"] > .widget-header .widget-title-group,
+  .canvas-tile.canvas-widget-tile[data-widget-type="weather"] > .widget-header .widget-title-group {
     display: none;
   }
-  .canvas-tile.canvas-widget-tile:hover > .widget-header,
-  .canvas-tile.canvas-widget-tile.canvas-editing > .widget-header {
+  .canvas-tile.canvas-widget-tile[data-widget-type="clock"]:hover > .widget-header,
+  .canvas-tile.canvas-widget-tile[data-widget-type="clock"].canvas-editing > .widget-header,
+  .canvas-tile.canvas-widget-tile[data-widget-type="weather"]:hover > .widget-header,
+  .canvas-tile.canvas-widget-tile[data-widget-type="weather"].canvas-editing > .widget-header {
     opacity: 1;
     pointer-events: auto;
   }

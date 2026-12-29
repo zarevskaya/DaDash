@@ -1964,6 +1964,11 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       const startX = e.clientX;
       const startY = e.clientY;
       const startScrollY = window.scrollY;
+      const tileRect0 = tile.getBoundingClientRect();
+      const tileLeftInPage = tileRect0.left + window.scrollX;
+      const tileTopInPage = tileRect0.top + startScrollY;
+      const grabOffsetX = (startX + window.scrollX) - (tileRect0.right + window.scrollX);
+      const grabOffsetY = (startY + startScrollY) - (tileRect0.bottom + startScrollY);
       const cw = Math.max(1, Math.min(cols, it.rect.w));
       const orig = { ...it.rect, x: Math.max(1, Math.min(cols + 1 - cw, it.rect.x)), w: cw };
       const minW = Math.max(1, Math.min(cols, Number(minWidth || 1)));
@@ -1973,13 +1978,17 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       let lastPushed = null;
       let lastClientX = startX;
       let lastClientY = startY;
-      const prevPadBottom = containerEl.style.paddingBottom;
       const prevMinH = containerEl.style.minHeight;
-      if (axisY) {
-        const curContainerH = containerEl.getBoundingClientRect().height;
-        if (curContainerH > 0) containerEl.style.minHeight = `${Math.ceil(curContainerH)}px`;
-        containerEl.style.paddingBottom = "640px";
-      }
+      let peakContainerH = 0;
+      const lockContainerPeakHeight = () => {
+        if (!axisY) return;
+        const h = Math.ceil(containerEl.getBoundingClientRect().height);
+        if (h > peakContainerH) {
+          peakContainerH = h;
+          containerEl.style.minHeight = `${peakContainerH}px`;
+        }
+      };
+      lockContainerPeakHeight();
 
       tile.classList.add("canvas-resizing");
       tile.classList.remove("cat-fit-content");
@@ -1988,22 +1997,45 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       badge.textContent = `${formatGridSpan(target.w)}×${formatGridSpan(target.h)}`;
       tile.appendChild(badge);
 
+      const snapResize = (rawFloat, currentVal, minVal, maxVal, deadzone = 0.22) => {
+        const clamped = Math.max(minVal, Math.min(maxVal, rawFloat));
+        const cand = Math.round(clamped);
+        if (cand === currentVal) return currentVal;
+        if (cand > currentVal && clamped < currentVal + 0.5 + deadzone) return currentVal;
+        if (cand < currentVal && clamped > currentVal - 0.5 - deadzone) return currentVal;
+        return cand;
+      };
+
       const updateResize = () => {
-        const dx = axisX ? lastClientX - startX : 0;
-        const dy = axisY ? (lastClientY + window.scrollY) - (startY + startScrollY) : 0;
-        const nw = axisX ? Math.max(minW, Math.min(cols, Math.round(orig.w + dx / stepX))) : orig.w;
-        const nx = axisX ? Math.max(1, Math.min(orig.x, cols + 1 - nw)) : orig.x;
-        const nh = axisY ? Math.max(minH, Math.min(CANVAS_MAX_ROWS, Math.round(orig.h + dy / stepY))) : orig.h;
+        let nw = orig.w;
+        let nx = orig.x;
+        let nh = orig.h;
+        if (axisX) {
+          const desiredPxW = (lastClientX + window.scrollX - grabOffsetX) - tileLeftInPage;
+          const rawW = (desiredPxW + gap) / stepX;
+          nw = snapResize(rawW, target.w, minW, cols, 0.2);
+          nx = Math.max(1, Math.min(orig.x, cols + 1 - nw));
+        }
+        if (axisY) {
+          const desiredPxH = (lastClientY + window.scrollY - grabOffsetY) - tileTopInPage;
+          const rawH = (desiredPxH + gap) / stepY;
+          nh = snapResize(rawH, target.h, minH, CANVAS_MAX_ROWS, 0.22);
+        }
         if (nx !== target.x || nw !== target.w || nh !== target.h) {
           target = { x: nx, y: orig.y, w: nw, h: nh };
           applyCanvasTileRect(tile, target, cols);
           badge.textContent = `${formatGridSpan(target.w)}×${formatGridSpan(target.h)}`;
           lastPushed = applyPushedPreview(target, snap, cols);
           if (onLiveResize) onLiveResize(target);
+          lockContainerPeakHeight();
         }
       };
 
-      const scroller = axisY ? createEdgeAutoScroller(() => updateResize()) : { update() {}, stop() {} };
+      const maxResizeScrollY = () => {
+        const tileBottomInPage = tileTopInPage + target.h * stepY - gap;
+        return Math.max(startScrollY, Math.ceil(tileBottomInPage - window.innerHeight + stepY * 3 + 96));
+      };
+      const scroller = axisY ? createEdgeAutoScroller(() => updateResize(), maxResizeScrollY) : { update() {}, stop() {} };
       const onMove = (ev) => {
         lastClientX = ev.clientX;
         lastClientY = ev.clientY;
@@ -2018,7 +2050,6 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
         window.removeEventListener("pointerup", onUp);
         window.removeEventListener("pointercancel", onUp);
         if (axisY) {
-          containerEl.style.paddingBottom = prevPadBottom;
           containerEl.style.minHeight = prevMinH;
         }
         tile.classList.remove("canvas-resizing", "canvas-resize-blocked");
@@ -2131,6 +2162,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
 
   // Vraies cases carrées dynamiques : la hauteur d'une sous-ligne = largeur réelle d'une sous-colonne (0.5 unité)
   let liveSquareSize = 44;
+  let liveCanvasGap = 12;
   const catRowSyncers = [];
   state.widgetFitters = new Map();
   let applyCollapsedVisualLayout = () => {};
@@ -2138,7 +2170,8 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     const w = canvas.getBoundingClientRect().width;
     if (w <= 0) return;
     const cs = getComputedStyle(canvas);
-    const gap = parseFloat(cs.columnGap || cs.gap || "8") || 8;
+    const gap = parseFloat(cs.columnGap || cs.gap || "12") || 12;
+    liveCanvasGap = gap;
     const isMobile = window.innerWidth <= 720;
     const cols = isMobile ? 4 : CANVAS_COLS;
     const colW = Math.max(isMobile ? 56 : 28, Math.floor((w - gap * (cols - 1)) / cols));
@@ -2429,14 +2462,16 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         const headerH = headerEl && getComputedStyle(headerEl).position !== "absolute"
           ? headerEl.getBoundingClientRect().height + (parseFloat(getComputedStyle(headerEl).marginBottom) || 0)
           : 0;
-        const contentH = Math.ceil(headerH + bEl.scrollHeight + 4);
+        const tileCS = getComputedStyle(tile);
+        const borderV = (parseFloat(tileCS.borderTopWidth) || 0) + (parseFloat(tileCS.borderBottomWidth) || 0);
+        const contentH = Math.ceil(headerH + bEl.scrollHeight + borderV + 4);
         bEl.style.flex = prevFlex;
         bEl.style.height = prevH;
         bEl.style.overflow = prevOverflow;
         if (contentH <= 16) return;
-        const gap = 8;
+        const gap = liveCanvasGap;
         let nextH = 2;
-        while (nextH < 14) {
+        while (nextH < 24) {
           const totalPx = nextH * liveSquareSize + (nextH - 1) * gap;
           if (totalPx >= contentH) break;
           nextH++;
@@ -2796,7 +2831,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       return tabH + 16; // 12px padding (6+6) + 2px bordure + 2px marge de sécurité
     };
     const getInnerRowH = () => computeCategoryInnerRowHeight(innerGrid, getCatCols(), liveSquareSize, 6);
-    const getCatMinH = () => computeCategoryMinHeight(appEntries, liveSquareSize, 8, getInnerRowH(), 6, getCatChrome());
+    const getCatMinH = () => computeCategoryMinHeight(appEntries, liveSquareSize, liveCanvasGap, getInnerRowH(), 6, getCatChrome());
     const syncInnerRowHeight = () => {
       const rowH = getInnerRowH();
       innerGrid.style.gridAutoRows = `${rowH}px`;
