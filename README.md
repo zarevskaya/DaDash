@@ -5,6 +5,13 @@
 <h1 align="center">DaDash</h1>
 
 <p align="center">
+  <a href="https://github.com/zarevskaya/DaDash/releases"><img src="https://img.shields.io/badge/version-2.5.5-blue" alt="Version 2.5.5"></a>
+  <img src="https://img.shields.io/badge/Docker-Compose-2496ED" alt="Docker Compose">
+  <img src="https://img.shields.io/badge/Go-1.24-00ADD8" alt="Go 1.24">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-lightgrey" alt="Licence MIT"></a>
+</p>
+
+<p align="center">
   <strong>Un tableau de bord simple et rapide pour regrouper vos services auto-hébergés.</strong><br />
   Tout tient dans un seul conteneur Docker : raccourcis, widgets modulaires, suivi de disponibilité, alertes et 50+ intégrations prêtes à l'emploi.
 </p>
@@ -42,18 +49,14 @@
 Jellyfin, Immich, Komga, Plex, Emby, Overseerr, Jellyseerr, Tautulli, Audiobookshelf, Kavita, Radarr, Sonarr, Lidarr, Readarr, Prowlarr, Bazarr, autobrr, SABnzbd, NZBGet, **Transmission (JSON-RPC)**, **qBittorrent (cookie login)**, AdGuard Home, Pi-hole, **Nginx Proxy Manager (JWT login)**, Traefik, Glances, Netdata, Prometheus, Grafana, Uptime Kuma, Speedtest Tracker, Tailscale, OPNsense, Proxmox VE, Proxmox Backup Server, Portainer, Syncthing, TrueNAS, Home Assistant, **Nextcloud**, Paperless-ngx, Gitea / Forgejo, GitLab, GitHub, Authentik, Cloudflare, Miniflux, Gotify, Linkding, changedetection.io, n8n, Mealie, Vikunja…
 
 ### Healthcheck, Alertes & Historique
-- Moniteur dédié (`internal/healthcheck`) exécuté en arrière-plan (pool de 8 workers, `sync.RWMutex`, lecture instantanée via `GET /api/services/health`).
-- **Cache DNS IPv4 intégré** (TTL 5 min, sémaphore DNS) pour éviter la saturation du résolveur interne Docker (`127.0.0.11`).
-- Méthode `HEAD` avec fallback `GET` sur `400`/`405`/`501` ; codes `2xx`/`3xx`/`401`/`403` considérés `up` (compatible SSO / Cosmos Cloud).
-- **Historique SQLite** avec purge automatique à 7 jours (`GET /api/services/health/history`).
-- **Alertes automatiques** sur transition `up → down` / `down → up` avec **seuil anti-faux-positifs** (échecs consécutifs configurables) : **ntfy**, **Discord**, **Gotify**, **Telegram**, **Webhook JSON générique**.
+- **Suivi automatique en arrière-plan** : vérification régulière de vos services (compatible SSO / pages protégées) avec latence et **historique de disponibilité sur 7 jours**.
+- **Alertes automatiques** en cas de coupure ou de retour en ligne, avec **seuil anti-faux-positifs** (nombre d'échecs consécutifs) vers **ntfy**, **Discord**, **Gotify**, **Telegram** ou **Webhook**.
 
 ### Sécurité & Sauvegardes
-- Clés API chiffrées au repos en **AES-256-GCM**.
-- Protection par mot de passe (bcrypt + cookie HMAC HttpOnly + anti brute-force).
-- **SSO / Forward Auth** (Authentik, Authelia, Pocket ID) avec **rôles serveur `admin` / `viewer`**.
-- **Export / Import JSON** avec option d'export des intégrations **chiffré par phrase de passe portable**.
-- **Sauvegardes automatiques SQLite** dans `/app/data/backups/` avec rotation configurable.
+- Clés API chiffrées au repos (**AES-256-GCM**).
+- Protection par mot de passe et **SSO / Forward Auth** (Authentik, Authelia, Pocket ID) avec rôles `admin` / `viewer`.
+- **Export / Import JSON** (avec option chiffrée par mot de passe pour les clés d'intégrations).
+- **Sauvegardes automatiques SQLite** dans `data/backups/` avec rotation et **restauration depuis l'interface**.
 
 ---
 
@@ -103,6 +106,7 @@ Vos réglages (`.env`) et vos données (`data/`) sont conservés.
 | `WIDGET_TIMEOUT_SEC` | `5` | Timeout des requêtes widgets |
 | `HEALTHCHECK_INTERVAL_SEC` | `30` | Intervalle du moniteur healthcheck |
 | `HEALTHCHECK_INSECURE_TLS` | `true` | Accepter les certificats locaux auto-signés |
+| `TRUSTED_PROXIES` | *(vide)* | IP/CIDR du reverse proxy autorisés pour les en-têtes SSO / IP client |
 
 ---
 
