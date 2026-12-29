@@ -3090,10 +3090,10 @@ body.readonly-mode .widget-controls [data-action="delete"] {
   flex-shrink: 0;
 }
 
-@container widget-content (min-width: 480px) {
+@container widget-content (min-width: 410px) {
   .w-sections.has-multi {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
+    gap: 10px;
   }
 }
 @container widget-content (max-width: 360px) {
@@ -5826,11 +5826,13 @@ select option:checked, .select option:checked {
   grid-template-columns: repeat(12, minmax(0, 1fr));
   grid-auto-rows: auto;
   gap: 16px;
-  align-items: start;
+  align-items: stretch;
   width: 100%;
 }
 
 .wb-card {
+  display: flex;
+  flex-direction: column;
   grid-column: span 6;
   grid-row: auto !important;
   height: auto !important;
@@ -5839,6 +5841,9 @@ select option:checked, .select option:checked {
   container-type: inline-size;
   container-name: tile;
   overflow: visible;
+}
+.wb-card.wb-cat-card.cat-collapsed {
+  align-self: start;
 }
 .wb-card.wb-span-3 { grid-column: span 3; }
 .wb-card.wb-span-4 { grid-column: span 4; }
@@ -5891,10 +5896,64 @@ select option:checked, .select option:checked {
 }
 
 .wb-body {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: visible;
   height: auto;
   container-type: inline-size;
   container-name: widget-content;
+}
+
+/* Harmonisation automatique de hauteur sur les cartes widgets (hors catégories d'apps) */
+.wb-card:not(.wb-cat-card):not(.wb-free-card) > .wb-body {
+  max-height: 295px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.wb-card:not(.wb-cat-card):not(.wb-free-card):hover > .wb-body {
+  scrollbar-color: color-mix(in srgb, var(--text-muted) 38%, transparent) transparent;
+}
+.wb-card:not(.wb-cat-card):not(.wb-free-card) > .wb-body::-webkit-scrollbar {
+  width: 5px;
+}
+.wb-card:not(.wb-cat-card):not(.wb-free-card) > .wb-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+.wb-card:not(.wb-cat-card):not(.wb-free-card) > .wb-body::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+}
+.wb-card:not(.wb-cat-card):not(.wb-free-card):hover > .wb-body::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-muted) 38%, transparent);
+}
+.wb-card[data-widget-type="iframe"] > .wb-body {
+  max-height: 460px;
+  overflow: hidden;
+  padding-right: 0;
+}
+.wb-card[data-widget-type="clock"] > .wb-body,
+.wb-card[data-widget-type="weather"] > .wb-body {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.wb-body .recent-list {
+  gap: 5px;
+}
+.wb-body .recent-item {
+  padding: 6px 9px;
+}
+.wb-body .w-sections {
+  margin-top: 8px;
+  gap: 8px;
+}
+@media (max-width: 768px) {
+  .wb-card:not(.wb-cat-card):not(.wb-free-card) > .wb-body {
+    max-height: 360px;
+  }
 }
 
 /* Catégories & icônes d'applications dans le Bento unifié */
