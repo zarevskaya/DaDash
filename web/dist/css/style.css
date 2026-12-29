@@ -5904,9 +5904,20 @@ select option:checked, .select option:checked {
   container-name: widget-content;
 }
 
-/* Harmonisation automatique de hauteur sur les cartes widgets (hors catégories d'apps) */
-.wb-card:not(.wb-cat-card):not(.wb-free-card) > .wb-body {
-  max-height: 295px;
+/* Uniformisation automatique de hauteur pour toutes les cartes widgets (hors catégories d'apps et iframe) */
+.wb-card:not(.wb-cat-card):not(.wb-free-card):not([data-widget-type="iframe"]) {
+  height: 260px !important;
+  padding: 14px 16px;
+}
+.wb-card:not(.wb-cat-card):not(.wb-free-card):not([data-widget-type="iframe"]) > .wb-header {
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  flex-shrink: 0;
+}
+.wb-card:not(.wb-cat-card):not(.wb-free-card):not([data-widget-type="iframe"]) > .wb-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
   overflow-y: auto;
   overflow-x: hidden;
   padding-right: 2px;
@@ -5939,6 +5950,8 @@ select option:checked, .select option:checked {
   display: flex;
   flex-direction: column;
   justify-content: center;
+  overflow: hidden;
+  padding-right: 0;
 }
 .wb-body .recent-list {
   gap: 5px;
@@ -5950,9 +5963,10 @@ select option:checked, .select option:checked {
   margin-top: 8px;
   gap: 8px;
 }
-@media (max-width: 768px) {
-  .wb-card:not(.wb-cat-card):not(.wb-free-card) > .wb-body {
-    max-height: 360px;
+@media (max-width: 720px) {
+  .wb-card:not(.wb-cat-card):not(.wb-free-card):not([data-widget-type="iframe"]) {
+    height: auto !important;
+    max-height: 340px;
   }
 }
 
@@ -6374,14 +6388,13 @@ select option:checked, .select option:checked {
 /* Hauteurs équilibrées pour les widgets visuels sans contenu liste */
 .wb-card[data-widget-type="clock"] {
   padding: 0;
-  height: 148px !important;
   overflow: hidden;
   container-type: size;
 }
 .wb-card[data-widget-type="weather"] {
   padding: 0;
-  min-height: 184px;
   overflow: hidden;
+  container-type: size;
 }
 .wb-card[data-widget-type="clock"] > .wb-body,
 .wb-card[data-widget-type="weather"] > .wb-body {
@@ -6389,6 +6402,7 @@ select option:checked, .select option:checked {
   overflow: hidden;
   justify-content: center;
   align-items: center;
+  container-type: size;
 }
 .wb-card[data-widget-type="iframe"] > .wb-body {
   min-height: 320px;
@@ -6432,5 +6446,6 @@ select option:checked, .select option:checked {
   .wb-card[data-widget-type="clock"],
   .wb-card[data-widget-type="weather"] {
     padding: 0;
+    height: 175px !important;
   }
 }
