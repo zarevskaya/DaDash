@@ -1748,6 +1748,7 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
     const prevContainerMinH = containerEl.style.minHeight;
     let target = { ...orig };
     let lastPushed = null;
+    let pushTimer = 0;
     let moved = false;
     let dragClone = null;
     let hoveredCatGrid = null;
@@ -1756,7 +1757,7 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
     let lastClientX = startX;
     let lastClientY = startY;
 
-    const snapWithHysteresis = (rawFloat, currentVal, minVal, maxVal, deadzone = 0.18) => {
+    const snapWithHysteresis = (rawFloat, currentVal, minVal, maxVal, deadzone = 0.32) => {
       const clamped = Math.max(minVal, Math.min(maxVal, rawFloat));
       const candidate = Math.round(clamped);
       if (candidate === currentVal) return currentVal;
@@ -1867,14 +1868,17 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
         ghost.style.display = "";
       }
 
-      const nx = snapWithHysteresis(orig.x + dx / stepX, target.x, 1, cols + 1 - orig.w);
-      const ny = snapWithHysteresis(orig.y + dy / stepY, target.y, 1, maxDragY);
+      const nx = snapWithHysteresis(orig.x + dx / stepX, target.x, 1, cols + 1 - orig.w, 0.32);
+      const ny = snapWithHysteresis(orig.y + dy / stepY, target.y, 1, maxDragY, 0.32);
       if (nx !== target.x || ny !== target.y) {
         target = { x: nx, y: ny, w: orig.w, h: orig.h };
         applyCanvasTileRect(ghost, target, cols);
         ghost.classList.remove("canvas-drop-invalid");
         ghost.textContent = `Col ${formatGridPos(target.x)} · Lig ${formatGridPos(target.y)} (${formatGridSpan(target.w)}×${formatGridSpan(target.h)})`;
-        lastPushed = applyPushedPreview(target, snap, cols);
+        if (pushTimer) clearTimeout(pushTimer);
+        pushTimer = setTimeout(() => {
+          lastPushed = applyPushedPreview(target, snap, cols);
+        }, 45);
       }
     };
 
@@ -1887,6 +1891,10 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
     };
 
     const onUp = (ev) => {
+      if (pushTimer) {
+        clearTimeout(pushTimer);
+        pushTimer = 0;
+      }
       scroller.stop();
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
@@ -1948,6 +1956,7 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       if (e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
+      try { el.setPointerCapture(e.pointerId); } catch {}
 
       const { colW, rowH, gap, cols } = getMetrics();
       const stepX = colW + gap;
@@ -1999,7 +2008,8 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
         updateResize();
       };
 
-      const onUp = () => {
+      const onUp = (ev) => {
+        try { if (ev?.pointerId !== undefined) el.releasePointerCapture(ev.pointerId); } catch {}
         scroller.stop();
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
