@@ -129,7 +129,7 @@ func (s *Server) handleCreateWidget(w http.ResponseWriter, r *http.Request) {
 		defaultRowSpan = 2
 	case "rss", "jellyfin", "proxmox":
 		defaultRowSpan = 4
-	case "bookmarks", "komga":
+	case "bookmarks", "komga", "audiobookshelf", "radarr", "sonarr", "seerr":
 		defaultRowSpan = 5
 	}
 

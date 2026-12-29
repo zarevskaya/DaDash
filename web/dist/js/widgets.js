@@ -165,6 +165,22 @@ function weatherIconSVG(name = "cloud-sun", size = 48, animated = true) {
 }
 
 // Registre modulaire des renderers frontend par type de widget
+function setWidgetHeaderStatus(container, payload, text = "En ligne", isLive = false) {
+  const card = container.closest(".widget-card, .canvas-widget-tile");
+  const controls = card?.querySelector(".widget-header .widget-controls");
+  if (!controls) return;
+  let badge = controls.querySelector(".widget-header-status");
+  if (!badge) {
+    badge = document.createElement("span");
+    badge.className = "widget-header-status";
+    controls.prepend(badge);
+  }
+  const isDegraded = payload?.status === "degraded";
+  badge.className = `widget-header-status${isDegraded ? " degraded" : (isLive ? " live" : "")}`;
+  const label = isDegraded ? "Cache" : text;
+  badge.innerHTML = `<span class="status-dot"></span><span>${esc(label)}</span>`;
+}
+
 export const widgetRenderers = {
   clock(container, widget, payload) {
     const tz = payload?.data?.tz || widget.config?.tz || "Europe/Paris";
@@ -446,6 +462,7 @@ export const widgetRenderers = {
 
   immich(container, widget, payload, ctx) {
     if (payload.status === "degraded" && !payload.data) {
+      setWidgetHeaderStatus(container, payload, "Hors ligne");
       container.innerHTML = "";
       container.appendChild(renderDegraded(payload.error, widget.id, ctx.refreshWidget));
       return;
@@ -454,24 +471,19 @@ export const widgetRenderers = {
     const pct = Math.min(100, Math.max(0, Number(d.disk_percentage || 0)));
     const showStats = widget.config?.show_stats !== false;
     const showStorage = widget.config?.show_storage !== false && d.disk_size;
+    setWidgetHeaderStatus(container, payload, "En ligne");
 
     container.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
-        <span class="status-pill ${payload.status === "degraded" ? "degraded" : ""}">
-          <span class="status-dot"></span>${payload.status === "degraded" ? "Données en cache" : "En ligne"}
-        </span>
-        ${d.base_url ? `<a href="${esc(d.base_url)}" target="_blank" rel="noopener" class="muted" style="text-decoration:none;display:inline-flex;align-items:center;gap:4px;">Ouvrir ${iconSVG("external-link", 13)}</a>` : ""}
-      </div>
       ${showStats ? `
         <div class="stat-grid cols-3">
           <div class="stat-box"><div class="stat-label">Photos</div><div class="stat-value">${fmtNum(d.photos)}</div></div>
           <div class="stat-box"><div class="stat-label">Vidéos</div><div class="stat-value">${fmtNum(d.videos)}</div></div>
-          <div class="stat-box"><div class="stat-label">Bibliothèque</div><div class="stat-value" style="font-size:1.05rem;">${esc(d.usage_human || "0 o")}</div></div>
+          <div class="stat-box"><div class="stat-label">Bibliothèque</div><div class="stat-value">${esc(d.usage_human || "0 o")}</div></div>
         </div>
       ` : ""}
       ${showStorage ? `
-        <div style="margin-top:12px;">
-          <div style="display:flex;justify-content:space-between;font-size:0.78rem;">
+        <div class="w-section-secondary" style="margin-top:10px;">
+          <div style="display:flex;justify-content:space-between;font-size:0.76rem;">
             <span class="muted">Disque (${esc(d.disk_use)} / ${esc(d.disk_size)})</span>
             <span class="mono">${pct.toFixed(0)}%</span>
           </div>
@@ -483,6 +495,7 @@ export const widgetRenderers = {
 
   jellyfin(container, widget, payload, ctx) {
     if (payload.status === "degraded" && !payload.data) {
+      setWidgetHeaderStatus(container, payload, "Hors ligne");
       container.innerHTML = "";
       container.appendChild(renderDegraded(payload.error, widget.id, ctx.refreshWidget));
       return;
@@ -491,18 +504,14 @@ export const widgetRenderers = {
     const streams = d.streams || [];
     const showStats = widget.config?.show_stats !== false;
     const showStreams = widget.config?.show_streams !== false;
-    const iconURL = resolveAppIconURL("jellyfin");
+    setWidgetHeaderStatus(
+      container,
+      payload,
+      d.playing_count > 0 ? `${d.playing_count} en cours` : "En ligne",
+      d.playing_count > 0
+    );
 
     container.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
-        <div style="display:flex;align-items:center;gap:8px;">
-          <img src="${esc(iconURL)}" alt="" style="width:20px;height:20px;object-fit:contain;" onerror="this.style.display='none'" />
-          <span class="status-pill ${payload.status === "degraded" ? "degraded" : ""}">
-            <span class="status-dot"></span>${d.playing_count > 0 ? `${d.playing_count} lecture${d.playing_count > 1 ? "s" : ""} en cours` : "En ligne"}
-          </span>
-        </div>
-        ${d.base_url ? `<a href="${esc(d.base_url)}" target="_blank" rel="noopener" class="muted" style="text-decoration:none;display:inline-flex;align-items:center;gap:4px;">Ouvrir ${iconSVG("external-link", 13)}</a>` : ""}
-      </div>
       ${showStats ? `
         <div class="stat-grid cols-3">
           <div class="stat-box"><div class="stat-label">Films</div><div class="stat-value">${fmtNum(d.movies)}</div></div>
@@ -510,37 +519,38 @@ export const widgetRenderers = {
           <div class="stat-box"><div class="stat-label">Épisodes</div><div class="stat-value">${fmtNum(d.episodes)}</div></div>
         </div>
       ` : ""}
-      ${showStreams ? (streams.length > 0 ? `
+      ${showStreams && streams.length > 0 ? `
         <div class="recent-list">
           ${streams.map((s) => `
-            <div class="stat-box" style="padding:9px 11px;">
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:0.82rem;">
+            <div class="stat-box" style="padding:8px 10px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:0.8rem;">
                 <div class="recent-title">
                   <strong>${esc(s.user)}</strong>
                   <span class="muted"> · ${esc(s.device)}</span>
                 </div>
-                <span class="status-pill ${s.paused ? "degraded" : ""}" style="font-size:0.7rem;">
+                <span class="status-pill ${s.paused ? "degraded" : ""}" style="font-size:0.68rem;">
                   ${s.playing ? (s.paused ? "Pause" : (s.play_method || "Lecture")) : "Connecté"}
                 </span>
               </div>
-              <div style="font-size:0.84rem;margin-top:4px;font-weight:500;">
+              <div style="font-size:0.82rem;margin-top:3px;font-weight:500;">
                 ${esc(s.title)}${s.subtitle ? ` <span class="muted" style="font-weight:400;">· ${esc(s.subtitle)}</span>` : ""}
               </div>
               ${s.playing ? `
-                <div style="display:flex;align-items:center;gap:8px;margin-top:5px;">
+                <div style="display:flex;align-items:center;gap:8px;margin-top:4px;">
                   <div class="progress-track" style="flex:1;margin-top:0;"><div class="progress-fill" style="width:${s.progress_pct}%"></div></div>
-                  <span class="mono muted" style="font-size:0.72rem;">${s.progress_pct}%</span>
+                  <span class="mono muted" style="font-size:0.7rem;">${s.progress_pct}%</span>
                 </div>
               ` : ""}
             </div>
           `).join("")}
         </div>
-      ` : `<p class="muted" style="margin-top:12px;">Aucune lecture en cours.</p>`) : ""}
+      ` : ""}
     `;
   },
 
   komga(container, widget, payload, ctx) {
     if (payload.status === "degraded" && !payload.data) {
+      setWidgetHeaderStatus(container, payload, "Hors ligne");
       container.innerHTML = "";
       container.appendChild(renderDegraded(payload.error, widget.id, ctx.refreshWidget));
       return;
@@ -552,24 +562,13 @@ export const widgetRenderers = {
     const showLatest = widget.config?.show_latest !== false;
     const recent = (d.recent || []).slice(0, limit);
     const latest = (d.latest || []).slice(0, limit);
+    setWidgetHeaderStatus(container, payload, "En ligne");
 
-    container.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
-        <span class="status-pill ${payload.status === "degraded" ? "degraded" : ""}">
-          <span class="status-dot"></span>${payload.status === "degraded" ? "Données en cache" : "En ligne"}
-        </span>
-        ${d.base_url ? `<a href="${esc(d.base_url)}" target="_blank" rel="noopener" class="muted" style="text-decoration:none;display:inline-flex;align-items:center;gap:4px;">Ouvrir ${iconSVG("external-link", 13)}</a>` : ""}
-      </div>
-      ${showStats ? `
-        <div class="stat-grid cols-3">
-          <div class="stat-box"><div class="stat-label">Séries</div><div class="stat-value">${fmtNum(d.series_count)}</div></div>
-          <div class="stat-box"><div class="stat-label">Livres</div><div class="stat-value">${fmtNum(d.books_count)}</div></div>
-          <div class="stat-box"><div class="stat-label">Bibliothèques</div><div class="stat-value">${fmtNum(d.libraries)}</div></div>
-        </div>
-      ` : ""}
-      ${showOnDeck ? `
-        <div class="bm-category-title" style="margin-top:12px;margin-bottom:6px;">Lectures en cours</div>
-        ${recent.length ? `
+    const sections = [];
+    if (showOnDeck && recent.length > 0) {
+      sections.push(`
+        <div class="w-section">
+          <div class="bm-category-title">Lectures en cours</div>
           <div class="recent-list" style="margin-top:0;">
             ${recent.map((r) => `
               <div class="recent-item">
@@ -578,11 +577,13 @@ export const widgetRenderers = {
               </div>
             `).join("")}
           </div>
-        ` : `<p class="muted">Aucune lecture en cours.</p>`}
-      ` : ""}
-      ${showLatest ? `
-        <div class="bm-category-title" style="margin-top:12px;margin-bottom:6px;">Derniers ajouts</div>
-        ${latest.length ? `
+        </div>
+      `);
+    }
+    if (showLatest && latest.length > 0) {
+      sections.push(`
+        <div class="w-section w-section-secondary">
+          <div class="bm-category-title">Derniers ajouts</div>
           <div class="recent-list" style="margin-top:0;">
             ${latest.map((r) => `
               <div class="recent-item">
@@ -591,7 +592,348 @@ export const widgetRenderers = {
               </div>
             `).join("")}
           </div>
-        ` : `<p class="muted">Aucun ajout récent.</p>`}
+        </div>
+      `);
+    }
+
+    container.innerHTML = `
+      ${showStats ? `
+        <div class="stat-grid cols-3">
+          <div class="stat-box"><div class="stat-label">Séries</div><div class="stat-value">${fmtNum(d.series_count)}</div></div>
+          <div class="stat-box"><div class="stat-label">Livres</div><div class="stat-value">${fmtNum(d.books_count)}</div></div>
+          <div class="stat-box"><div class="stat-label">Bibliothèques</div><div class="stat-value">${fmtNum(d.libraries)}</div></div>
+        </div>
+      ` : ""}
+      ${sections.length ? `<div class="w-sections${sections.length > 1 ? " has-multi" : ""}">${sections.join("")}</div>` : ""}
+    `;
+  },
+
+  audiobookshelf(container, widget, payload, ctx) {
+    if (payload.status === "degraded" && !payload.data) {
+      setWidgetHeaderStatus(container, payload, "Hors ligne");
+      container.innerHTML = "";
+      container.appendChild(renderDegraded(payload.error, widget.id, ctx.refreshWidget));
+      return;
+    }
+    const d = payload.data || {};
+    const limit = Number(widget.config?.recent_limit || 5);
+    const showStats = widget.config?.show_stats !== false;
+    const showListening = widget.config?.show_listening_stats !== false;
+    const showSessions = widget.config?.show_sessions !== false;
+    const showInProgress = widget.config?.show_in_progress !== false;
+    const showRecent = widget.config?.show_recent !== false;
+    const baseURL = d.base_url || "";
+    setWidgetHeaderStatus(
+      container,
+      payload,
+      d.playing_count > 0 ? `${d.playing_count} en cours` : "En ligne",
+      d.playing_count > 0
+    );
+
+    const fmtDur = (sec) => {
+      const s = Math.max(0, Math.round(Number(sec || 0)));
+      if (s < 60) return "0 min";
+      const mins = Math.floor(s / 60);
+      if (mins < 60) return `${mins} min`;
+      const hrs = Math.floor(mins / 60);
+      const remM = mins % 60;
+      if (hrs < 48) return remM > 0 ? `${hrs}h ${String(remM).padStart(2, "0")}` : `${hrs} h`;
+      return `${fmtNum(hrs)} h`;
+    };
+
+    const itemLink = (id, innerHTML) =>
+      baseURL && id
+        ? `<a href="${esc(baseURL)}/item/${encodeURIComponent(id)}" target="_blank" rel="noopener" style="text-decoration:none;color:inherit;display:block;">${innerHTML}</a>`
+        : innerHTML;
+
+    const sessions = d.active_sessions || [];
+    const inProgress = (d.in_progress || []).slice(0, limit);
+    const recent = (d.recent || []).slice(0, limit);
+
+    const sections = [];
+    if (showSessions && sessions.length > 0) {
+      sections.push(`
+        <div class="w-section">
+          <div class="bm-category-title">Écoutes en temps réel</div>
+          <div class="recent-list" style="margin-top:0;">
+            ${sessions.map((s) => itemLink(s.item_id, `
+              <div class="stat-box" style="padding:7px 9px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:0.8rem;">
+                  <div class="recent-title"><strong>${esc(s.user || "Auditeur")}</strong>${s.device ? `<span class="muted"> · ${esc(s.device)}</span>` : ""}</div>
+                  <span class="mono muted" style="font-size:0.72rem;">${s.progress_pct || 0}%</span>
+                </div>
+                <div style="font-size:0.82rem;margin-top:3px;font-weight:500;">${esc(s.title)}${s.author ? ` <span class="muted" style="font-weight:400;">· ${esc(s.author)}</span>` : ""}</div>
+                <div class="progress-track"><div class="progress-fill" style="width:${s.progress_pct || 0}%"></div></div>
+              </div>
+            `)).join("")}
+          </div>
+        </div>
+      `);
+    }
+    if (showInProgress && inProgress.length > 0) {
+      sections.push(`
+        <div class="w-section">
+          <div class="bm-category-title">Lectures en cours</div>
+          <div class="recent-list" style="margin-top:0;">
+            ${inProgress.map((r) => itemLink(r.id, `
+              <div class="stat-box" style="padding:7px 9px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                  <div class="recent-title"><strong>${esc(r.title)}</strong>${r.author ? ` <span class="muted">· ${esc(r.author)}</span>` : ""}</div>
+                  <span class="mono muted" style="font-size:0.72rem;white-space:nowrap;">${r.progress_pct || 0}%${r.remaining_sec > 60 ? ` · -${fmtDur(r.remaining_sec)}` : ""}</span>
+                </div>
+                <div class="progress-track"><div class="progress-fill" style="width:${r.progress_pct || 0}%"></div></div>
+              </div>
+            `)).join("")}
+          </div>
+        </div>
+      `);
+    }
+    if (showRecent && recent.length > 0) {
+      sections.push(`
+        <div class="w-section w-section-secondary">
+          <div class="bm-category-title">Derniers ajouts</div>
+          <div class="recent-list" style="margin-top:0;">
+            ${recent.map((r) => itemLink(r.id, `
+              <div class="recent-item">
+                <div class="recent-title"><strong>${esc(r.title)}</strong>${r.author ? ` · <span class="muted">${esc(r.author)}</span>` : ""}</div>
+                <span class="mono muted">${r.duration_sec > 0 ? fmtDur(r.duration_sec) : ""}</span>
+              </div>
+            `)).join("")}
+          </div>
+        </div>
+      `);
+    }
+
+    container.innerHTML = `
+      ${showStats ? `
+        <div class="stat-grid cols-3">
+          <div class="stat-box"><div class="stat-label">Livres audio</div><div class="stat-value">${fmtNum(d.books_count)}</div></div>
+          <div class="stat-box"><div class="stat-label">${Number(d.podcasts_count || 0) > 0 ? "Podcasts" : "Bibliothèques"}</div><div class="stat-value">${fmtNum(Number(d.podcasts_count || 0) > 0 ? d.podcasts_count : d.libraries_count)}</div></div>
+          <div class="stat-box"><div class="stat-label">Durée totale</div><div class="stat-value">${fmtDur(d.total_duration_sec)}</div></div>
+        </div>
+      ` : ""}
+      ${showListening ? `
+        <div class="stat-grid w-section-secondary" style="margin-top:8px;">
+          <div class="stat-box"><div class="stat-label">Écouté aujourd'hui</div><div class="stat-value">${fmtDur(d.listening_today_sec)}</div></div>
+          <div class="stat-box"><div class="stat-label">Temps d'écoute total</div><div class="stat-value">${fmtDur(d.listening_total_sec)}</div></div>
+        </div>
+      ` : ""}
+      ${sections.length ? `<div class="w-sections${sections.length > 1 ? " has-multi" : ""}">${sections.join("")}</div>` : ""}
+    `;
+  },
+
+  radarr(container, widget, payload, ctx) {
+    if (payload.status === "degraded" && !payload.data) {
+      setWidgetHeaderStatus(container, payload, "Hors ligne");
+      container.innerHTML = "";
+      container.appendChild(renderDegraded(payload.error, widget.id, ctx.refreshWidget));
+      return;
+    }
+    const d = payload.data || {};
+    const limit = Number(widget.config?.recent_limit || 5);
+    const showStats = widget.config?.show_stats !== false;
+    const showQueue = widget.config?.show_queue !== false;
+    const showUpcoming = widget.config?.show_upcoming !== false;
+    const showRecent = widget.config?.show_recent !== false;
+    const baseURL = d.base_url || "";
+    const queue = (d.queue || []).slice(0, limit);
+    const upcoming = (d.upcoming || []).slice(0, limit);
+    const recent = (d.recent || []).slice(0, limit);
+    setWidgetHeaderStatus(
+      container,
+      payload,
+      d.queue_count > 0 ? `${d.queue_count} en cours` : "En ligne",
+      d.queue_count > 0
+    );
+
+    const movieLink = (slug, inner) =>
+      baseURL && slug
+        ? `<a href="${esc(baseURL)}/movie/${encodeURIComponent(slug)}" target="_blank" rel="noopener" style="text-decoration:none;color:inherit;display:block;">${inner}</a>`
+        : inner;
+
+    const sections = [];
+    if (showQueue && queue.length > 0) {
+      sections.push(`
+        <div class="w-section">
+          <div class="bm-category-title">Téléchargements en cours</div>
+          <div class="recent-list" style="margin-top:0;">
+            ${queue.map((q) => movieLink(q.slug, `
+              <div class="stat-box" style="padding:7px 9px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                  <div class="recent-title"><strong>${esc(q.title)}</strong>${q.year ? ` <span class="muted">(${q.year})</span>` : ""}${q.quality ? ` <span class="muted">· ${esc(q.quality)}</span>` : ""}</div>
+                  <span class="mono muted" style="font-size:0.72rem;white-space:nowrap;">${q.progress_pct || 0}%</span>
+                </div>
+                <div class="progress-track"><div class="progress-fill" style="width:${q.progress_pct || 0}%"></div></div>
+              </div>
+            `)).join("")}
+          </div>
+        </div>
+      `);
+    }
+    if (showUpcoming && upcoming.length > 0) {
+      sections.push(`
+        <div class="w-section w-section-secondary">
+          <div class="bm-category-title">Sorties à venir</div>
+          <div class="recent-list" style="margin-top:0;">
+            ${upcoming.map((m) => movieLink(m.slug, `
+              <div class="recent-item">
+                <div class="recent-title"><strong>${esc(m.title)}</strong>${m.year ? ` <span class="muted">(${m.year})</span>` : ""}</div>
+                <span class="mono muted">${esc(m.release_date || "")}</span>
+              </div>
+            `)).join("")}
+          </div>
+        </div>
+      `);
+    }
+    if (showRecent && recent.length > 0) {
+      sections.push(`
+        <div class="w-section w-section-secondary">
+          <div class="bm-category-title">Derniers ajouts</div>
+          <div class="recent-list" style="margin-top:0;">
+            ${recent.map((m) => movieLink(m.slug, `
+              <div class="recent-item">
+                <div class="recent-title"><strong>${esc(m.title)}</strong>${m.year ? ` <span class="muted">(${m.year})</span>` : ""}</div>
+                <span class="mono muted">${m.has_file ? "Dispo" : "Suivi"}</span>
+              </div>
+            `)).join("")}
+          </div>
+        </div>
+      `);
+    }
+
+    container.innerHTML = `
+      ${showStats ? `
+        <div class="stat-grid cols-3">
+          <div class="stat-box"><div class="stat-label">Films</div><div class="stat-value">${fmtNum(d.movies_count)}</div></div>
+          <div class="stat-box"><div class="stat-label">Manquants</div><div class="stat-value">${fmtNum(d.missing_count)}</div></div>
+          <div class="stat-box"><div class="stat-label">File active</div><div class="stat-value">${fmtNum(d.queue_count)}</div></div>
+        </div>
+      ` : ""}
+      ${sections.length ? `<div class="w-sections${sections.length > 1 ? " has-multi" : ""}">${sections.join("")}</div>` : ""}
+    `;
+  },
+
+  sonarr(container, widget, payload, ctx) {
+    if (payload.status === "degraded" && !payload.data) {
+      setWidgetHeaderStatus(container, payload, "Hors ligne");
+      container.innerHTML = "";
+      container.appendChild(renderDegraded(payload.error, widget.id, ctx.refreshWidget));
+      return;
+    }
+    const d = payload.data || {};
+    const limit = Number(widget.config?.recent_limit || 5);
+    const showStats = widget.config?.show_stats !== false;
+    const showQueue = widget.config?.show_queue !== false;
+    const showUpcoming = widget.config?.show_upcoming !== false;
+    const baseURL = d.base_url || "";
+    const queue = (d.queue || []).slice(0, limit);
+    const upcoming = (d.upcoming || []).slice(0, limit);
+    setWidgetHeaderStatus(
+      container,
+      payload,
+      d.queue_count > 0 ? `${d.queue_count} en cours` : "En ligne",
+      d.queue_count > 0
+    );
+
+    const seriesLink = (slug, inner) =>
+      baseURL && slug
+        ? `<a href="${esc(baseURL)}/series/${encodeURIComponent(slug)}" target="_blank" rel="noopener" style="text-decoration:none;color:inherit;display:block;">${inner}</a>`
+        : inner;
+
+    const sections = [];
+    if (showQueue && queue.length > 0) {
+      sections.push(`
+        <div class="w-section">
+          <div class="bm-category-title">Téléchargements en cours</div>
+          <div class="recent-list" style="margin-top:0;">
+            ${queue.map((q) => seriesLink(q.slug, `
+              <div class="stat-box" style="padding:7px 9px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                  <div class="recent-title"><strong>${esc(q.series_title)}</strong>${q.episode_code ? ` <span class="mono muted">${esc(q.episode_code)}</span>` : ""}</div>
+                  <span class="mono muted" style="font-size:0.72rem;white-space:nowrap;">${q.progress_pct || 0}%</span>
+                </div>
+                <div class="progress-track"><div class="progress-fill" style="width:${q.progress_pct || 0}%"></div></div>
+              </div>
+            `)).join("")}
+          </div>
+        </div>
+      `);
+    }
+    if (showUpcoming && upcoming.length > 0) {
+      sections.push(`
+        <div class="w-section w-section-secondary">
+          <div class="bm-category-title">Prochains épisodes</div>
+          <div class="recent-list" style="margin-top:0;">
+            ${upcoming.map((ep) => seriesLink(ep.slug, `
+              <div class="recent-item">
+                <div class="recent-title"><strong>${esc(ep.series_title)}</strong> <span class="mono muted">${esc(ep.episode_code)}</span>${ep.title ? ` · <span class="muted">${esc(ep.title)}</span>` : ""}</div>
+                <span class="mono muted">${esc(ep.air_date || "")}</span>
+              </div>
+            `)).join("")}
+          </div>
+        </div>
+      `);
+    }
+
+    container.innerHTML = `
+      ${showStats ? `
+        <div class="stat-grid cols-3">
+          <div class="stat-box"><div class="stat-label">Séries</div><div class="stat-value">${fmtNum(d.series_count)}</div></div>
+          <div class="stat-box"><div class="stat-label">Épisodes</div><div class="stat-value">${fmtNum(d.episodes_count)}</div></div>
+          <div class="stat-box"><div class="stat-label">File active</div><div class="stat-value">${fmtNum(d.queue_count)}</div></div>
+        </div>
+      ` : ""}
+      ${sections.length ? `<div class="w-sections${sections.length > 1 ? " has-multi" : ""}">${sections.join("")}</div>` : ""}
+    `;
+  },
+
+  seerr(container, widget, payload, ctx) {
+    if (payload.status === "degraded" && !payload.data) {
+      setWidgetHeaderStatus(container, payload, "Hors ligne");
+      container.innerHTML = "";
+      container.appendChild(renderDegraded(payload.error, widget.id, ctx.refreshWidget));
+      return;
+    }
+    const d = payload.data || {};
+    const limit = Number(widget.config?.recent_limit || 5);
+    const showStats = widget.config?.show_stats !== false;
+    const showReqs = widget.config?.show_requests !== false;
+    const baseURL = d.base_url || "";
+    const reqs = (d.requests || []).slice(0, limit);
+    setWidgetHeaderStatus(
+      container,
+      payload,
+      d.pending > 0 ? `${d.pending} en attente` : "En ligne",
+      d.pending > 0
+    );
+
+    const mediaLink = (r, inner) =>
+      baseURL && r.tmdb_id
+        ? `<a href="${esc(baseURL)}/${r.media_type === "tv" ? "tv" : "movie"}/${encodeURIComponent(r.tmdb_id)}" target="_blank" rel="noopener" style="text-decoration:none;color:inherit;display:block;">${inner}</a>`
+        : inner;
+
+    container.innerHTML = `
+      ${showStats ? `
+        <div class="stat-grid cols-3">
+          <div class="stat-box"><div class="stat-label">En attente</div><div class="stat-value">${fmtNum(d.pending)}</div></div>
+          <div class="stat-box"><div class="stat-label">Approuvées</div><div class="stat-value">${fmtNum(d.approved)}</div></div>
+          <div class="stat-box"><div class="stat-label">Disponibles</div><div class="stat-value">${fmtNum(d.available)}</div></div>
+        </div>
+      ` : ""}
+      ${showReqs && reqs.length > 0 ? `
+        <div class="w-sections">
+          <div class="w-section w-section-secondary">
+            <div class="bm-category-title">Dernières demandes</div>
+            <div class="recent-list" style="margin-top:0;">
+              ${reqs.map((r) => mediaLink(r, `
+                <div class="recent-item">
+                  <div class="recent-title"><strong>${esc(r.title)}</strong>${r.requested_by ? ` · <span class="muted">${esc(r.requested_by)}</span>` : ""}</div>
+                  <span class="status-pill ${r.status_code === "pending" ? "degraded" : ""}" style="font-size:0.68rem;">${esc(r.status_label)}</span>
+                </div>
+              `)).join("")}
+            </div>
+          </div>
+        </div>
       ` : ""}
     `;
   },
@@ -620,7 +962,7 @@ export const widgetRenderers = {
               <div><strong>${esc(n.name)}</strong> <span class="muted" style="font-size:0.74rem;">· up ${fmtUptime(n.uptime)}</span></div>
               <span class="status-pill ${n.status === "online" ? "" : "offline"}"><span class="status-dot"></span>${esc(n.status)}</span>
             </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:0.76rem;">
+            <div class="proxmox-metrics">
               <div>
                 <div style="display:flex;justify-content:space-between;"><span class="muted">CPU</span><span class="mono">${cpu.toFixed(1)}%</span></div>
                 <div class="progress-track"><div class="progress-fill" style="width:${cpu}%"></div></div>
@@ -646,6 +988,7 @@ export const widgetRenderers = {
 
   customapi(container, widget, payload, ctx) {
     if (payload.status === "degraded" && !payload.data) {
+      setWidgetHeaderStatus(container, payload, "Hors ligne");
       container.innerHTML = "";
       container.appendChild(renderDegraded(payload.error, widget.id, ctx.refreshWidget));
       return;
@@ -653,24 +996,15 @@ export const widgetRenderers = {
     const d = payload.data || {};
     const metrics = d.metrics || [];
     const colsClass = metrics.length === 3 ? "cols-3" : "";
-    const iconURL = d.icon ? resolveAppIconURL(d.icon) : "";
+    setWidgetHeaderStatus(container, payload, "En ligne");
 
     container.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
-        <div style="display:flex;align-items:center;gap:8px;">
-          ${iconURL ? `<img src="${esc(iconURL)}" alt="" style="width:20px;height:20px;object-fit:contain;" onerror="this.style.display='none'" />` : ""}
-          <span class="status-pill ${payload.status === "degraded" ? "degraded" : ""}">
-            <span class="status-dot"></span>${payload.status === "degraded" ? "Données en cache" : "En ligne"}
-          </span>
-        </div>
-        ${d.base_url ? `<a href="${esc(d.base_url)}" target="_blank" rel="noopener" class="muted" style="text-decoration:none;display:inline-flex;align-items:center;gap:4px;">Ouvrir ${iconSVG("external-link", 13)}</a>` : ""}
-      </div>
       ${metrics.length === 0 ? `<p class="muted">Aucune métrique configurée. Cliquez sur l'icône d'édition pour choisir un preset ou ajouter des champs JSON.</p>` : `
         <div class="stat-grid ${colsClass}">
           ${metrics.map((m) => `
             <div class="stat-box">
               <div class="stat-label">${esc(m.label)}</div>
-              <div class="stat-value" style="font-size:${String(m.display || "").length > 10 ? "1rem" : "1.22rem"};">${esc(m.display)}</div>
+              <div class="stat-value">${esc(m.display)}</div>
               ${m.format === "progress" ? `<div class="progress-track"><div class="progress-fill" style="width:${Math.min(100, Math.max(0, Number(m.percent || 0)))}%"></div></div>` : ""}
             </div>
           `).join("")}

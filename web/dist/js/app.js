@@ -296,6 +296,20 @@ function summarizeWidgetForInfobar(w, payload) {
       return `${new Intl.NumberFormat("fr-FR").format(d.photos || 0)} photos · ${d.usage_human || ""}`;
     case "komga":
       return `${d.series_count || 0} séries · ${d.books_count || 0} livres`;
+    case "audiobookshelf":
+      return d.playing_count > 0
+        ? `${d.playing_count} écoute${d.playing_count > 1 ? "s" : ""} · ${d.books_count || 0} livres`
+        : `${d.books_count || 0} livres · ${d.podcasts_count || 0} podcasts`;
+    case "radarr":
+      return d.queue_count > 0
+        ? `${d.queue_count} en cours · ${d.movies_count || 0} films`
+        : `${d.movies_count || 0} films · ${d.missing_count || 0} manquants`;
+    case "sonarr":
+      return d.queue_count > 0
+        ? `${d.queue_count} en cours · ${d.series_count || 0} séries`
+        : `${d.series_count || 0} séries · ${d.episodes_count || 0} ép.`;
+    case "seerr":
+      return `${d.pending || 0} en attente · ${d.available || 0} dispos`;
     case "proxmox":
       return `VMs ${d.vms_running ?? 0}/${d.vms_total ?? 0} · LXC ${d.lxc_running ?? 0}/${d.lxc_total ?? 0}`;
     case "sysinfo":
@@ -1091,6 +1105,10 @@ function mountWidgetPayload(widget, body, payload) {
   if (state.searchQuery) {
     applyUnifiedSearch(state.searchQuery);
   }
+  const fitter = state.widgetFitters?.get(widget.id);
+  if (fitter) {
+    requestAnimationFrame(() => fitter(false));
+  }
 }
 
 function getBentoSizes() {
@@ -1158,17 +1176,59 @@ function buildBentoSizeBar(curSize, onSize, onEdit, onDelete) {
   return bar;
 }
 
+const CANVAS_COLS = 24; // 2 sous-colonnes = 1 unité logique (pas de 0.5)
+const CANVAS_MAX_ROWS = 48;
+
+function formatGridSpan(sub) {
+  const u = Number(sub || 0) / 2;
+  return Number.isInteger(u) ? String(u) : u.toFixed(1);
+}
+
+function formatGridPos(sub) {
+  const u = 1 + (Math.max(1, Number(sub || 1)) - 1) * 0.5;
+  return Number.isInteger(u) ? String(u) : u.toFixed(1);
+}
+
 function getCanvasLayout() {
   try {
     const parsed = JSON.parse(state.settings.canvas_layout || "{}");
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { __grid_scale: 2 };
+    }
+    if (parsed.__grid_scale !== 2) {
+      const migrated = { __grid_scale: 2 };
+      let hasRects = false;
+      Object.entries(parsed).forEach(([k, v]) => {
+        if ((k.startsWith("w:") || k.startsWith("c:") || k.startsWith("b:")) && v && typeof v === "object") {
+          hasRects = true;
+          const ox = Math.max(1, Math.round(Number(v.x || 1)));
+          const oy = Math.max(1, Math.round(Number(v.y || 1)));
+          const ow = Math.max(1, Math.round(Number(v.w || 1)));
+          const oh = Math.max(1, Math.round(Number(v.h || 1)));
+          migrated[k] = {
+            ...v,
+            x: (ox - 1) * 2 + 1,
+            y: (oy - 1) * 2 + 1,
+            w: ow * 2,
+            h: oh * 2,
+          };
+        } else {
+          migrated[k] = v;
+        }
+      });
+      if (hasRects) migrated.__migrated = true;
+      return migrated;
+    }
+    return parsed;
   } catch {
-    return {};
+    return { __grid_scale: 2 };
   }
 }
 
 async function saveCanvasLayout(map) {
-  const raw = JSON.stringify(map);
+  const clean = { ...map, __grid_scale: 2 };
+  delete clean.__migrated;
+  const raw = JSON.stringify(clean);
   state.settings.canvas_layout = raw;
   try {
     await api.updateSettings({ canvas_layout: raw });
@@ -1186,11 +1246,11 @@ function canvasRectsOverlap(a, b) {
   );
 }
 
-function findFreeCanvasSlot(placed, w, h, startY = 1, maxCols = 12) {
+function findFreeCanvasSlot(placed, w, h, startY = 1, maxCols = CANVAS_COLS) {
   const cols = Math.max(1, maxCols);
   const cw = Math.max(1, Math.min(cols, w));
-  const ch = Math.max(1, Math.min(12, h));
-  for (let y = Math.max(1, startY); y < 500; y++) {
+  const ch = Math.max(1, Math.min(CANVAS_MAX_ROWS, h));
+  for (let y = Math.max(1, startY); y < 1000; y++) {
     for (let x = 1; x <= cols + 1 - cw; x++) {
       const candidate = { x, y, w: cw, h: ch };
       if (!placed.some((p) => canvasRectsOverlap(candidate, p))) {
@@ -1203,12 +1263,18 @@ function findFreeCanvasSlot(placed, w, h, startY = 1, maxCols = 12) {
 
 function defaultCanvasSizeForWidget(w) {
   switch (w.type) {
-    case "clock": return { w: 2, h: 1 };
-    case "weather": return { w: 3, h: 2 };
-    case "iframe": return { w: 6, h: 3 };
+    case "clock": return { w: 4, h: 2 };
+    case "weather": return { w: 6, h: 4 };
+    case "iframe": return { w: 12, h: 6 };
     case "uptime":
-    case "docker": return { w: 4, h: 2 };
-    default: return { w: 3, h: 2 };
+    case "docker":
+    case "jellyfin":
+    case "komga":
+    case "audiobookshelf":
+    case "radarr":
+    case "sonarr":
+    case "seerr": return { w: 8, h: 4 };
+    default: return { w: 6, h: 4 };
   }
 }
 
@@ -1220,56 +1286,68 @@ function buildCornerResizeHandle() {
   return h;
 }
 
-function applyCanvasTileRect(el, rect, maxCols = 12) {
+function applyCanvasTileRect(el, rect, maxCols = CANVAS_COLS) {
   const cols = Math.max(1, maxCols);
   const cw = Math.max(1, Math.min(cols, rect.w));
   const cx = Math.max(1, Math.min(cols + 1 - cw, rect.x));
+  const ch = Math.max(1, rect.h);
   el.style.setProperty("--cx", String(cx));
   el.style.setProperty("--cy", String(Math.max(1, rect.y)));
   el.style.setProperty("--cw", String(cw));
-  el.style.setProperty("--ch", String(Math.max(1, rect.h)));
+  el.style.setProperty("--ch", String(ch));
+  // Spans mobiles sur grille 4 colonnes : 0.5x0.5 et 1x1 -> 1x1 mobile, 2x1 -> 2x1, etc.
+  const mcw = Math.max(1, Math.min(4, Math.ceil(cw / 2)));
+  const mch = Math.max(1, Math.min(8, Math.ceil(ch / 2)));
+  const wmch = Math.max(2, Math.min(5, mch));
+  el.style.setProperty("--mcw", String(mcw));
+  el.style.setProperty("--mch", String(mch));
+  el.style.setProperty("--wmch", String(wmch));
+  el.classList.toggle("tile-half", cw === 1 || ch === 1);
 }
 
 function makeCanvasMetricsGetter(containerEl, getCols) {
   return () => {
     const cols = Math.max(1, typeof getCols === "function" ? getCols() : getCols);
     const cs = getComputedStyle(containerEl);
-    const gap = parseFloat(cs.columnGap || cs.gap || "10") || 10;
-    const rowH = parseFloat(cs.gridAutoRows || "78") || 78;
+    const gap = parseFloat(cs.columnGap || cs.gap || "8") || 8;
+    const rowH = parseFloat(cs.gridAutoRows || "44") || 44;
     const width = containerEl.getBoundingClientRect().width;
-    const colW = Math.max(24, (width - gap * (cols - 1)) / cols);
+    const colW = Math.max(18, (width - gap * (cols - 1)) / cols);
     return { colW, rowH, gap, cols };
   };
 }
 
 function getCategoryContentRows(appEntries) {
+  if (!appEntries || appEntries.length === 0) return 2;
   return appEntries.reduce(
     (m, ae) => Math.max(m, (ae.rect?.y || 1) + (ae.rect?.h || 1) - 1),
     1
   );
 }
 
-function computeCategoryMinHeight(appEntries, outerRowH = 78, outerGap = 12, _innerRowH = 68, innerGap = 8, chromePx = 38) {
+function computeCategoryMinHeight(appEntries, outerRowH = 44, outerGap = 8, innerRowH = 42, innerGap = 6, chromePx = 38) {
   const maxRow = getCategoryContentRows(appEntries);
-  // Chrome catégorie : onglet (24-38px) + padding panel (12px) + bordures (2px) (14px si titre masqué hors édition)
-  const minUsableRowH = maxRow === 1 ? 56 : Math.min(68, Math.max(56, Math.floor(outerRowH * 0.72)));
-  let h = maxRow;
-  while (h < 24) {
+  const rowH = Math.max(28, innerRowH);
+  const neededPx = maxRow * rowH + Math.max(0, maxRow - 1) * innerGap + chromePx;
+  let h = Math.max(2, maxRow);
+  while (h < CANVAS_MAX_ROWS) {
     const totalTileH = h * outerRowH + Math.max(0, h - 1) * outerGap;
-    const availForRows = totalTileH - chromePx - Math.max(0, maxRow - 1) * innerGap;
-    if (availForRows / maxRow >= minUsableRowH) break;
+    if (totalTileH >= neededPx) break;
     h++;
   }
-  return Math.max(1, h);
+  return Math.max(2, h);
 }
 
-function computeCategoryInnerRowHeight(catH, maxRow, outerRowH = 78, outerGap = 12, innerGap = 8, chromePx = 38) {
-  const rows = Math.max(1, maxRow);
-  const totalTileH = Math.max(1, catH) * outerRowH + Math.max(0, catH - 1) * outerGap;
-  const availForRows = totalTileH - chromePx - Math.max(0, rows - 1) * innerGap;
-  const ideal = Math.floor(availForRows / rows);
-  const maxRowH = Math.max(48, outerRowH - 4);
-  return Math.max(36, Math.min(maxRowH, ideal));
+function computeCategoryInnerRowHeight(innerGridEl, catCols, outerRowH = 44, innerGap = 6) {
+  if (innerGridEl) {
+    const w = innerGridEl.getBoundingClientRect().width;
+    if (w > 0) {
+      const cols = window.innerWidth <= 720 ? 4 : Math.max(1, catCols);
+      const colW = Math.floor((w - innerGap * (cols - 1)) / cols);
+      if (colW > 0) return Math.max(28, colW);
+    }
+  }
+  return Math.max(28, outerRowH - 2);
 }
 
 function getEffectiveCategoryDisplay(catId, widget, layout) {
@@ -1478,7 +1556,7 @@ function pushDownOverlappingOuterItems(sourceKey, sourceRect, outerItems, layout
       if (canvasRectsOverlap(cur.rect, other.rect)) {
         const nextY = cur.rect.y + cur.rect.h;
         other.rect = { ...other.rect, y: nextY };
-        if (other.el) applyCanvasTileRect(other.el, other.rect, 12);
+        if (other.el) applyCanvasTileRect(other.el, other.rect, CANVAS_COLS);
         layout[other.key] = other.rect;
         seen.add(other.key);
         queue.push(other);
@@ -1664,7 +1742,7 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
     const ghost = document.createElement("div");
     ghost.className = "canvas-drop-ghost";
     applyCanvasTileRect(ghost, target, cols);
-    ghost.textContent = `Col ${target.x} · Lig ${target.y} (${target.w}×${target.h})`;
+    ghost.textContent = `Col ${formatGridPos(target.x)} · Lig ${formatGridPos(target.y)} (${formatGridSpan(target.w)}×${formatGridSpan(target.h)})`;
 
     const outerGhost = document.createElement("div");
     outerGhost.className = "canvas-drop-ghost";
@@ -1749,13 +1827,13 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
             (m, o) => Math.max(m, (o.rect?.y || 1) + (o.rect?.h || 1) - 1),
             1
           );
-          const ow = Math.max(1, Math.min(12, orig.w));
-          const ox = Math.max(1, Math.min(13 - ow, Math.floor((lastClientX - oRect.left) / (om.colW + om.gap)) + 1));
-          const oy = Math.max(1, Math.min(outerMaxRow + 4, Math.floor((lastClientY - oRect.top) / (om.rowH + om.gap)) + 1));
+          const ow = Math.max(1, Math.min(CANVAS_COLS, orig.w));
+          const ox = Math.max(1, Math.min(CANVAS_COLS + 1 - ow, Math.floor((lastClientX - oRect.left) / (om.colW + om.gap)) + 1));
+          const oy = Math.max(1, Math.min(outerMaxRow + 8, Math.floor((lastClientY - oRect.top) / (om.rowH + om.gap)) + 1));
           outerTarget = { x: ox, y: oy, w: ow, h: orig.h };
-          applyCanvasTileRect(outerGhost, outerTarget, 12);
+          applyCanvasTileRect(outerGhost, outerTarget, CANVAS_COLS);
           outerGhost.classList.remove("canvas-drop-invalid");
-          outerGhost.textContent = `Libre · Col ${ox} · Lig ${oy}`;
+          outerGhost.textContent = `Libre · Col ${formatGridPos(ox)} · Lig ${formatGridPos(oy)}`;
           ghost.style.display = "none";
           return;
         }
@@ -1769,7 +1847,7 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
         target = { x: nx, y: ny, w: orig.w, h: orig.h };
         applyCanvasTileRect(ghost, target, cols);
         ghost.classList.remove("canvas-drop-invalid");
-        ghost.textContent = `Col ${target.x} · Lig ${target.y} (${target.w}×${target.h})`;
+        ghost.textContent = `Col ${formatGridPos(target.x)} · Lig ${formatGridPos(target.y)} (${formatGridSpan(target.w)}×${formatGridSpan(target.h)})`;
         lastPushed = applyPushedPreview(target, snap, cols);
       }
     };
@@ -1864,18 +1942,18 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       tile.classList.remove("cat-fit-content");
       const badge = document.createElement("div");
       badge.className = "canvas-resize-badge";
-      badge.textContent = `${target.w}×${target.h}`;
+      badge.textContent = `${formatGridSpan(target.w)}×${formatGridSpan(target.h)}`;
       tile.appendChild(badge);
 
       const updateResize = () => {
         const dx = axisX ? lastClientX - startX : 0;
         const dy = axisY ? (lastClientY + window.scrollY) - (startY + startScrollY) : 0;
         const nw = axisX ? Math.max(1, Math.min(cols + 1 - orig.x, Math.round(orig.w + dx / stepX))) : orig.w;
-        const nh = axisY ? Math.max(minH, Math.min(24, Math.round(orig.h + dy / stepY))) : orig.h;
+        const nh = axisY ? Math.max(minH, Math.min(CANVAS_MAX_ROWS, Math.round(orig.h + dy / stepY))) : orig.h;
         if (nw !== target.w || nh !== target.h) {
           target = { x: orig.x, y: orig.y, w: nw, h: nh };
           applyCanvasTileRect(tile, target, cols);
-          badge.textContent = `${target.w}×${target.h}`;
+          badge.textContent = `${formatGridSpan(target.w)}×${formatGridSpan(target.h)}`;
           lastPushed = applyPushedPreview(target, snap, cols);
           if (onLiveResize) onLiveResize(target);
         }
@@ -2002,19 +2080,22 @@ async function renderCanvasGrid(grid, visibleWidgets) {
   canvas.className = `canvas-grid${state.editMode ? " canvas-editing" : ""}`;
   grid.appendChild(canvas);
 
-  // Vraies cases carrées dynamiques : la hauteur de ligne = largeur réelle d'une colonne
-  let liveSquareSize = 78;
+  // Vraies cases carrées dynamiques : la hauteur d'une sous-ligne = largeur réelle d'une sous-colonne (0.5 unité)
+  let liveSquareSize = 44;
   const catRowSyncers = [];
+  state.widgetFitters = new Map();
   let applyCollapsedVisualLayout = () => {};
   const syncSquareGridRows = () => {
     const w = canvas.getBoundingClientRect().width;
     if (w <= 0) return;
     const cs = getComputedStyle(canvas);
-    const gap = parseFloat(cs.columnGap || cs.gap || "12") || 12;
-    const cols = window.innerWidth <= 720 ? 2 : 12;
-    const colW = Math.max(52, Math.floor((w - gap * (cols - 1)) / cols));
+    const gap = parseFloat(cs.columnGap || cs.gap || "8") || 8;
+    const isMobile = window.innerWidth <= 720;
+    const cols = isMobile ? 4 : CANVAS_COLS;
+    const colW = Math.max(isMobile ? 56 : 28, Math.floor((w - gap * (cols - 1)) / cols));
     liveSquareSize = colW;
-    canvas.style.gridAutoRows = `${colW}px`;
+    canvas.style.setProperty("--mobile-cell", `${colW}px`);
+    canvas.style.gridAutoRows = isMobile ? "auto" : `${colW}px`;
     catRowSyncers.forEach((fn) => fn());
     applyCollapsedVisualLayout();
   };
@@ -2046,7 +2127,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         categories: allTabCategories,
         category: null,
         bookmark: bm,
-        def: { w: 1, h: 1 },
+        def: { w: 2, h: 2 },
       });
     });
     categories.forEach((cat) => {
@@ -2061,16 +2142,16 @@ async function renderCanvasGrid(grid, visibleWidgets) {
             categories: allTabCategories,
             category: cat,
             bookmark: bm,
-            def: { w: 1, h: 1 },
+            def: { w: 2, h: 2 },
           });
         } else {
           insideApps.push(bm);
         }
       });
-      const defW = insideApps.length > 3 ? 12 : 6;
+      const defW = insideApps.length > 3 ? CANVAS_COLS : 12;
       const perRow = Math.max(1, Math.floor(defW / 2));
       const rowsNeeded = Math.max(1, Math.ceil(insideApps.length / perRow));
-      const defH = Math.max(1, Math.min(8, rowsNeeded));
+      const defH = Math.max(3, Math.min(20, rowsNeeded * 2 + 1));
       items.push({
         key: `c:${cat.id}`,
         kind: "category",
@@ -2098,19 +2179,20 @@ async function renderCanvasGrid(grid, visibleWidgets) {
 
   // Charger les coordonnées connues et placer automatiquement sans chevauchement
   const placed = [];
-  let dirty = false;
+  let dirty = !!layout.__migrated;
 
   items.forEach((it) => {
     const r = layout[it.key];
     if (r && Number.isFinite(Number(r.x)) && Number.isFinite(Number(r.y)) && Number.isFinite(Number(r.w)) && Number.isFinite(Number(r.h))) {
-      const w = Math.max(1, Math.min(12, Math.round(Number(r.w))));
-      const h = Math.max(1, Math.min(24, Math.round(Number(r.h))));
-      const x = Math.max(1, Math.min(13 - w, Math.round(Number(r.x))));
+      const w = Math.max(1, Math.min(CANVAS_COLS, Math.round(Number(r.w))));
+      const h = Math.max(1, Math.min(CANVAS_MAX_ROWS, Math.round(Number(r.h))));
+      const x = Math.max(1, Math.min(CANVAS_COLS + 1 - w, Math.round(Number(r.x))));
       const y = Math.max(1, Math.round(Number(r.y)));
       it.rect = { x, y, w, h };
+      if (r.manualH) it.rect.manualH = true;
       if (it.kind === "free_app") it.rect.free = true;
       if (placed.some((p) => canvasRectsOverlap(it.rect, p))) {
-        const slot = findFreeCanvasSlot(placed, w, h, y, 12);
+        const slot = findFreeCanvasSlot(placed, w, h, y, CANVAS_COLS);
         it.rect = it.kind === "free_app" ? { ...slot, free: true } : slot;
         layout[it.key] = it.rect;
         dirty = true;
@@ -2124,14 +2206,14 @@ async function renderCanvasGrid(grid, visibleWidgets) {
 
   items.forEach((it) => {
     if (it.rect) return;
-    const slot = findFreeCanvasSlot(placed, it.def.w, it.def.h, 1, 12);
+    const slot = findFreeCanvasSlot(placed, it.def.w, it.def.h, 1, CANVAS_COLS);
     it.rect = it.kind === "free_app" ? { ...slot, free: true } : slot;
     layout[it.key] = it.rect;
     placed.push(it.rect);
     dirty = true;
   });
 
-  const getOuterMetrics = makeCanvasMetricsGetter(canvas, 12);
+  const getOuterMetrics = makeCanvasMetricsGetter(canvas, CANVAS_COLS);
   const allDots = new Map();
 
   const renderAppCardContent = (appTile, item, disp, categories, widget) => {
@@ -2211,7 +2293,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
   items.forEach((it) => {
     const tile = document.createElement("div");
     tile.className = `canvas-tile${state.editMode ? " canvas-editing" : ""}`;
-    applyCanvasTileRect(tile, it.rect, 12);
+    applyCanvasTileRect(tile, it.rect, CANVAS_COLS);
     it.el = tile;
 
     if (it.kind === "widget") {
@@ -2250,10 +2332,13 @@ async function renderCanvasGrid(grid, visibleWidgets) {
             <h2 class="widget-title">${escHTML(w.title)}</h2>
           </div>`;
 
+      const isAutoHeightWidget = !["clock", "weather", "iframe", "notes"].includes(w.type);
+
       tile.innerHTML = `
         <div class="widget-header">
           ${titleGroupHTML}
           <div class="widget-controls">
+            ${state.editMode && isAutoHeightWidget ? `<button class="widget-ctrl-btn" data-action="autofit" title="Ajuster la hauteur au contenu">${iconSVG("maximize", 13)}</button>` : ""}
             <button class="widget-ctrl-btn" data-action="refresh" title="Rafraîchir">${iconSVG("refresh", 13)}</button>
             <button class="widget-ctrl-btn" data-action="edit" title="Configurer">${iconSVG("edit", 13)}</button>
             ${state.editMode ? `<button class="widget-ctrl-btn danger" data-action="delete" title="Supprimer">${iconSVG("trash", 13)}</button>` : ""}
@@ -2262,6 +2347,58 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         <div class="widget-body" data-body-for="${w.id}"><span class="muted">Chargement...</span></div>
       `;
 
+      const fitWidgetHeight = (force = false) => {
+        if (!isAutoHeightWidget || window.innerWidth <= 720) return;
+        if (!force && it.rect?.manualH) return;
+        const headerEl = tile.querySelector(":scope > .widget-header");
+        const bEl = tile.querySelector(`[data-body-for="${w.id}"]`);
+        if (!bEl) return;
+        const prevFlex = bEl.style.flex;
+        const prevH = bEl.style.height;
+        const prevOverflow = bEl.style.overflow;
+        bEl.style.flex = "0 0 auto";
+        bEl.style.height = "auto";
+        bEl.style.overflow = "visible";
+        const headerH = headerEl && getComputedStyle(headerEl).position !== "absolute"
+          ? headerEl.getBoundingClientRect().height + (parseFloat(getComputedStyle(headerEl).marginBottom) || 0)
+          : 0;
+        const contentH = Math.ceil(headerH + bEl.scrollHeight + 4);
+        bEl.style.flex = prevFlex;
+        bEl.style.height = prevH;
+        bEl.style.overflow = prevOverflow;
+        if (contentH <= 16) return;
+        const gap = 8;
+        let nextH = 2;
+        while (nextH < 14) {
+          const totalPx = nextH * liveSquareSize + (nextH - 1) * gap;
+          if (totalPx >= contentH) break;
+          nextH++;
+        }
+        if (force && it.rect.manualH) {
+          delete it.rect.manualH;
+        }
+        if (nextH !== it.rect.h) {
+          const grew = nextH > it.rect.h;
+          it.rect = { ...it.rect, h: nextH };
+          applyCanvasTileRect(tile, it.rect, CANVAS_COLS);
+          layout[it.key] = it.rect;
+          if (grew) {
+            pushDownOverlappingOuterItems(it.key, it.rect, items, layout);
+          }
+          if (force) saveCanvasLayout(layout);
+        } else if (force) {
+          layout[it.key] = it.rect;
+          saveCanvasLayout(layout);
+        }
+      };
+      if (isAutoHeightWidget) {
+        state.widgetFitters.set(w.id, fitWidgetHeight);
+      }
+
+      tile.querySelector('[data-action="autofit"]')?.addEventListener("click", () => {
+        fitWidgetHeight(true);
+        toast("Hauteur ajustée au contenu");
+      });
       tile.querySelector('[data-action="refresh"]')?.addEventListener("click", () => refreshWidget(w.id, true));
       tile.querySelector('[data-action="edit"]')?.addEventListener("click", () => openEditWidgetModal(w));
       tile.querySelector('[data-action="delete"]')?.addEventListener("click", async () => {
@@ -2271,15 +2408,25 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         await loadDashboard();
       });
 
+      const prevHBeforeResize = { val: it.rect.h };
       attachFreeformInteractions(
         canvas,
         tile,
         it,
         getOuterMetrics,
         (rect, pushed = []) => {
+          const heightChanged = rect.h !== prevHBeforeResize.val;
+          if (heightChanged) {
+            rect = { ...rect, manualH: true };
+            it.rect = rect;
+          }
+          prevHBeforeResize.val = rect.h;
           layout[it.key] = rect;
           pushed.forEach((s) => { layout[s.key] = s.rect; });
           saveCanvasLayout(layout);
+          if (!heightChanged && isAutoHeightWidget && !it.rect.manualH) {
+            requestAnimationFrame(() => fitWidgetHeight(false));
+          }
         },
         null,
         {
@@ -2335,7 +2482,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
             onDropOnOuter: ({ rect }) => {
               it.rect = { ...rect, free: true };
               layout[it.key] = it.rect;
-              applyCanvasTileRect(tile, it.rect, 12);
+              applyCanvasTileRect(tile, it.rect, CANVAS_COLS);
               saveCanvasLayout(layout);
             },
           },
@@ -2457,10 +2604,10 @@ async function renderCanvasGrid(grid, visibleWidgets) {
           it.appItems.forEach((bm) => {
             const innerR = layout[`b:${bm.id}`];
             layout[`b:${bm.id}`] = {
-              x: Math.max(1, Math.min(12, (it.rect?.x || 1) + ((innerR?.x || 1) - 1))),
+              x: Math.max(1, Math.min(CANVAS_COLS, (it.rect?.x || 1) + ((innerR?.x || 1) - 1))),
               y: Math.max(1, (it.rect?.y || 1) + ((innerR?.y || 1) - 1)),
-              w: innerR?.w || 1,
-              h: innerR?.h || 1,
+              w: innerR?.w || 2,
+              h: innerR?.h || 2,
               free: true,
             };
           });
@@ -2504,7 +2651,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     const appEntries = it.appItems.map((bm) => ({
       key: `b:${bm.id}`,
       bookmark: bm,
-      def: { w: 1, h: 1 },
+      def: { w: 2, h: 2 },
     }));
     const catPlaced = [];
     const childRefs = [];
@@ -2513,7 +2660,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       const r = layout[ae.key];
       if (r && Number.isFinite(Number(r.x)) && Number.isFinite(Number(r.y)) && Number.isFinite(Number(r.w)) && Number.isFinite(Number(r.h))) {
         const w = Math.max(1, Math.min(getCatCols(), Math.round(Number(r.w))));
-        const h = Math.max(1, Math.min(12, Math.round(Number(r.h))));
+        const h = Math.max(1, Math.min(CANVAS_MAX_ROWS, Math.round(Number(r.h))));
         const x = Math.max(1, Math.min(getCatCols() + 1 - w, Math.round(Number(r.x))));
         const y = Math.max(1, Math.round(Number(r.y)));
         ae.rect = { x, y, w, h };
@@ -2535,18 +2682,27 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       dirty = true;
     });
 
-    // Appliquer une hauteur interne identique en édition et en affichage normal (100% WYSIWYG)
+    // Cases toujours carrées à l'intérieur des catégories (jamais écrasées, même sur 1 ligne)
     const getCatChrome = () => {
       if (getEffectiveCategoryDisplay(cat.id, it.widget, layout).hide_title) return 14;
       const measuredTab = tabRow.getBoundingClientRect().height;
       const tabH = measuredTab > 0 ? Math.ceil(measuredTab) : 24;
-      return tabH + 15; // 12px padding (6+6) + 2px bordure + 1px marge de sécurité
+      return tabH + 16; // 12px padding (6+6) + 2px bordure + 2px marge de sécurité
     };
-    const getCatMinH = () => computeCategoryMinHeight(appEntries, liveSquareSize, 12, liveSquareSize, 8, getCatChrome());
+    const getInnerRowH = () => computeCategoryInnerRowHeight(innerGrid, getCatCols(), liveSquareSize, 6);
+    const getCatMinH = () => computeCategoryMinHeight(appEntries, liveSquareSize, 8, getInnerRowH(), 6, getCatChrome());
     const syncInnerRowHeight = () => {
-      const maxRow = getCategoryContentRows(appEntries);
-      const rowH = computeCategoryInnerRowHeight(it.rect.h, maxRow, liveSquareSize, 12, 8, getCatChrome());
+      const rowH = getInnerRowH();
       innerGrid.style.gridAutoRows = `${rowH}px`;
+      if (window.innerWidth > 720) {
+        const minH = getCatMinH();
+        if (it.rect.h < minH) {
+          it.rect = { ...it.rect, h: minH };
+          applyCanvasTileRect(tile, it.rect, CANVAS_COLS);
+          layout[it.key] = it.rect;
+          pushDownOverlappingOuterItems(it.key, it.rect, items, layout);
+        }
+      }
     };
     catRowSyncers.push(syncInnerRowHeight);
 
@@ -2554,7 +2710,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       const minH = getCatMinH();
       if (it.rect.h < minH) {
         it.rect = { ...it.rect, h: minH };
-        applyCanvasTileRect(tile, it.rect, 12);
+        applyCanvasTileRect(tile, it.rect, CANVAS_COLS);
         layout[it.key] = it.rect;
         pushDownOverlappingOuterItems(it.key, it.rect, items, layout);
         if (saveIfChanged) saveCanvasLayout(layout);
@@ -2656,8 +2812,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         const nextCols = Math.max(1, rect.w);
         innerGrid.style.setProperty("--cat-cols", String(nextCols));
         childRefs.forEach(({ el, ae }) => applyCanvasTileRect(el, ae.rect, nextCols));
-        const maxRow = getCategoryContentRows(appEntries);
-        innerGrid.style.gridAutoRows = `${computeCategoryInnerRowHeight(rect.h, maxRow, liveSquareSize, 12, 8, getCatChrome())}px`;
+        innerGrid.style.gridAutoRows = `${computeCategoryInnerRowHeight(innerGrid, nextCols, liveSquareSize, 6)}px`;
       },
       {
         getMinHeight: () => getCatMinH(),
@@ -2683,7 +2838,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     if (!hasCollapsed || !canCollapse) {
       canvas.style.gridTemplateRows = "";
       items.forEach((it) => {
-        if (it.el && it.rect) applyCanvasTileRect(it.el, it.rect, 12);
+        if (it.el && it.rect) applyCanvasTileRect(it.el, it.rect, CANVAS_COLS);
       });
       return;
     }
@@ -2740,7 +2895,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
 
       const finalVis = { x: it.rect.x, y: vy, w: it.rect.w, h: vh, isCollapsedCat: isCol };
       visMap.set(it.key, finalVis);
-      applyCanvasTileRect(it.el, finalVis, 12);
+      applyCanvasTileRect(it.el, finalVis, CANVAS_COLS);
     });
 
     // Compresser à 30px toute ligne qui ne contient que des catégories repliées
@@ -3520,49 +3675,220 @@ function bindResizeHandle(card, widget, visibleWidgets) {
 
 // --- Modales de configuration 100% UI ---
 
+const NATIVE_WIDGET_FOR_TYPE = {
+  jellyfin: "jellyfin",
+  immich: "immich",
+  komga: "komga",
+  audiobookshelf: "audiobookshelf",
+  proxmox: "proxmox",
+  radarr: "radarr",
+  sonarr: "sonarr",
+  seerr: "seerr",
+  jellyseerr: "seerr",
+  overseerr: "seerr",
+};
+
+function integrationMatchesWidget(integ, integrationType) {
+  if (!integ) return false;
+  if (!integrationType || integrationType === "any") return true;
+  if (integrationType === "seerr") {
+    return ["seerr", "jellyseerr", "overseerr"].includes(integ.type);
+  }
+  return integ.type === integrationType;
+}
+
+function openQuickConnectWidgetModal({ title, presetId, widgetType, defaultColSpan, onBack }) {
+  const preset =
+    state.presets.find((p) => p.id === presetId) ||
+    (presetId === "seerr" ? state.presets.find((p) => p.id === "jellyseerr") : null) ||
+    null;
+  const effType = preset?.id || (presetId === "seerr" ? "jellyseerr" : presetId);
+  const effName = title || preset?.name || effType;
+
+  const form = document.createElement("form");
+  form.className = "form-stack";
+  form.innerHTML = `
+    <p class="muted" style="font-size:0.84rem;margin:0;">
+      Connectez votre serveur <strong>${escHTML(effName)}</strong> en 1 étape — le widget sera ajouté automatiquement sur votre dashboard.
+    </p>
+    ${preset?.auth_hint ? `<div class="preset-hint">${escHTML(preset.auth_hint)}</div>` : ""}
+    ${presetId === "seerr" ? `
+      <div class="field">
+        <label>Service</label>
+        <select class="select" name="service_variant">
+          <option value="jellyseerr" selected>Jellyseerr</option>
+          <option value="overseerr">Overseerr</option>
+        </select>
+      </div>
+    ` : ""}
+    <div class="field">
+      <label>URL de votre serveur ${escHTML(effName)}</label>
+      <input class="input" name="base_url" value="${escHTML(preset?.default_url || "http://")}" placeholder="http://192.168.1.x:..." required />
+    </div>
+    <div class="field">
+      <label>Clé API / Token</label>
+      <input class="input" type="password" name="secret" placeholder="${escHTML(preset?.auth_hint || "Collez votre clé API")}" />
+    </div>
+    <label class="checkbox-row">
+      <input type="checkbox" name="skip_tls_verify" ${preset?.skip_tls_verify ? "checked" : ""} />
+      <span>Ignorer les certificats TLS auto-signés (homelab LAN)</span>
+    </label>
+    <div id="qc-test-result" class="muted" style="font-size:0.82rem;"></div>
+    <div class="form-actions" style="justify-content:space-between;">
+      <button type="button" class="btn btn-ghost" id="qc-back">← Retour</button>
+      <div style="display:flex;gap:8px;">
+        <button type="button" class="btn btn-ghost" id="qc-test">Tester</button>
+        <button type="submit" class="btn btn-primary">Connecter &amp; Ajouter</button>
+      </div>
+    </div>
+  `;
+
+  form.querySelector("#qc-back").addEventListener("click", () => {
+    if (onBack) onBack();
+    else closeModal();
+  });
+
+  form.querySelector("#qc-test").addEventListener("click", async () => {
+    const fd = new FormData(form);
+    const box = form.querySelector("#qc-test-result");
+    box.className = "muted";
+    box.textContent = "Test de connexion en cours...";
+    try {
+      const res = await api.testIntegration({
+        base_url: fd.get("base_url"),
+        auth_type: preset?.auth_type || "header",
+        auth_header: preset?.auth_header || "X-Api-Key",
+        auth_prefix: preset?.auth_prefix || "",
+        secret: fd.get("secret") || "",
+        skip_tls_verify: form.querySelector('[name="skip_tls_verify"]').checked,
+        test_path: preset?.endpoints?.[0]?.path || "/",
+      });
+      if (res.ok) {
+        box.className = "";
+        box.innerHTML = `<span class="status-pill"><span class="status-dot"></span>Connexion réussie (${res.latency_ms} ms)</span>`;
+      } else {
+        box.className = "form-error";
+        box.textContent = `Échec (${res.latency_ms} ms) : ${res.error}`;
+      }
+    } catch (err) {
+      box.className = "form-error";
+      box.textContent = err.message;
+    }
+  });
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    const chosenType = fd.get("service_variant") || effType;
+    const chosenPreset = state.presets.find((p) => p.id === chosenType) || preset;
+    try {
+      const createdInt = await api.createIntegration({
+        type: chosenType,
+        name: chosenPreset?.name || effName,
+        base_url: fd.get("base_url"),
+        auth_type: chosenPreset?.auth_type || "header",
+        auth_header: chosenPreset?.auth_header || "X-Api-Key",
+        auth_prefix: chosenPreset?.auth_prefix || "",
+        secret: fd.get("secret") || "",
+        cache_ttl_sec: chosenPreset?.cache_ttl_sec || 120,
+        skip_tls_verify: form.querySelector('[name="skip_tls_verify"]').checked,
+      });
+      state.integrations = await api.listIntegrations();
+      const targetTab = isTabsEnabled() ? state.activeTabId : (state.tabs[0]?.id || "tab-default");
+      const nativeType = NATIVE_WIDGET_FOR_TYPE[chosenType] || widgetType;
+      if (nativeType && nativeType !== "customapi") {
+        await api.createWidget({
+          tab_id: targetTab,
+          type: nativeType,
+          title: chosenPreset?.name || effName,
+          col_span: defaultColSpan || 6,
+          integration_id: createdInt.id,
+        });
+      } else {
+        await api.createWidget({
+          tab_id: targetTab,
+          type: "customapi",
+          title: chosenPreset?.name || effName,
+          col_span: defaultColSpan || 4,
+          integration_id: createdInt.id,
+          config: {
+            preset: chosenPreset?.id || chosenType,
+            icon: chosenPreset?.icon || chosenType,
+            endpoints: chosenPreset?.endpoints || [{ key: "main", path: "/" }],
+            metrics: chosenPreset?.metrics || [],
+          },
+        });
+      }
+      closeModal();
+      toast(`${chosenPreset?.name || effName} connecté et ajouté !`);
+      await loadDashboard();
+    } catch (err) {
+      toast(err.message || "Erreur lors de la connexion");
+    }
+  });
+
+  openModal(`Connecter ${effName}`, form);
+}
+
 function openAddWidgetModal() {
-  const dedicatedTypes = new Set(["jellyfin", "immich", "komga", "proxmox"]);
   const categoryOf = (meta) => {
     if (meta._isIntegration) return "integrations";
+    if (meta._isPreset) return "apps";
     if (["sysinfo", "docker", "proxmox", "uptime", "wol", "customapi"].includes(meta.type)) return "infra";
-    if (["jellyfin", "immich", "komga", "rss", "ical"].includes(meta.type)) return "media";
+    if (["jellyfin", "immich", "komga", "audiobookshelf", "radarr", "sonarr", "seerr", "rss", "ical"].includes(meta.type)) return "media";
     return "utils";
   };
 
-  // Construire les cartes d'intégrations connectées (Radarr, Sonarr, Plex, etc.) directement ajoutables en 1 clic
+  // 1. Intégrations déjà connectées (ajout en 1 clic)
   const integrationEntries = (state.integrations || []).map((integ) => {
     const p = state.presets.find((pr) => pr.id === integ.type) || null;
-    const isDedicated = dedicatedTypes.has(integ.type);
-    const catMeta = isDedicated ? state.catalog.find((c) => c.type === integ.type) : null;
+    const nativeType = NATIVE_WIDGET_FOR_TYPE[integ.type] || null;
+    const catMeta = nativeType ? state.catalog.find((c) => c.type === nativeType) : null;
     return {
       _isIntegration: true,
       _integration: integ,
       _preset: p,
-      type: isDedicated ? integ.type : "customapi",
+      type: nativeType || "customapi",
       name: integ.name || p?.name || integ.type,
-      description: p?.description
-        ? `${p.description} · ${integ.base_url}`
-        : `Service connecté (${integ.type}) · ${integ.base_url}`,
+      description: catMeta?.description
+        ? `${catMeta.description} · ${integ.base_url}`
+        : (p?.description ? `${p.description} · ${integ.base_url}` : `Service connecté (${integ.type}) · ${integ.base_url}`),
       icon: catMeta?.icon || p?.icon || integ.type,
       icon_url: p?.icon ? resolveAppIconURL(p.icon) : "",
       default_col_span: catMeta?.default_col_span || 4,
     };
   });
 
-  const allEntries = [...integrationEntries, ...state.catalog];
+  // 2. Presets d'apps non encore connectés (ajout + connexion en 1 étape sans passer par Intégrations)
+  const nativePresetIds = new Set(Object.keys(NATIVE_WIDGET_FOR_TYPE));
+  const presetEntries = (state.presets || [])
+    .filter((p) => !nativePresetIds.has(p.id))
+    .map((p) => ({
+      _isPreset: true,
+      _preset: p,
+      type: "customapi",
+      name: p.name,
+      description: p.description,
+      icon: p.icon,
+      icon_url: resolveAppIconURL(p.icon),
+      default_col_span: 4,
+    }));
+
+  const allEntries = [...integrationEntries, ...state.catalog, ...presetEntries];
 
   const wrap = document.createElement("div");
   wrap.innerHTML = `
     <div class="wg-toolbar">
       <div class="wg-search-wrap">
         ${iconSVG("search", 16)}
-        <input type="search" class="wg-search-input" id="wg-search" placeholder="Rechercher un widget ou une intégration (radarr, horloge, docker, météo...)" autofocus />
+        <input type="search" class="wg-search-input" id="wg-search" placeholder="Rechercher un widget ou une application (Radarr, Sonarr, Seerr, Jellyfin, Docker...)" autofocus />
       </div>
       <div class="wg-filters" id="wg-filters">
         <button type="button" class="wg-pill active" data-wg-cat="all">Tous (${allEntries.length})</button>
-        ${integrationEntries.length > 0 ? `<button type="button" class="wg-pill" data-wg-cat="integrations">Mes intégrations (${integrationEntries.length})</button>` : ""}
+        ${integrationEntries.length > 0 ? `<button type="button" class="wg-pill" data-wg-cat="integrations">Connectés (${integrationEntries.length})</button>` : ""}
+        <button type="button" class="wg-pill" data-wg-cat="media">Médias &amp; *arr</button>
         <button type="button" class="wg-pill" data-wg-cat="infra">Système &amp; Infra</button>
-        <button type="button" class="wg-pill" data-wg-cat="media">Médias &amp; Flux</button>
+        <button type="button" class="wg-pill" data-wg-cat="apps">Autres apps (${presetEntries.length})</button>
         <button type="button" class="wg-pill" data-wg-cat="utils">Utilitaires</button>
       </div>
     </div>
@@ -3579,7 +3905,7 @@ function openAddWidgetModal() {
     const filtered = allEntries.filter((meta) => {
       if (activeCat !== "all" && categoryOf(meta) !== activeCat) return false;
       if (q) {
-        const hay = `${meta.name} ${meta.type} ${meta._integration?.type || ""} ${meta.description}`.toLowerCase();
+        const hay = `${meta.name} ${meta.type} ${meta._integration?.type || ""} ${meta._preset?.id || ""} ${meta.description}`.toLowerCase();
         return hay.includes(q);
       }
       return true;
@@ -3594,10 +3920,14 @@ function openAddWidgetModal() {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "wg-card";
-      const iconHTML = meta._isIntegration && meta.icon_url
+      const iconHTML = (meta._isIntegration || meta._isPreset) && meta.icon_url
         ? `<img src="${meta.icon_url}" alt="" style="width:20px;height:20px;object-fit:contain;" onerror="this.style.display='none'" />`
         : iconSVG(meta.icon, 19);
-      const badgeText = meta._isIntegration ? "Intégration" : (categoryOf(meta) === "infra" ? "Infra" : (categoryOf(meta) === "media" ? "Média" : "Utilitaire"));
+      const badgeText = meta._isIntegration
+        ? "Connecté"
+        : (meta._isPreset ? "App" : (categoryOf(meta) === "infra" ? "Infra" : (categoryOf(meta) === "media" ? "Média" : "Utilitaire")));
+      const hasConn = meta._isIntegration || !meta.requires_integration || meta.integration_type === "any"
+        || state.integrations.some((i) => integrationMatchesWidget(i, meta.integration_type));
       btn.innerHTML = `
         <div class="wg-card-top">
           <div class="wg-icon">${iconHTML}</div>
@@ -3605,17 +3935,18 @@ function openAddWidgetModal() {
         </div>
         <div class="wg-title">${escHTML(meta.name)}</div>
         <div class="wg-desc">${escHTML(meta.description)}</div>
-        <div class="wg-cta">${iconSVG("plus", 13)} Ajouter</div>
+        <div class="wg-cta">${iconSVG("plus", 13)} ${hasConn && !meta._isPreset ? "Ajouter" : "Connecter & Ajouter"}</div>
       `;
       btn.addEventListener("click", async () => {
         const targetTab = isTabsEnabled() ? state.activeTabId : (state.tabs[0]?.id || "tab-default");
         if (meta._isIntegration) {
           const integ = meta._integration;
           const p = meta._preset;
-          if (dedicatedTypes.has(integ.type)) {
+          const nativeType = NATIVE_WIDGET_FOR_TYPE[integ.type];
+          if (nativeType) {
             await api.createWidget({
               tab_id: targetTab,
-              type: integ.type,
+              type: nativeType,
               title: integ.name || meta.name,
               col_span: meta.default_col_span,
               integration_id: integ.id,
@@ -3641,11 +3972,54 @@ function openAddWidgetModal() {
           return;
         }
 
+        if (meta._isPreset) {
+          const p = meta._preset;
+          const existing = state.integrations.find((i) => i.type === p.id);
+          if (existing) {
+            await api.createWidget({
+              tab_id: targetTab,
+              type: "customapi",
+              title: existing.name || p.name,
+              col_span: 4,
+              integration_id: existing.id,
+              config: {
+                preset: p.id,
+                icon: p.icon,
+                endpoints: p.endpoints || [{ key: "main", path: "/" }],
+                metrics: p.metrics || [],
+              },
+            });
+            closeModal();
+            toast(`Widget "${p.name}" ajouté`);
+            await loadDashboard();
+          } else {
+            openQuickConnectWidgetModal({
+              title: p.name,
+              presetId: p.id,
+              widgetType: "customapi",
+              defaultColSpan: 4,
+              onBack: openAddWidgetModal,
+            });
+          }
+          return;
+        }
+
         const matchingInt = meta.requires_integration
-          ? (meta.integration_type === "any"
-              ? state.integrations[0]
-              : state.integrations.find((i) => i.type === meta.integration_type))
+          ? state.integrations.find((i) => integrationMatchesWidget(i, meta.integration_type))
           : null;
+
+        // Si le widget natif demande une intégration et qu'elle n'existe pas encore → connexion directe en 1 étape !
+        if (meta.requires_integration && meta.integration_type !== "any" && !matchingInt) {
+          openQuickConnectWidgetModal({
+            title: meta.name,
+            presetId: meta.integration_type,
+            widgetType: meta.type,
+            defaultColSpan: meta.default_col_span,
+            onBack: openAddWidgetModal,
+          });
+          return;
+        }
+
         const created = await api.createWidget({
           tab_id: targetTab,
           type: meta.type,
@@ -3709,56 +4083,59 @@ function openEditWidgetModal(widget) {
     ` : ""}
   `;
 
+  const linkedInteg = widget.integration_id
+    ? state.integrations.find((i) => i.id === widget.integration_id)
+    : null;
+
   if (meta?.requires_integration) {
-    const compatible = meta.integration_type === "any"
-      ? state.integrations
-      : state.integrations.filter((i) => i.type === meta.integration_type);
+    const compatible = state.integrations.filter((i) => integrationMatchesWidget(i, meta.integration_type));
     fieldsHTML += `
       <div class="field">
-        <label>Intégration ${meta.integration_type === "any" ? "(toutes API)" : `(${meta.integration_type})`}</label>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <label>Connexion ${meta.integration_type === "any" ? "(service)" : `(${meta.integration_type})`}</label>
+          ${linkedInteg ? `<button type="button" class="btn btn-ghost btn-sm" id="btn-toggle-inline-int">Modifier URL / Clé API</button>` : ""}
+        </div>
         <select class="select" name="integration_id">
           <option value="">— Aucune —</option>
-          ${compatible.map((i) => `<option value="${i.id}" ${widget.integration_id === i.id ? "selected" : ""}>${escHTML(i.name)} (${escHTML(i.type)} · ${escHTML(i.base_url)})</option>`).join("")}
+          ${compatible.map((i) => `<option value="${i.id}" ${widget.integration_id === i.id ? "selected" : ""}>${escHTML(i.name)} (${escHTML(i.base_url)})</option>`).join("")}
         </select>
       </div>
+      ${linkedInteg ? `
+        <div id="inline-int-editor" class="modal-section hidden" style="gap:10px;">
+          <div class="field">
+            <label>URL du serveur</label>
+            <input class="input" name="inline_int_url" value="${escHTML(linkedInteg.base_url)}" />
+          </div>
+          <div class="field">
+            <label>Nouvelle clé API / Token (laisser vide pour conserver)</label>
+            <input class="input" type="password" name="inline_int_secret" placeholder="•••••••• (déjà enregistrée)" />
+          </div>
+          <label class="checkbox-row">
+            <input type="checkbox" name="inline_int_skip_tls" ${linkedInteg.skip_tls_verify ? "checked" : ""} />
+            <span>Ignorer TLS auto-signé</span>
+          </label>
+          <div style="display:flex;align-items:center;gap:8px;justify-content:space-between;">
+            <span id="inline-int-test-msg" class="muted" style="font-size:0.78rem;"></span>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-inline-int-test">Tester la connexion</button>
+          </div>
+        </div>
+      ` : ""}
     `;
   }
 
-  // Éditeur spécialisé pour le widget universel REST/JSON
+  // Éditeur spécialisé pour le widget universel REST/JSON (Mode Simple par défaut sur les presets!)
   let customEndpoints = [];
   let customMetrics = [];
-  if (widget.type === "actions") {
-    const actList = form.querySelector("#action-list");
-    const renderActions = () => {
-      actList.innerHTML = "";
-      actionButtons.forEach((b, idx) => {
-        const row = document.createElement("div");
-        row.className = "action-editor-card";
-        row.innerHTML = `
-          <div class="endpoint-row" style="grid-template-columns:110px 76px 1fr auto;">
-            <input class="input" data-k="label" value="${escHTML(b.label || "")}" placeholder="Backup" />
-            <select class="select" data-k="method">
-              ${["POST", "GET", "PUT", "DELETE"].map((m) => `<option value="${m}" ${(b.method || "POST") === m ? "selected" : ""}>${m}</option>`).join("")}
-            </select>
-            <input class="input" data-k="url" value="${escHTML(b.url || "")}" placeholder="http://n8n.local/webhook/..." />
-            <button type="button" class="widget-ctrl-btn danger" title="Supprimer">${iconSVG("trash", 14)}</button>
-          </div>
-          <div class="form-row">
-            <input class="input" data-k="header" value="${escHTML(b.header || "")}" placeholder="Header (ex: Authorization: Bearer xxx)" />
-            <input class="input mono" data-k="payload" value="${escHTML(b.payload || "")}" placeholder='Corps JSON (ex: {"force":true})' />
-          </div>
-        `;
-        row.querySelectorAll("input,select").forEach((inp) => inp.addEventListener("input", () => { actionButtons[idx][inp.dataset.k] = inp.value; }));
-        row.querySelector("button").addEventListener("click", () => { actionButtons.splice(idx, 1); renderActions(); });
-        actList.appendChild(row);
-      });
-    };
-    form.querySelector("#btn-add-action").addEventListener("click", () => {
-      actionButtons.push({ label: "", method: "POST", url: "", header: "", payload: "" });
-      renderActions();
-    });
-    renderActions();
-  }
+  const matchedPresetId = widget.config?.preset || linkedInteg?.type || "";
+  const matchedPreset = widget.type === "customapi"
+    ? (state.presets.find((p) => p.id === matchedPresetId) || null)
+    : null;
+  const nativeUpgradeType = widget.type === "customapi"
+    ? (NATIVE_WIDGET_FOR_TYPE[matchedPresetId] || null)
+    : null;
+  const nativeUpgradeMeta = nativeUpgradeType
+    ? state.catalog.find((c) => c.type === nativeUpgradeType)
+    : null;
 
   if (widget.type === "customapi") {
     customEndpoints = Array.isArray(widget.config?.endpoints)
@@ -3768,34 +4145,63 @@ function openEditWidgetModal(widget) {
       ? widget.config.metrics.map((m) => ({ ...m }))
       : [];
 
+    const activePaths = new Set(customMetrics.map((m) => `${m.endpoint || ""}::${m.path || ""}`));
+
     fieldsHTML += `
       <hr style="border:0;border-top:1px solid var(--border);margin:2px 0;" />
-      <div class="form-row">
-        <div class="field" style="flex:2;">
-          <label>Appliquer un Preset en 1 clic</label>
-          <select class="select" id="customapi-preset-select">
-            <option value="">— Choisir un modèle (Jellyfin, AdGuard, Radarr...) —</option>
-            ${state.presets.map((p) => `<option value="${p.id}">${p.name} — ${p.description}</option>`).join("")}
-          </select>
+      ${nativeUpgradeMeta ? `
+        <div class="preset-hint" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <span>Un widget natif plus complet existe pour <strong>${escHTML(nativeUpgradeMeta.name)}</strong> (sans endpoint/metric).</span>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-upgrade-native">Passer au widget natif</button>
         </div>
-        <div class="field" style="flex:1;">
-          <label>Icône (slug)</label>
-          <input class="input" name="cfg_icon" value="${escHTML(widget.config?.icon || "")}" placeholder="jellyfin" />
+      ` : ""}
+      ${matchedPreset && (matchedPreset.metrics || []).length > 0 ? `
+        <div class="field">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <label>Indicateurs affichés (${escHTML(matchedPreset.name)})</label>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-toggle-customapi-adv">Mode avancé (API / JSON)</button>
+          </div>
+          <div id="simple-metrics-checks" class="form-stack" style="gap:6px;margin-top:4px;">
+            ${matchedPreset.metrics.map((m, idx) => {
+              const checked = activePaths.has(`${m.endpoint || ""}::${m.path || ""}`) || customMetrics.length === 0;
+              return `
+                <label class="checkbox-row">
+                  <input type="checkbox" data-preset-metric="${idx}" ${checked ? "checked" : ""} />
+                  <span>${escHTML(m.label)}</span>
+                </label>
+              `;
+            }).join("")}
+          </div>
         </div>
-      </div>
-      <div class="field">
-        <div style="display:flex;align-items:center;justify-content:space-between;">
-          <label>Endpoints GET (clé + chemin relatif)</label>
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-add-ep">+ Endpoint</button>
+      ` : ""}
+      <div id="customapi-advanced-box" class="form-stack ${matchedPreset ? "hidden" : ""}" style="gap:10px;">
+        <div class="form-row">
+          <div class="field" style="flex:2;">
+            <label>Appliquer un Preset en 1 clic</label>
+            <select class="select" id="customapi-preset-select">
+              <option value="">— Choisir un modèle (AdGuard, Portainer, Pi-hole...) —</option>
+              ${state.presets.map((p) => `<option value="${p.id}" ${matchedPreset?.id === p.id ? "selected" : ""}>${p.name} — ${p.description}</option>`).join("")}
+            </select>
+          </div>
+          <div class="field" style="flex:1;">
+            <label>Icône (slug)</label>
+            <input class="input" name="cfg_icon" value="${escHTML(widget.config?.icon || matchedPreset?.icon || "")}" placeholder="adguard-home" />
+          </div>
         </div>
-        <div id="ep-list" class="form-stack" style="gap:6px;"></div>
-      </div>
-      <div class="field">
-        <div style="display:flex;align-items:center;justify-content:space-between;">
-          <label>Métriques JSON (label · clé endpoint · dot-path · format)</label>
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-add-metric">+ Métrique</button>
+        <div class="field">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <label>Endpoints GET (clé + chemin relatif)</label>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-add-ep">+ Endpoint</button>
+          </div>
+          <div id="ep-list" class="form-stack" style="gap:6px;"></div>
         </div>
-        <div id="metric-list" class="form-stack" style="gap:6px;"></div>
+        <div class="field">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <label>Métriques JSON (label · clé endpoint · dot-path · format)</label>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-add-metric">+ Métrique</button>
+          </div>
+          <div id="metric-list" class="form-stack" style="gap:6px;"></div>
+        </div>
       </div>
     `;
   }
@@ -3860,6 +4266,10 @@ function openEditWidgetModal(widget) {
         custom: "Liste d'URLs personnalisée",
         celsius: "Celsius (°C)",
         fahrenheit: "Fahrenheit (°F)",
+        all: "Toutes les demandes",
+        pending: "En attente uniquement",
+        approved: "Approuvées uniquement",
+        available: "Disponibles uniquement",
       };
       const labelFor = (opt) => {
         if (f.key === "card_layout") {
@@ -3980,6 +4390,67 @@ function openEditWidgetModal(widget) {
   bindTileSlider("tile_blur", "lbl-tile-blur", " px", "blur", Number(state.settings.glass_blur ?? 0));
   bindTileSlider("tile_radius", "lbl-tile-radius", " px", "radius", Number(state.settings.card_radius ?? 18));
 
+  // Éditeur inline de connexion (URL / Clé API / Test) directement dans la config du widget
+  if (linkedInteg) {
+    const inlineBox = form.querySelector("#inline-int-editor");
+    form.querySelector("#btn-toggle-inline-int")?.addEventListener("click", () => {
+      inlineBox?.classList.toggle("hidden");
+    });
+    form.querySelector("#btn-inline-int-test")?.addEventListener("click", async () => {
+      const msg = form.querySelector("#inline-int-test-msg");
+      if (msg) {
+        msg.className = "muted";
+        msg.textContent = "Test en cours...";
+      }
+      try {
+        const res = await api.testIntegration({
+          integration_id: linkedInteg.id,
+          base_url: form.querySelector('[name="inline_int_url"]')?.value || linkedInteg.base_url,
+          secret: form.querySelector('[name="inline_int_secret"]')?.value || "",
+          skip_tls_verify: form.querySelector('[name="inline_int_skip_tls"]')?.checked ?? linkedInteg.skip_tls_verify,
+        });
+        if (msg) {
+          msg.className = res.ok ? "" : "form-error";
+          msg.textContent = res.ok ? `OK (${res.latency_ms} ms)` : `Échec : ${res.error}`;
+        }
+      } catch (err) {
+        if (msg) {
+          msg.className = "form-error";
+          msg.textContent = err.message;
+        }
+      }
+    });
+  }
+
+  // Passage en 1 clic d'un ancien widget customapi vers son widget natif dédié
+  form.querySelector("#btn-upgrade-native")?.addEventListener("click", async () => {
+    if (!nativeUpgradeType) return;
+    try {
+      const created = await api.createWidget({
+        tab_id: widget.tab_id || "tab-default",
+        type: nativeUpgradeType,
+        title: widget.title || nativeUpgradeMeta?.name || nativeUpgradeType,
+        col_span: nativeUpgradeMeta?.default_col_span || 6,
+        integration_id: widget.integration_id || null,
+      });
+      // Conserver la position sur le canvas
+      if (created?.id) {
+        const lay = getCanvasLayout();
+        if (lay[`w:${widget.id}`]) {
+          lay[`w:${created.id}`] = { ...lay[`w:${widget.id}`] };
+          delete lay[`w:${widget.id}`];
+          await saveCanvasLayout(lay);
+        }
+      }
+      await api.deleteWidget(widget.id);
+      closeModal();
+      toast(`Converti en widget natif ${nativeUpgradeMeta?.name || nativeUpgradeType} !`);
+      await loadDashboard();
+    } catch (err) {
+      toast(err.message || "Erreur lors de la conversion");
+    }
+  });
+
   if (widget.type === "actions") {
     const actList = form.querySelector("#action-list");
     const renderActions = () => {
@@ -4014,6 +4485,26 @@ function openEditWidgetModal(widget) {
   }
 
   if (widget.type === "customapi") {
+    const advBox = form.querySelector("#customapi-advanced-box");
+    form.querySelector("#btn-toggle-customapi-adv")?.addEventListener("click", (e) => {
+      const hidden = advBox?.classList.toggle("hidden");
+      e.currentTarget.textContent = hidden ? "Mode avancé (API / JSON)" : "Masquer le mode avancé";
+    });
+
+    // Synchroniser les cases à cocher du Mode Simple vers customMetrics
+    form.querySelectorAll("[data-preset-metric]").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        if (!matchedPreset) return;
+        const checkedIndices = Array.from(form.querySelectorAll("[data-preset-metric]:checked"))
+          .map((el) => Number(el.dataset.presetMetric));
+        customMetrics = checkedIndices
+          .map((idx) => matchedPreset.metrics[idx])
+          .filter(Boolean)
+          .map((m) => ({ ...m }));
+        renderCustomEditors();
+      });
+    });
+
     const epList = form.querySelector("#ep-list");
     const metricList = form.querySelector("#metric-list");
     const renderCustomEditors = () => {
@@ -4111,41 +4602,27 @@ function openEditWidgetModal(widget) {
     const config = { ...(widget.config || {}) };
     config.refresh_interval_sec = Number(fd.get("refresh_interval_sec") || 0);
 
-    if (widget.type === "actions") {
-    const actList = form.querySelector("#action-list");
-    const renderActions = () => {
-      actList.innerHTML = "";
-      actionButtons.forEach((b, idx) => {
-        const row = document.createElement("div");
-        row.className = "action-editor-card";
-        row.innerHTML = `
-          <div class="endpoint-row" style="grid-template-columns:110px 76px 1fr auto;">
-            <input class="input" data-k="label" value="${escHTML(b.label || "")}" placeholder="Backup" />
-            <select class="select" data-k="method">
-              ${["POST", "GET", "PUT", "DELETE"].map((m) => `<option value="${m}" ${(b.method || "POST") === m ? "selected" : ""}>${m}</option>`).join("")}
-            </select>
-            <input class="input" data-k="url" value="${escHTML(b.url || "")}" placeholder="http://n8n.local/webhook/..." />
-            <button type="button" class="widget-ctrl-btn danger" title="Supprimer">${iconSVG("trash", 14)}</button>
-          </div>
-          <div class="form-row">
-            <input class="input" data-k="header" value="${escHTML(b.header || "")}" placeholder="Header (ex: Authorization: Bearer xxx)" />
-            <input class="input mono" data-k="payload" value="${escHTML(b.payload || "")}" placeholder='Corps JSON (ex: {"force":true})' />
-          </div>
-        `;
-        row.querySelectorAll("input,select").forEach((inp) => inp.addEventListener("input", () => { actionButtons[idx][inp.dataset.k] = inp.value; }));
-        row.querySelector("button").addEventListener("click", () => { actionButtons.splice(idx, 1); renderActions(); });
-        actList.appendChild(row);
-      });
-    };
-    form.querySelector("#btn-add-action").addEventListener("click", () => {
-      actionButtons.push({ label: "", method: "POST", url: "", header: "", payload: "" });
-      renderActions();
-    });
-    renderActions();
-  }
+    // Sauvegarder les modifications éventuelles de connexion inline
+    if (linkedInteg && !form.querySelector("#inline-int-editor")?.classList.contains("hidden")) {
+      const newURL = (fd.get("inline_int_url") || "").trim();
+      const newSec = (fd.get("inline_int_secret") || "").trim();
+      const newSkip = form.querySelector('[name="inline_int_skip_tls"]')?.checked ?? linkedInteg.skip_tls_verify;
+      const intPatch = {
+        name: linkedInteg.name,
+        base_url: newURL || linkedInteg.base_url,
+        auth_type: linkedInteg.auth_type,
+        auth_header: linkedInteg.auth_header,
+        auth_prefix: linkedInteg.auth_prefix,
+        cache_ttl_sec: linkedInteg.cache_ttl_sec || 120,
+        skip_tls_verify: newSkip,
+      };
+      if (newSec) intPatch.secret = newSec;
+      await api.updateIntegration(linkedInteg.id, intPatch);
+      state.integrations = await api.listIntegrations();
+    }
 
-  if (widget.type === "customapi") {
-      config.icon = (fd.get("cfg_icon") || "").trim();
+    if (widget.type === "customapi") {
+      config.icon = (fd.get("cfg_icon") || matchedPreset?.icon || "").trim();
       config.endpoints = customEndpoints.filter((ep) => ep.path && ep.path.trim());
       config.metrics = customMetrics.filter((m) => m.label && m.path);
     }
@@ -4166,43 +4643,7 @@ function openEditWidgetModal(widget) {
       config.machines = wolMachines.filter((m) => m.name && m.mac);
     }
 
-    // Éditeur de boutons pour Actions rapides (Webhooks)
-  let actionButtons = [];
-  if (widget.type === "actions") {
-    actionButtons = Array.isArray(widget.config?.buttons)
-      ? widget.config.buttons.map((b) => ({ ...b }))
-      : [];
-    fieldsHTML += `
-      <hr style="border:0;border-top:1px solid var(--border);margin:2px 0;" />
-      <div class="field">
-        <div style="display:flex;align-items:center;justify-content:space-between;">
-          <label>Boutons Webhook (Label · Méthode · URL · Header optionnel)</label>
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-add-action">+ Bouton</button>
-        </div>
-        <div id="action-list" class="form-stack" style="gap:6px;"></div>
-      </div>
-    `;
-  }
-
-  // Éditeur de machines pour Wake-on-LAN
-  let wolMachines = [];
-  if (widget.type === "wol") {
-    wolMachines = Array.isArray(widget.config?.machines)
-      ? widget.config.machines.map((m) => ({ ...m }))
-      : [];
-    fieldsHTML += `
-      <hr style="border:0;border-top:1px solid var(--border);margin:2px 0;" />
-      <div class="field">
-        <div style="display:flex;align-items:center;justify-content:space-between;">
-          <label>Machines Wake-on-LAN (Nom · Adresse MAC · Broadcast)</label>
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-add-wol">+ Machine</button>
-        </div>
-        <div id="wol-list" class="form-stack" style="gap:6px;"></div>
-      </div>
-    `;
-  }
-
-  (meta?.fields || []).forEach((f) => {
+    (meta?.fields || []).forEach((f) => {
       if (f.type === "boolean") {
         config[f.key] = form.querySelector(`[name="cfg_${f.key}"]`).checked;
       } else if (f.type === "number") {
@@ -4230,14 +4671,58 @@ function openEditWidgetModal(widget) {
 
 function openIntegrationsModal() {
   const wrap = document.createElement("div");
-  wrap.className = "form-stack";
+  wrap.className = "int-modal-shell";
+
+  let activeTab = state.integrations.length > 0 ? "connected" : "catalog";
   let editing = null;
   let advancedMode = false;
   let selectedPresetId = "jellyfin";
+  let activeCategory = "all";
+  let searchQuery = "";
+  const healthMap = new Map(); // id -> { testing, ok, latency_ms, error }
 
   const getPreset = (id) => state.presets.find((p) => p.id === id) || state.presets[0];
 
-  const renderList = () => {
+  const presetCategoryOf = (p) => {
+    const id = p.id;
+    if (["jellyfin", "plex", "emby", "immich", "komga", "audiobookshelf", "kavita", "tautulli", "overseerr", "jellyseerr"].includes(id)) return "media";
+    if (["radarr", "sonarr", "lidarr", "readarr", "prowlarr", "bazarr", "sabnzbd", "nzbget", "qbittorrent", "transmission", "deluge", "autobrr"].includes(id)) return "arr";
+    if (["proxmox", "proxmox-backup-server", "portainer", "truenas", "glances", "netdata", "prometheus", "grafana", "uptime-kuma", "traefik", "nginx-proxy-manager", "syncthing", "gitea", "gitlab", "github"].includes(id)) return "infra";
+    if (["adguard-home", "pi-hole", "home-assistant", "tailscale", "opnsense", "speedtest-tracker", "authentik"].includes(id)) return "network";
+    return "other";
+  };
+
+  const countLinkedWidgets = (integId) =>
+    (state.widgets || []).filter((w) => w.integration_id === integId).length;
+
+  const createWidgetForIntegration = async (integ, targetTabId) => {
+    const nativeType = NATIVE_WIDGET_FOR_TYPE[integ.type];
+    const targetTab = targetTabId || (isTabsEnabled() ? state.activeTabId : (state.tabs[0]?.id || "tab-default"));
+    if (nativeType) {
+      await api.createWidget({
+        tab_id: targetTab,
+        type: nativeType,
+        title: integ.name,
+        integration_id: integ.id,
+      });
+    } else {
+      const p = state.presets.find((pr) => pr.id === integ.type);
+      await api.createWidget({
+        tab_id: targetTab,
+        type: "customapi",
+        title: integ.name,
+        integration_id: integ.id,
+        config: {
+          preset: p?.id || "custom",
+          icon: p?.icon || integ.type,
+          endpoints: p?.endpoints || [{ key: "main", path: "/" }],
+          metrics: p?.metrics || [],
+        },
+      });
+    }
+  };
+
+  const renderFormPane = () => {
     const preset = editing ? (state.presets.find((p) => p.id === editing.type) || null) : getPreset(selectedPresetId);
     const curType = editing?.type || preset?.id || "custom";
     const curName = editing?.name || preset?.name || "";
@@ -4248,63 +4733,54 @@ function openIntegrationsModal() {
     const curTTL = editing?.cache_ttl_sec || preset?.cache_ttl_sec || 120;
     const curSkipTLS = editing ? Boolean(editing.skip_tls_verify) : Boolean(preset?.skip_tls_verify);
     const curTestPath = preset?.endpoints?.[0]?.path || "/";
+    const isNative = Boolean(NATIVE_WIDGET_FOR_TYPE[curType]);
 
-    wrap.innerHTML = `
-      ${state.integrations.length > 0 ? `
-        <div class="modal-section">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-            <span class="bm-category-title">Services connectés (${state.integrations.length})</span>
-            <div style="display:flex;align-items:center;gap:8px;">
-              <button type="button" class="btn btn-ghost btn-sm" id="btn-test-all-int">${iconSVG("activity", 13)} Tout tester</button>
-              <span class="muted" style="font-size:0.75rem;">Clés chiffrées AES-256-GCM</span>
-            </div>
-          </div>
-          <div id="test-all-results" class="form-stack hidden" style="gap:5px;"></div>
-          <div class="form-stack" id="int-list" style="gap:8px;"></div>
-        </div>
-      ` : ""}
-
-      <div class="modal-section">
+    return `
+      <div class="int-form-pane">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-          <h3 style="font-size:0.95rem;font-weight:600;">${editing ? `Modifier · ${editing.name}` : "Connecter une application"}</h3>
-          <div style="display:flex;align-items:center;gap:8px;">
-            ${editing ? `<button type="button" class="btn btn-ghost btn-sm" id="btn-cancel-edit-int">Annuler</button>` : ""}
-            <div class="mode-switch" role="tablist">
-              <button type="button" id="mode-simple" class="${!advancedMode ? "active" : ""}">Simple</button>
-              <button type="button" id="mode-advanced" class="${advancedMode ? "active" : ""}">Avancé</button>
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+            <div class="int-card-logo" style="width:34px;height:34px;">
+              <img src="${resolveAppIconURL(preset?.icon || curType)}" alt="" onerror="this.style.display='none'" />
             </div>
+            <div style="min-width:0;">
+              <div style="display:flex;align-items:center;gap:6px;">
+                <strong style="font-size:0.94rem;">${editing ? `Modifier · ${escHTML(editing.name)}` : escHTML(curName || "API personnalisée")}</strong>
+                ${isNative ? `<span class="int-badge-native">Natif</span>` : ""}
+              </div>
+              ${preset?.description ? `<div class="muted" style="font-size:0.74rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHTML(preset.description)}</div>` : ""}
+            </div>
+          </div>
+          <div class="mode-switch" role="tablist">
+            <button type="button" id="mode-simple" class="${!advancedMode ? "active" : ""}">Simple</button>
+            <button type="button" id="mode-advanced" class="${advancedMode ? "active" : ""}">Avancé</button>
           </div>
         </div>
 
-        ${!editing ? `
-          <input type="search" class="input" id="preset-filter" placeholder="Filtrer parmi ${state.presets.length} applications (Jellyfin, Plex, Radarr, Home Assistant...)" />
-          <div class="preset-grid" id="int-preset-grid" style="max-height:210px;overflow-y:auto;padding-right:2px;">
-            ${state.presets.map((p) => `
-              <button type="button" class="preset-tile ${p.id === selectedPresetId ? "active" : ""}" data-preset-id="${p.id}" data-preset-search="${(p.name + " " + p.id + " " + p.description).toLowerCase()}">
-                <img src="${resolveAppIconURL(p.icon)}" alt="" onerror="this.style.display='none'" />
-                <span>${p.name}</span>
-              </button>
-            `).join("")}
-          </div>
-        ` : ""}
+        ${preset?.auth_hint && !advancedMode ? `<div class="preset-hint">${escHTML(preset.auth_hint)}</div>` : ""}
 
-        ${preset?.auth_hint && !advancedMode ? `<div class="preset-hint">${preset.auth_hint}</div>` : ""}
-
-        <form id="int-form" class="form-stack">
+        <form id="int-form" class="form-stack" style="gap:10px;">
           <div class="field">
-            <label>URL de votre serveur ${curName || ""}</label>
+            <label>URL du serveur ${escHTML(curName || "")}</label>
             <input class="input" name="base_url" value="${escHTML(curURL)}" placeholder="http://192.168.1.x:8096" required />
           </div>
 
           <div class="field">
-            <label>Clé API / Token ${editing?.secret_configured ? "(laisser vide pour conserver l'actuelle)" : ""}</label>
-            <input class="input" type="password" name="secret" placeholder="${editing?.secret_configured ? "•••••••• (déjà enregistrée)" : (preset?.auth_hint || "Collez votre clé API")}" />
+            <label>Clé API / Token ${editing?.secret_configured ? "(laisser vide pour conserver)" : ""}</label>
+            <div class="int-secret-wrap">
+              <input class="input" type="password" name="secret" id="int-secret-input" placeholder="${editing?.secret_configured ? "•••••••• (déjà enregistrée)" : (preset?.auth_hint || "Collez votre clé API")}" />
+              <button type="button" class="int-secret-toggle" id="btn-toggle-secret" title="Afficher / masquer">Afficher</button>
+            </div>
           </div>
 
-          <div class="form-stack ${advancedMode ? "" : "hidden"}" id="int-advanced-fields">
+          <label class="checkbox-row">
+            <input type="checkbox" name="skip_tls_verify" ${curSkipTLS ? "checked" : ""} />
+            <span>Ignorer les certificats TLS auto-signés (LAN)</span>
+          </label>
+
+          <div class="form-stack ${advancedMode ? "" : "hidden"}" id="int-advanced-fields" style="gap:10px;">
             <div class="form-row">
               <div class="field" style="flex:1;">
-                <label>Type / Identifiant</label>
+                <label>Type / ID</label>
                 <input class="input" name="type" value="${escHTML(curType)}" ${editing ? "readonly" : ""} required />
               </div>
               <div class="field" style="flex:1;">
@@ -4320,7 +4796,7 @@ function openIntegrationsModal() {
                     ["header", "Header personnalisé"],
                     ["bearer", "Bearer Token"],
                     ["basic", "Basic Auth (user:pass)"],
-                    ["query", "Paramètre d'URL (?key=...)"],
+                    ["query", "Paramètre URL (?key=...)"],
                     ["none", "Aucune"],
                   ].map(([k, lbl]) => `<option value="${escHTML(k)}" ${curAuthType === k ? "selected" : ""}>${lbl}</option>`).join("")}
                 </select>
@@ -4345,90 +4821,275 @@ function openIntegrationsModal() {
                   <span class="range-val" id="lbl-int-ttl">${curTTL} s</span>
                 </div>
                 <input class="range-slider" type="range" name="cache_ttl_sec" value="${escHTML(curTTL)}" min="5" max="300" step="5" oninput="document.getElementById('lbl-int-ttl').textContent=this.value+' s'" />
-                <div class="range-scale"><span>5 s</span><span>300 s</span></div>
               </div>
             </div>
-            <label class="checkbox-row">
-              <input type="checkbox" name="skip_tls_verify" ${curSkipTLS ? "checked" : ""} />
-              <span>Ignorer les certificats TLS auto-signés (homelab LAN)</span>
-            </label>
           </div>
 
           ${!editing ? `
             <label class="checkbox-row">
               <input type="checkbox" name="auto_create_widget" checked />
-              <span>Ajouter automatiquement le widget <strong>${curName || "API"}</strong> sur le dashboard</span>
+              <span>Ajouter automatiquement le widget <strong>${escHTML(curName || "API")}</strong></span>
             </label>
+            ${isTabsEnabled() && state.tabs.length > 1 ? `
+              <div class="field">
+                <label>Onglet cible du widget</label>
+                <select class="select" name="target_tab_id">
+                  ${state.tabs.map((t) => `<option value="${t.id}" ${t.id === state.activeTabId ? "selected" : ""}>${escHTML(t.name)}</option>`).join("")}
+                </select>
+              </div>
+            ` : ""}
           ` : ""}
 
           <div id="int-test-result" class="hidden"></div>
 
           <div class="form-actions" style="justify-content:space-between;">
-            <button type="button" class="btn btn-ghost" id="btn-test-int">${iconSVG("zap", 15)} Tester la connexion</button>
-            <button type="submit" class="btn btn-primary">${editing ? "Enregistrer" : "Ajouter"}</button>
+            <div style="display:flex;gap:6px;">
+              ${editing ? `<button type="button" class="btn btn-ghost" id="btn-cancel-edit-int">← Retour</button>` : ""}
+              <button type="button" class="btn btn-ghost" id="btn-test-int">${iconSVG("zap", 14)} Tester</button>
+            </div>
+            <button type="submit" class="btn btn-primary">${editing ? "Enregistrer" : "Connecter"}</button>
           </div>
         </form>
       </div>
     `;
+  };
 
-    const listEl = wrap.querySelector("#int-list");
-    if (listEl) {
-      state.integrations.forEach((i) => {
-        const row = document.createElement("div");
-        row.className = "integration-row";
-        row.innerHTML = `
-          <div style="display:flex;align-items:center;gap:11px;min-width:0;">
-            <div class="bm-icon-wrap" style="width:32px;height:32px;border-radius:8px;">
-              <img src="${resolveAppIconURL(i.type)}" alt="" style="width:20px;height:20px;" onerror="this.style.display='none'" />
+  const render = () => {
+    const connectedTypes = new Set(state.integrations.map((i) => i.type));
+    const filteredPresets = state.presets.filter((p) => {
+      if (activeCategory !== "all" && presetCategoryOf(p) !== activeCategory) return false;
+      if (searchQuery) {
+        const hay = `${p.name} ${p.id} ${p.description}`.toLowerCase();
+        return hay.includes(searchQuery);
+      }
+      return true;
+    });
+
+    wrap.innerHTML = `
+      <div class="int-top-bar">
+        <div class="int-nav-tabs" role="tablist">
+          <button type="button" class="int-nav-tab ${activeTab === "connected" && !editing ? "active" : ""}" data-int-tab="connected">
+            Mes services <span class="int-nav-count">${state.integrations.length}</span>
+          </button>
+          <button type="button" class="int-nav-tab ${activeTab === "catalog" && !editing ? "active" : ""}" data-int-tab="catalog">
+            ${iconSVG("plus", 13)} Ajouter une app
+          </button>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          ${activeTab === "connected" && !editing && state.integrations.length > 0 ? `
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-test-all-int">${iconSVG("activity", 13)} Tout tester</button>
+          ` : ""}
+          <span class="muted" style="font-size:0.74rem;">Clés chiffrées AES-256-GCM</span>
+        </div>
+      </div>
+
+      ${editing ? renderFormPane() : (activeTab === "connected" ? `
+        ${state.integrations.length === 0 ? `
+          <div class="modal-section" style="text-align:center;padding:28px 16px;">
+            <p class="muted" style="margin-bottom:12px;">Aucun service connecté pour l'instant.</p>
+            <button type="button" class="btn btn-primary" id="btn-empty-go-catalog" style="margin:0 auto;">${iconSVG("plus", 14)} Connecter une première app</button>
+          </div>
+        ` : `
+          <div class="int-cards-grid" id="int-cards-grid"></div>
+        `}
+      ` : `
+        <div class="int-split">
+          <div class="int-catalog-pane">
+            <input type="search" class="input" id="preset-filter" value="${escHTML(searchQuery)}" placeholder="Rechercher parmi ${state.presets.length} applications..." />
+            <div class="int-cat-pills">
+              ${[
+                ["all", "Tous"],
+                ["media", "Médias"],
+                ["arr", "*arr & DL"],
+                ["infra", "Infra"],
+                ["network", "Réseau"],
+                ["other", "Autres"],
+              ].map(([k, lbl]) => `<button type="button" class="wg-pill ${activeCategory === k ? "active" : ""}" data-int-cat="${k}">${lbl}</button>`).join("")}
             </div>
-            <div style="min-width:0;">
-              <strong>${escHTML(i.name)}</strong> <span class="muted" style="font-size:0.76rem;">(${escHTML(i.type)})</span>
-              <div class="muted" style="font-size:0.76rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHTML(i.base_url)}</div>
+            <div class="int-preset-list" id="int-preset-grid">
+              ${filteredPresets.length ? filteredPresets.map((p) => {
+                const isNat = Boolean(NATIVE_WIDGET_FOR_TYPE[p.id]);
+                const isConn = connectedTypes.has(p.id);
+                return `
+                  <button type="button" class="int-preset-item ${p.id === selectedPresetId ? "active" : ""}" data-preset-id="${p.id}">
+                    <img src="${resolveAppIconURL(p.icon)}" alt="" onerror="this.style.display='none'" />
+                    <span class="int-preset-name">${escHTML(p.name)}</span>
+                    ${isConn ? `<span class="int-badge-connected">OK</span>` : (isNat ? `<span class="int-badge-native">Natif</span>` : "")}
+                  </button>
+                `;
+              }).join("") : `<p class="muted" style="grid-column:1/-1;text-align:center;padding:18px 0;">Aucune application trouvée.</p>`}
             </div>
           </div>
-          <div style="display:flex;gap:6px;flex-shrink:0;">
-            <button class="btn btn-ghost btn-sm" data-edit="${i.id}">Modifier</button>
-            <button class="btn btn-danger btn-sm" data-del="${i.id}">Supprimer</button>
+          ${renderFormPane()}
+        </div>
+      `)}
+    `;
+
+    // Onglets principaux
+    wrap.querySelectorAll("[data-int-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        editing = null;
+        activeTab = btn.dataset.intTab;
+        render();
+      });
+    });
+    wrap.querySelector("#btn-empty-go-catalog")?.addEventListener("click", () => {
+      activeTab = "catalog";
+      render();
+    });
+
+    // Cartes des services connectés
+    const cardsGrid = wrap.querySelector("#int-cards-grid");
+    if (cardsGrid) {
+      state.integrations.forEach((i) => {
+        const linkedCount = countLinkedWidgets(i.id);
+        const isNative = Boolean(NATIVE_WIDGET_FOR_TYPE[i.type]);
+        const st = healthMap.get(i.id);
+        const statusHTML = st?.testing
+          ? `<span class="muted">Test en cours...</span>`
+          : (st
+            ? (st.ok
+              ? `<span style="display:inline-flex;align-items:center;gap:6px;color:var(--success);"><span class="ping-dot online"></span>En ligne</span><span class="mono muted">${st.latency_ms} ms</span>`
+              : `<span style="display:inline-flex;align-items:center;gap:6px;color:var(--danger);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><span class="ping-dot offline"></span>${escHTML(st.error || "Erreur")}</span>`)
+            : `<span class="muted">${linkedCount > 0 ? `${linkedCount} widget${linkedCount > 1 ? "s" : ""} actif${linkedCount > 1 ? "s" : ""}` : "Aucun widget associé"}</span><span class="muted">${i.secret_configured ? "Clé OK" : "Sans clé"}</span>`);
+
+        const card = document.createElement("div");
+        card.className = "int-card";
+        card.innerHTML = `
+          <div class="int-card-head">
+            <div class="int-card-logo">
+              <img src="${resolveAppIconURL(i.type)}" alt="" onerror="this.style.display='none'" />
+            </div>
+            <div class="int-card-meta">
+              <div class="int-card-title-row">
+                <span class="int-card-title">${escHTML(i.name)}</span>
+                ${isNative ? `<span class="int-badge-native">Natif</span>` : ""}
+              </div>
+              <a class="int-card-url" href="${escHTML(i.base_url)}" target="_blank" rel="noopener">${escHTML(i.base_url)}</a>
+            </div>
+          </div>
+          <div class="int-card-status">${statusHTML}</div>
+          <div class="int-card-actions">
+            <button type="button" class="btn btn-primary btn-sm" data-add-w="${i.id}">${iconSVG("plus", 12)} Widget</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-test-one="${i.id}">${iconSVG("zap", 12)} Tester</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-edit="${i.id}">Modifier</button>
+            <button type="button" class="btn btn-danger btn-sm" data-del="${i.id}" style="margin-left:auto;" title="Supprimer">${iconSVG("trash", 12)}</button>
           </div>
         `;
-        row.querySelector("[data-edit]").addEventListener("click", () => {
-          editing = i;
-          renderList();
+        card.querySelector("[data-add-w]").addEventListener("click", async () => {
+          try {
+            await createWidgetForIntegration(i);
+            closeModal();
+            toast(`Widget "${i.name}" ajouté`);
+            await loadDashboard();
+          } catch (err) {
+            toast(err.message);
+          }
         });
-        row.querySelector("[data-del]").addEventListener("click", async () => {
+        card.querySelector("[data-test-one]").addEventListener("click", async () => {
+          healthMap.set(i.id, { testing: true });
+          render();
+          try {
+            const p = state.presets.find((pr) => pr.id === i.type);
+            const res = await api.testIntegration({
+              integration_id: i.id,
+              test_path: p?.endpoints?.[0]?.path || "/",
+            });
+            healthMap.set(i.id, res);
+          } catch (err) {
+            healthMap.set(i.id, { ok: false, error: err.message });
+          }
+          render();
+        });
+        card.querySelector("[data-edit]").addEventListener("click", () => {
+          editing = i;
+          advancedMode = false;
+          render();
+        });
+        card.querySelector("[data-del]").addEventListener("click", async () => {
           if (!confirm(`Supprimer l'intégration "${i.name}" ?`)) return;
           await api.deleteIntegration(i.id);
           state.integrations = await api.listIntegrations();
-          if (editing?.id === i.id) editing = null;
+          healthMap.delete(i.id);
+          if (state.integrations.length === 0) activeTab = "catalog";
           toast("Intégration supprimée");
-          renderList();
+          render();
         });
-        listEl.appendChild(row);
+        cardsGrid.appendChild(card);
       });
     }
 
-    const formEl = wrap.querySelector("#int-form");
-    wrap.querySelector("#mode-simple").addEventListener("click", () => { advancedMode = false; renderList(); });
-    wrap.querySelector("#mode-advanced").addEventListener("click", () => { advancedMode = true; renderList(); });
-    wrap.querySelector("#btn-cancel-edit-int")?.addEventListener("click", () => { editing = null; renderList(); });
-
-    wrap.querySelector("#preset-filter")?.addEventListener("input", (e) => {
-      const q = e.target.value.trim().toLowerCase();
-      wrap.querySelectorAll("[data-preset-id]").forEach((tile) => {
-        const hay = tile.dataset.presetSearch || "";
-        tile.classList.toggle("hidden", Boolean(q) && !hay.includes(q));
-      });
+    // Tout tester (met à jour chaque carte directement)
+    wrap.querySelector("#btn-test-all-int")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      state.integrations.forEach((i) => healthMap.set(i.id, { testing: true }));
+      render();
+      try {
+        const results = await api.testAllIntegrations();
+        (results || []).forEach((r) => {
+          const match = state.integrations.find((i) => i.id === r.id || (i.name === r.name && i.type === r.type));
+          if (match) healthMap.set(match.id, r);
+        });
+      } catch (err) {
+        toast(err.message);
+      }
+      render();
     });
 
+    // Catalogue : recherche, catégories et sélection
+    const filterInp = wrap.querySelector("#preset-filter");
+    if (filterInp) {
+      filterInp.addEventListener("input", (e) => {
+        searchQuery = e.target.value.trim().toLowerCase();
+        const pos = e.target.selectionStart;
+        render();
+        const nextInp = wrap.querySelector("#preset-filter");
+        if (nextInp) {
+          nextInp.focus();
+          nextInp.setSelectionRange(pos, pos);
+        }
+      });
+    }
+    wrap.querySelectorAll("[data-int-cat]").forEach((pill) => {
+      pill.addEventListener("click", () => {
+        activeCategory = pill.dataset.intCat;
+        render();
+      });
+    });
     wrap.querySelectorAll("[data-preset-id]").forEach((btn) => {
       btn.addEventListener("click", () => {
         selectedPresetId = btn.dataset.presetId;
         if (selectedPresetId === "custom") advancedMode = true;
-        renderList();
+        render();
       });
     });
 
-    wrap.querySelector("#btn-test-int").addEventListener("click", async () => {
+    // Formulaire connexion / édition
+    const formEl = wrap.querySelector("#int-form");
+    if (!formEl) return;
+
+    const preset = editing ? (state.presets.find((p) => p.id === editing.type) || null) : getPreset(selectedPresetId);
+    const curType = editing?.type || preset?.id || "custom";
+    const curName = editing?.name || preset?.name || "";
+    const curAuthType = editing?.auth_type || preset?.auth_type || "header";
+    const curAuthHeader = editing?.auth_header ?? preset?.auth_header ?? "X-API-Key";
+    const curAuthPrefix = editing?.auth_prefix ?? preset?.auth_prefix ?? "";
+    const curTTL = editing?.cache_ttl_sec || preset?.cache_ttl_sec || 120;
+
+    wrap.querySelector("#mode-simple")?.addEventListener("click", () => { advancedMode = false; render(); });
+    wrap.querySelector("#mode-advanced")?.addEventListener("click", () => { advancedMode = true; render(); });
+    wrap.querySelector("#btn-cancel-edit-int")?.addEventListener("click", () => { editing = null; render(); });
+
+    wrap.querySelector("#btn-toggle-secret")?.addEventListener("click", (e) => {
+      const inp = wrap.querySelector("#int-secret-input");
+      if (!inp) return;
+      const show = inp.type === "password";
+      inp.type = show ? "text" : "password";
+      e.currentTarget.textContent = show ? "Masquer" : "Afficher";
+    });
+
+    wrap.querySelector("#btn-test-int")?.addEventListener("click", async () => {
       const fd = new FormData(formEl);
       const resBox = wrap.querySelector("#int-test-result");
       resBox.className = "muted";
@@ -4437,12 +5098,12 @@ function openIntegrationsModal() {
         const res = await api.testIntegration({
           integration_id: editing?.id || "",
           base_url: fd.get("base_url"),
-          auth_type: fd.get("auth_type"),
-          auth_header: fd.get("auth_header"),
-          auth_prefix: fd.get("auth_prefix"),
+          auth_type: fd.get("auth_type") || curAuthType,
+          auth_header: fd.get("auth_header") ?? curAuthHeader,
+          auth_prefix: fd.get("auth_prefix") ?? curAuthPrefix,
           secret: fd.get("secret"),
           skip_tls_verify: formEl.querySelector('[name="skip_tls_verify"]').checked,
-          test_path: fd.get("test_path"),
+          test_path: fd.get("test_path") || preset?.endpoints?.[0]?.path || "/",
         });
         if (res.ok) {
           resBox.className = "form-stack";
@@ -4469,7 +5130,7 @@ function openIntegrationsModal() {
         name: fd.get("name") || curName || curType,
         base_url: fd.get("base_url"),
         auth_type: fd.get("auth_type") || curAuthType,
-        auth_header: fd.get("auth_header") || curAuthHeader,
+        auth_header: fd.get("auth_header") ?? curAuthHeader,
         auth_prefix: fd.get("auth_prefix") ?? curAuthPrefix,
         cache_ttl_sec: Number(fd.get("cache_ttl_sec") || curTTL || 120),
         skip_tls_verify: formEl.querySelector('[name="skip_tls_verify"]').checked,
@@ -4485,45 +5146,25 @@ function openIntegrationsModal() {
         if (editing) {
           await api.updateIntegration(editing.id, payload);
           toast("Intégration mise à jour");
+          healthMap.delete(editing.id);
           editing = null;
           state.integrations = await api.listIntegrations();
-          renderList();
+          activeTab = "connected";
+          render();
         } else {
           const created = await api.createIntegration(payload);
           state.integrations = await api.listIntegrations();
           const autoWidget = formEl.querySelector('[name="auto_create_widget"]')?.checked;
           if (autoWidget && created?.id) {
-            const dedicatedTypes = new Set(["jellyfin", "immich", "komga", "proxmox"]);
-            const targetTab = isTabsEnabled() ? state.activeTabId : (state.tabs[0]?.id || "tab-default");
-            if (dedicatedTypes.has(payload.type)) {
-              await api.createWidget({
-                tab_id: targetTab,
-                type: payload.type,
-                title: payload.name,
-                integration_id: created.id,
-              });
-            } else {
-              const p = getPreset(payload.type);
-              await api.createWidget({
-                tab_id: targetTab,
-                type: "customapi",
-                title: payload.name,
-                integration_id: created.id,
-                config: {
-                  preset: p?.id || "custom",
-                  icon: p?.icon || payload.type,
-                  endpoints: p?.endpoints || [{ key: "main", path: fd.get("test_path") || "/" }],
-                  metrics: p?.metrics || [],
-                },
-              });
-            }
+            await createWidgetForIntegration(created, fd.get("target_tab_id"));
             closeModal();
             toast(`Intégration et widget "${payload.name}" ajoutés`);
             await loadDashboard();
             return;
           }
           toast("Intégration enregistrée");
-          renderList();
+          activeTab = "connected";
+          render();
         }
       } catch (err) {
         toast(err.message);
@@ -4531,36 +5172,8 @@ function openIntegrationsModal() {
     });
   };
 
-  renderList();
-  wrap.addEventListener("click", async (e) => {
-    const btn = e.target.closest("#btn-test-all-int");
-    if (!btn) return;
-    btn.disabled = true;
-    const out = wrap.querySelector("#test-all-results");
-    if (out) {
-      out.classList.remove("hidden");
-      out.innerHTML = `<span class="muted">Test de toutes les intégrations en cours...</span>`;
-    }
-    try {
-      const results = await api.testAllIntegrations();
-      if (out) {
-        out.innerHTML = results.map((r) => `
-          <div class="rss-item" style="cursor:default;font-size:0.8rem;">
-            <span style="display:inline-flex;align-items:center;gap:7px;">
-              <span class="ping-dot ${r.ok ? "online" : "offline"}"></span>
-              <strong>${r.name}</strong> <span class="muted">(${r.type})</span>
-            </span>
-            <span class="mono muted">${r.ok ? `${r.latency_ms} ms` : (r.error || "Erreur")}</span>
-          </div>
-        `).join("");
-      }
-    } catch (err) {
-      toast(err.message);
-    } finally {
-      btn.disabled = false;
-    }
-  });
-  openModal("Intégrations & Applications API", wrap);
+  render();
+  openModal("Intégrations & Applications", wrap, { wide: true });
 }
 
 function openCategoryModal(widgetId, existing = null) {
@@ -4711,7 +5324,7 @@ function openSettingsModal() {
   const tabsOn = state.settings.tabs_enabled === "true";
   const infobarOn = state.settings.infobar_enabled === "true";
   const infobarCfg = getInfobarConfig();
-  const pinnableWidgets = state.widgets.filter((w) => ["jellyfin", "immich", "komga", "proxmox", "sysinfo", "customapi"].includes(w.type));
+  const pinnableWidgets = state.widgets.filter((w) => ["jellyfin", "immich", "komga", "audiobookshelf", "radarr", "sonarr", "seerr", "proxmox", "sysinfo", "customapi"].includes(w.type));
   let selectedAccent = state.settings.accent_color || "indigo";
   let selectedThemeMode = ["dark", "light", "auto"].includes(state.settings.theme) ? state.settings.theme : "dark";
   const antiCoilOn = state.settings.anti_coil_whine === "true";

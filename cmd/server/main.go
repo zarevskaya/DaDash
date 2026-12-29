@@ -21,6 +21,7 @@ import (
 	"dashdash/internal/icons"
 	"dashdash/internal/widgets"
 	"dashdash/internal/widgets/actions"
+	"dashdash/internal/widgets/audiobookshelf"
 	"dashdash/internal/widgets/bookmarks"
 	"dashdash/internal/widgets/clock"
 	"dashdash/internal/widgets/customapi"
@@ -32,7 +33,10 @@ import (
 	"dashdash/internal/widgets/komga"
 	"dashdash/internal/widgets/notes"
 	"dashdash/internal/widgets/proxmox"
+	"dashdash/internal/widgets/radarr"
 	"dashdash/internal/widgets/rss"
+	"dashdash/internal/widgets/seerr"
+	"dashdash/internal/widgets/sonarr"
 	"dashdash/internal/widgets/sysinfo"
 	"dashdash/internal/widgets/uptime"
 	"dashdash/internal/widgets/weather"
@@ -82,6 +86,10 @@ func main() {
 	registry.Register(jellyfin.New())
 	registry.Register(immich.New())
 	registry.Register(komga.New())
+	registry.Register(audiobookshelf.New())
+	registry.Register(radarr.New())
+	registry.Register(sonarr.New())
+	registry.Register(seerr.New())
 	registry.Register(proxmox.New())
 	registry.Register(notes.New())
 	registry.Register(rss.New())
