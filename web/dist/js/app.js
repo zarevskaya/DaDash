@@ -4782,15 +4782,13 @@ function integrationMatchesWidget(integ, integrationType) {
 function openQuickConnectWidgetModal({ title, presetId, widgetType, defaultColSpan, onBack }) {
   const preset =
     state.presets.find((p) => p.id === presetId) ||
-    (presetId === "seerr" ? state.presets.find((p) => p.id === "jellyseerr") : null) ||
     (presetId === "downloads" ? state.presets.find((p) => p.id === "qbittorrent") : null) ||
     (presetId === "dns" ? state.presets.find((p) => p.id === "adguard-home") : null) ||
     null;
-  const effType = preset?.id || (presetId === "seerr" ? "jellyseerr" : (presetId === "downloads" ? "qbittorrent" : (presetId === "dns" ? "adguard-home" : presetId)));
+  const effType = preset?.id || (presetId === "downloads" ? "qbittorrent" : (presetId === "dns" ? "adguard-home" : presetId));
   const effName = title || preset?.name || effType;
 
   const variantOptions =
-    presetId === "seerr" ? [["jellyseerr", "Jellyseerr"], ["overseerr", "Overseerr"]] :
     presetId === "downloads" ? [["qbittorrent", "qBittorrent"], ["sabnzbd", "SABnzbd"]] :
     presetId === "dns" ? [["adguard-home", "AdGuard Home"], ["pi-hole", "Pi-hole"]] :
     null;
@@ -5788,7 +5786,7 @@ function openIntegrationsModal() {
 
   const presetCategoryOf = (p) => {
     const id = p.id;
-    if (["jellyfin", "plex", "emby", "immich", "komga", "audiobookshelf", "kavita", "tautulli", "overseerr", "jellyseerr"].includes(id)) return "media";
+    if (["jellyfin", "plex", "emby", "immich", "komga", "audiobookshelf", "kavita", "tautulli", "seerr", "overseerr", "jellyseerr"].includes(id)) return "media";
     if (["radarr", "sonarr", "lidarr", "readarr", "prowlarr", "bazarr", "sabnzbd", "nzbget", "qbittorrent", "transmission", "deluge", "autobrr"].includes(id)) return "arr";
     if (["proxmox", "proxmox-backup-server", "portainer", "truenas", "glances", "netdata", "prometheus", "grafana", "uptime-kuma", "traefik", "nginx-proxy-manager", "syncthing", "gitea", "gitlab", "github"].includes(id)) return "infra";
     if (["adguard-home", "pi-hole", "home-assistant", "tailscale", "opnsense", "speedtest-tracker", "authentik"].includes(id)) return "network";

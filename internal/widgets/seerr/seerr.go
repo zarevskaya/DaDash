@@ -21,8 +21,8 @@ func (p *Provider) Type() string { return "seerr" }
 func (p *Provider) Metadata() widgets.WidgetMeta {
 	return widgets.WidgetMeta{
 		Type:                "seerr",
-		Name:                "Seerr (Jellyseerr / Overseerr)",
-		Description:         "Demandes de films et séries en attente, approuvées et disponibles depuis Jellyseerr ou Overseerr.",
+		Name:                "Seerr",
+		Description:         "Demandes de films et séries en attente, approuvées et disponibles depuis Seerr.",
 		Icon:                "sparkles",
 		RequiresIntegration: true,
 		IntegrationType:     "seerr",
@@ -100,7 +100,7 @@ func decodeViaJSON(raw any, dst any) error {
 
 func (p *Provider) FetchData(ctx context.Context, req widgets.FetchRequest) (any, error) {
 	if req.Integration == nil || req.Integration.BaseURL == "" {
-		return nil, errors.New("aucune intégration Jellyseerr / Overseerr associée")
+		return nil, errors.New("aucune intégration Seerr associée")
 	}
 
 	ic := *req.Integration
@@ -215,8 +215,8 @@ func (p *Provider) FetchData(ctx context.Context, req widgets.FetchRequest) (any
 	wg.Wait()
 
 	serviceType := strings.ToLower(strings.TrimSpace(req.Integration.Type))
-	if serviceType != "overseerr" && serviceType != "jellyseerr" {
-		serviceType = "jellyseerr"
+	if serviceType != "seerr" && serviceType != "overseerr" && serviceType != "jellyseerr" {
+		serviceType = "seerr"
 	}
 
 	return map[string]any{

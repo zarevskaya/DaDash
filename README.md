@@ -43,10 +43,10 @@
 | **Page embarquée (iframe)** | Grafana, caméras, outils locaux (plein écran et sandbox optionnels). |
 | **Calendrier (iCal / .ics)** | Flux Radarr, Sonarr, Nextcloud, Google Calendar. |
 | **Notes Markdown**, **RSS**, **Wake-on-LAN** | Utilitaires intégrés. |
-| **Intégrations natives** | **Jellyfin**, **Immich**, **Komga**, **Audiobookshelf**, **Radarr**, **Sonarr**, **Seerr (Jellyseerr / Overseerr)**, **Téléchargements (qBittorrent / SABnzbd)** avec pause/reprise, **DNS & Bloqueur (AdGuard Home / Pi-hole)** avec pause 5 min, **Proxmox VE** et **Proxmox Backup Server (PBS)**. |
+| **Intégrations natives** | **Jellyfin**, **Immich**, **Komga**, **Audiobookshelf**, **Radarr**, **Sonarr**, **Seerr**, **Téléchargements (qBittorrent / SABnzbd)** avec pause/reprise, **DNS & Bloqueur (AdGuard Home / Pi-hole)** avec pause 5 min, **Proxmox VE** et **Proxmox Backup Server (PBS)**. |
 
 ### Intégrations API (50+ presets)
-Jellyfin, Immich, Komga, Plex, Emby, Overseerr, Jellyseerr, Tautulli, Audiobookshelf, Kavita, Radarr, Sonarr, Lidarr, Readarr, Prowlarr, Bazarr, autobrr, SABnzbd, NZBGet, **Transmission (JSON-RPC)**, **qBittorrent (cookie login)**, AdGuard Home, Pi-hole, **Nginx Proxy Manager (JWT login)**, Traefik, Glances, Netdata, Prometheus, Grafana, Uptime Kuma, Speedtest Tracker, Tailscale, OPNsense, Proxmox VE, Proxmox Backup Server, Portainer, Syncthing, TrueNAS, Home Assistant, **Nextcloud**, Paperless-ngx, Gitea / Forgejo, GitLab, GitHub, Authentik, Cloudflare, Miniflux, Gotify, Linkding, changedetection.io, n8n, Mealie, Vikunja…
+Jellyfin, Immich, Komga, Plex, Emby, Seerr, Tautulli, Audiobookshelf, Kavita, Radarr, Sonarr, Lidarr, Readarr, Prowlarr, Bazarr, autobrr, SABnzbd, NZBGet, **Transmission (JSON-RPC)**, **qBittorrent (cookie login)**, AdGuard Home, Pi-hole, **Nginx Proxy Manager (JWT login)**, Traefik, Glances, Netdata, Prometheus, Grafana, Uptime Kuma, Speedtest Tracker, Tailscale, OPNsense, Proxmox VE, Proxmox Backup Server, Portainer, Syncthing, TrueNAS, Home Assistant, **Nextcloud**, Paperless-ngx, Gitea / Forgejo, GitLab, GitHub, Authentik, Cloudflare, Miniflux, Gotify, Linkding, changedetection.io, n8n, Mealie, Vikunja…
 
 ### Healthcheck, Alertes & Historique
 - **Suivi automatique en arrière-plan** : vérification régulière de vos services (compatible SSO / pages protégées) avec latence et **historique de disponibilité sur 7 jours**.

@@ -26,6 +26,7 @@ var (
 		"uptimekuma":     "uptime-kuma",
 		"vaultwarden":    "vaultwarden",
 		"bitwarden":      "bitwarden",
+		"seerr":          "seerr",
 		"jellyseerr":     "jellyseerr",
 		"overseerr":      "overseerr",
 		"qbittorrent":     "qbittorrent",
