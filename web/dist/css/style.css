@@ -5519,13 +5519,16 @@ select option:checked, .select option:checked {
 }
 
 /* Widget content inside freeform canvas tile */
-.canvas-tile.canvas-widget-tile > .widget-header {
-  padding: 10px 12px 0;
-  margin-bottom: 4px;
+.canvas-tile.canvas-widget-tile {
+  padding: 0;
+}
+.canvas-tile.canvas-widget-tile:not([data-widget-type="clock"]):not([data-widget-type="weather"]) > .widget-header {
+  padding: 12px 14px 9px;
+  margin-bottom: 0;
   flex-shrink: 0;
 }
 .canvas-tile.canvas-widget-tile > .widget-body {
-  padding: 6px 12px 10px;
+  padding: 10px 14px 12px;
   flex: 1;
   min-width: 0;
   min-height: 0;
