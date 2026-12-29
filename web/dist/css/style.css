@@ -6799,23 +6799,23 @@ select option:checked, .select option:checked {
   filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.24));
 }
 .gs-app-tile .wb-app-link.layout-icon-only {
-  padding: clamp(4px, 8cqmin, 16px);
+  padding: clamp(8px, 12cqmin, 20px);
 }
 .gs-app-tile .wb-app-link.layout-icon-only .wb-app-icon {
-  width: clamp(32px, 74cqmin, 164px);
-  height: clamp(32px, 74cqmin, 164px);
+  width: clamp(32px, 62cqmin, 148px);
+  height: clamp(32px, 62cqmin, 148px);
 }
 .gs-app-tile .wb-app-link.layout-square,
 .gs-app-tile .wb-app-link.layout-vertical,
 .gs-app-tile .wb-app-link.layout-stacked {
-  gap: clamp(4px, 6cqmin, 12px);
-  padding: clamp(4px, 7cqmin, 14px);
+  gap: clamp(5px, 6cqmin, 12px);
+  padding: clamp(8px, 10cqmin, 18px);
 }
 .gs-app-tile .wb-app-link.layout-square .wb-app-icon,
 .gs-app-tile .wb-app-link.layout-vertical .wb-app-icon,
 .gs-app-tile .wb-app-link.layout-stacked .wb-app-icon {
-  width: clamp(30px, 56cqmin, 140px);
-  height: clamp(30px, 56cqmin, 140px);
+  width: clamp(28px, 48cqmin, 128px);
+  height: clamp(28px, 48cqmin, 128px);
 }
 .gs-app-tile .wb-app-link.layout-square .wb-app-name,
 .gs-app-tile .wb-app-link.layout-vertical .wb-app-name,
