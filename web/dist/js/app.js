@@ -1964,6 +1964,10 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       let lastPushed = null;
       let lastClientX = startX;
       let lastClientY = startY;
+      const prevPadBottom = containerEl.style.paddingBottom;
+      if (axisY) {
+        containerEl.style.paddingBottom = "640px";
+      }
 
       tile.classList.add("canvas-resizing");
       tile.classList.remove("cat-fit-content");
@@ -2000,6 +2004,9 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
         window.removeEventListener("pointercancel", onUp);
+        if (axisY) {
+          containerEl.style.paddingBottom = prevPadBottom;
+        }
         tile.classList.remove("canvas-resizing", "canvas-resize-blocked");
         badge.remove();
         if (target.x !== orig.x || target.w !== orig.w || target.h !== orig.h) {
@@ -2378,8 +2385,10 @@ async function renderCanvasGrid(grid, visibleWidgets) {
           ${titleGroupHTML}
           <div class="widget-controls">
             ${state.editMode ? `
-              <div class="widget-size-pills" role="group" aria-label="Largeur rapide">
+              <div class="widget-size-pills" role="group" aria-label="Taille rapide">
                 ${quickSizes.map(([lbl, subW, tip]) => `<button type="button" class="widget-size-pill${it.rect.w === subW ? " active" : ""}" data-quick-w="${subW}" title="${tip}">${lbl}</button>`).join("")}
+                <button type="button" class="widget-size-pill" data-quick-h="-1" title="Réduire la hauteur (-0.5)">−</button>
+                <button type="button" class="widget-size-pill" data-quick-h="1" title="Augmenter la hauteur (+0.5)">+</button>
               </div>
             ` : ""}
             ${state.editMode && isAutoHeightWidget ? `<button class="widget-ctrl-btn" data-action="autofit" title="Ajuster la hauteur au contenu">${iconSVG("maximize", 13)}</button>` : ""}
@@ -2457,6 +2466,24 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         });
       });
 
+      tile.querySelectorAll("[data-quick-h]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const delta = Number(btn.dataset.quickH);
+          const nextH = Math.max(2, Math.min(CANVAS_MAX_ROWS, (it.rect.h || 2) + delta));
+          if (nextH === it.rect.h) return;
+          const grew = nextH > it.rect.h;
+          it.rect = { ...it.rect, h: nextH, manualH: true };
+          prevHBeforeResize.val = nextH;
+          applyCanvasTileRect(tile, it.rect, CANVAS_COLS);
+          layout[it.key] = it.rect;
+          if (grew) {
+            pushDownOverlappingOuterItems(it.key, it.rect, items, layout);
+          }
+          saveCanvasLayout(layout);
+        });
+      });
+
       tile.querySelector('[data-action="autofit"]')?.addEventListener("click", () => {
         fitWidgetHeight(true);
         toast("Hauteur ajustée au contenu");
@@ -2494,6 +2521,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         null,
         {
           minWidth: ["clock", "weather"].includes(w.type) ? 2 : 4,
+          getMinHeight: () => 2,
           getSiblings: () => items,
           edgeHandles: true,
         }
