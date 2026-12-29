@@ -631,7 +631,7 @@ function applyUnifiedSearch(rawInput) {
   document.querySelectorAll(".bm-card").forEach((el) => {
     el.classList.remove("search-hidden", "search-match", "search-selected");
   });
-  document.querySelectorAll(".bm-cat-section, .wb-free-card").forEach((el) => el.classList.remove("search-hidden"));
+  document.querySelectorAll(".bm-cat-section").forEach((el) => el.classList.remove("search-hidden"));
   document.querySelectorAll(".widget-card").forEach((el) => el.classList.remove("search-hidden"));
   state.searchMatches = [];
   state.searchSelectedIdx = -1;
@@ -702,7 +702,7 @@ function applyUnifiedSearch(rawInput) {
 
   // Cas 2 : Filtrage local instantané des favoris, catégories et widgets
   const matchedCards = [];
-  document.querySelectorAll(".bm-cat-section, .wb-free-card").forEach((sec) => {
+  document.querySelectorAll(".bm-cat-section").forEach((sec) => {
     if (sec.closest('.widget-card[data-widget-type="bookmarks"]')) return;
     const catName = sec.dataset.catName || "";
     let secHasMatch = false;
@@ -720,6 +720,17 @@ function applyUnifiedSearch(rawInput) {
       }
     });
     if (!secHasMatch) sec.classList.add("search-hidden");
+  });
+  document.querySelectorAll(".wb-free-tile.bm-card").forEach((bm) => {
+    const hit =
+      (bm.dataset.bmName || "").includes(lower) ||
+      (bm.dataset.bmUrl || "").includes(lower);
+    if (hit) {
+      bm.classList.add("search-match");
+      matchedCards.push(bm);
+    } else {
+      bm.classList.add("search-hidden");
+    }
   });
   document.querySelectorAll(".widget-card").forEach((card) => {
     const type = card.dataset.widgetType || "";
@@ -2166,6 +2177,7 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
 }
 
 const BENTO_SPANS = [3, 4, 6, 8, 12];
+const BENTO_FREE_APP_SPANS = [1, 2, 3, 4];
 const BENTO_SIZE_OPTIONS = [
   [3, "1/4"],
   [4, "1/3"],
@@ -2298,20 +2310,26 @@ function renderUnifiedBentoBoard(grid, bmWidgets, otherWidgets, bmPayloads) {
     });
   });
 
-  if (freeAppEntries.length > 0) {
-    const key = `free:${tabKey}`;
+  freeAppEntries.forEach((en, idx) => {
+    const key = `b:${en.item.id}`;
+    const disp = getEffectiveCategoryDisplay(null, en.widget, layout);
+    const shape = normalizeTileShape(disp.card_layout);
+    const defaultSpan = disp.display_mode === "icon_only"
+      ? 1
+      : (shape === "horizontal" ? 2 : 1);
     const savedSpan = bentoSpanMap[key];
-    const firstLegacy = layout[`b:${freeAppEntries[0].item.id}`];
+    const legacy = layout[key];
     blocks.push({
       key,
-      kind: "free_apps",
-      widget: freeAppEntries[0].widget,
-      entries: freeAppEntries,
-      span: savedSpan ? snapBentoSpan(savedSpan) : 12,
-      sortY: Number.isFinite(Number(firstLegacy?.y)) ? Number(firstLegacy.y) : 0,
-      sortX: Number.isFinite(Number(firstLegacy?.x)) ? Number(firstLegacy.x) : 0,
+      kind: "free_app",
+      item: en.item,
+      widget: en.widget,
+      categories: en.categories,
+      span: savedSpan ? snapBentoSpan(savedSpan, BENTO_FREE_APP_SPANS) : defaultSpan,
+      sortY: Number.isFinite(Number(legacy?.y)) ? Number(legacy.y) : 0,
+      sortX: Number.isFinite(Number(legacy?.x)) ? Number(legacy.x) : idx,
     });
-  }
+  });
 
   // Barre d'outils unifiée en mode Édition (sur tous les onglets)
   if (state.editMode) {
@@ -2388,20 +2406,39 @@ function renderUnifiedBentoBoard(grid, bmWidgets, otherWidgets, bmPayloads) {
 
   const clearDragHighlights = () => {
     board.classList.remove("wb-dragging-cat-app", "wb-board-drop-target");
-    board.querySelectorAll(".wb-card.drag-over, .wb-cat-drop-target, .wb-app-tile.bento-drag-over").forEach((el) => {
-      el.classList.remove("drag-over", "wb-cat-drop-target", "bento-drag-over");
+    board.querySelectorAll(".wb-card.drag-over, .wb-cat-drop-target, .wb-app-tile.bento-drag-over, .wb-drop-before, .wb-drop-after").forEach((el) => {
+      el.classList.remove("drag-over", "wb-cat-drop-target", "bento-drag-over", "wb-drop-before", "wb-drop-after");
     });
   };
 
-  const detachAppToFree = async (moved, targetBeforeId = null, freeGridEl = null) => {
+  const computeBoardInsertIndex = (clientX, clientY, excludeKey = null) => {
+    const children = Array.from(board.children).filter((el) => el.dataset.blockKey && el.dataset.blockKey !== excludeKey);
+    for (let i = 0; i < children.length; i++) {
+      const r = children[i].getBoundingClientRect();
+      if (clientY < r.top) return i;
+      if (clientY <= r.bottom && clientX < r.left + r.width / 2) return i;
+    }
+    return children.length;
+  };
+
+  const insertKeyInOrder = (newKey, targetIndex) => {
+    const keys = ordered.map((b) => b.key).filter((k) => k !== newKey);
+    const idx = Math.max(0, Math.min(keys.length, targetIndex));
+    keys.splice(idx, 0, newKey);
+    return keys;
+  };
+
+  const detachAppToFree = async (moved, targetIndex = null) => {
     try {
       const bKey = `b:${moved.item.id}`;
       layout[bKey] = { ...(layout[bKey] || {}), free: true };
-      const freeKey = `free:${tabKey}`;
-      if (freeAppEntries.length === 0 && Array.isArray(bentoOrderMap[tabKey]) && !bentoOrderMap[tabKey].includes(freeKey)) {
-        bentoOrderMap[tabKey] = [freeKey, ...bentoOrderMap[tabKey]];
-        layout.__bento_order = bentoOrderMap;
+      let insertAt = targetIndex;
+      if (insertAt === null || insertAt === undefined) {
+        const srcIdx = moved.sourceCatId ? ordered.findIndex((b) => b.key === `c:${moved.sourceCatId}`) : -1;
+        insertAt = srcIdx >= 0 ? srcIdx + 1 : ordered.length;
       }
+      bentoOrderMap[tabKey] = insertKeyInOrder(bKey, insertAt);
+      layout.__bento_order = bentoOrderMap;
       await saveCanvasLayout(layout);
       await api.updateBookmark(moved.item.id, {
         widget_id: moved.widget.id,
@@ -2411,77 +2448,12 @@ function renderUnifiedBentoBoard(grid, bmWidgets, otherWidgets, bmPayloads) {
         icon_override: moved.item.icon_override || "",
         ping_enabled: !!moved.item.ping_enabled,
       });
-      if (freeGridEl) {
-        const ids = Array.from(freeGridEl.querySelectorAll("[data-bm-id]"))
-          .map((x) => x.dataset.bmId)
-          .filter((id) => id && id !== moved.item.id);
-        const targetIdx = targetBeforeId ? ids.indexOf(targetBeforeId) : -1;
-        if (targetIdx >= 0) ids.splice(targetIdx, 0, moved.item.id);
-        else ids.push(moved.item.id);
-        await api.reorderBookmarks({ category_id: "", order: ids });
-      }
-      toast(`"${moved.item.name}" passé hors catégorie`);
+      toast(`"${moved.item.name}" libéré sur le dashboard`);
       renderGrid();
     } catch (err) {
-      toast(err.message || "Impossible de détacher l'application");
+      toast(err.message || "Impossible de sortir l'application");
     }
   };
-
-  if (state.editMode) {
-    // Permet de sortir une icône de sa catégorie en la lâchant dans l'espace libre du plateau
-    board.addEventListener("dragover", (e) => {
-      if (!draggedApp || draggedApp.isFree) return;
-      if (e.target.closest(".wb-card, .wb-free-dropzone")) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = "move";
-      board.classList.add("wb-board-drop-target");
-    });
-    board.addEventListener("dragleave", (e) => {
-      if (!board.contains(e.relatedTarget) || e.relatedTarget?.closest?.(".wb-card, .wb-free-dropzone")) {
-        board.classList.remove("wb-board-drop-target");
-      }
-    });
-    board.addEventListener("drop", async (e) => {
-      if (!draggedApp || draggedApp.isFree) return;
-      if (e.target.closest(".wb-card, .wb-free-dropzone")) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const moved = draggedApp;
-      draggedApp = null;
-      clearDragHighlights();
-      await detachAppToFree(moved);
-    });
-
-    // Zone de dépôt dédiée quand aucune icône libre n'existe encore sur l'onglet
-    if (freeAppEntries.length === 0 && allTabCategories.length > 0) {
-      const freeDrop = document.createElement("div");
-      freeDrop.className = "wb-free-dropzone";
-      freeDrop.innerHTML = `
-        <span class="wb-free-dropzone-icon">${iconSVG("external-link", 15)}</span>
-        <span>Glissez une icône ici (ou hors des catégories) pour la rendre libre</span>
-      `;
-      freeDrop.addEventListener("dragover", (e) => {
-        if (!draggedApp || draggedApp.isFree) return;
-        e.preventDefault();
-        e.stopPropagation();
-        e.dataTransfer.dropEffect = "move";
-        freeDrop.classList.add("wb-cat-drop-target");
-      });
-      freeDrop.addEventListener("dragleave", (e) => {
-        if (!freeDrop.contains(e.relatedTarget)) freeDrop.classList.remove("wb-cat-drop-target");
-      });
-      freeDrop.addEventListener("drop", async (e) => {
-        if (!draggedApp || draggedApp.isFree) return;
-        e.preventDefault();
-        e.stopPropagation();
-        const moved = draggedApp;
-        draggedApp = null;
-        clearDragHighlights();
-        await detachAppToFree(moved);
-      });
-      board.appendChild(freeDrop);
-    }
-  }
 
   const persistBlockOrder = async (nextOrdered) => {
     const keys = nextOrdered.map((b) => b.key);
@@ -2498,8 +2470,54 @@ function renderUnifiedBentoBoard(grid, bmWidgets, otherWidgets, bmPayloads) {
     }
   };
 
+  if (state.editMode) {
+    // Permet de lâcher une icône (depuis une catégorie) ou une tuile libre directement dans l'espace libre du plateau
+    board.addEventListener("dragover", (e) => {
+      if (!draggedApp && !draggedBlockKey) return;
+      if (e.target.closest(".wb-card, .wb-free-tile")) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      board.classList.add("wb-board-drop-target");
+    });
+    board.addEventListener("dragleave", (e) => {
+      if (!board.contains(e.relatedTarget) || e.relatedTarget?.closest?.(".wb-card, .wb-free-tile")) {
+        board.classList.remove("wb-board-drop-target");
+      }
+    });
+    board.addEventListener("drop", async (e) => {
+      if (!draggedApp && !draggedBlockKey) return;
+      if (e.target.closest(".wb-card, .wb-free-tile")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (draggedApp && !draggedApp.isFree) {
+        const targetIdx = computeBoardInsertIndex(e.clientX, e.clientY);
+        const moved = draggedApp;
+        draggedApp = null;
+        draggedBlockKey = null;
+        clearDragHighlights();
+        await detachAppToFree(moved, targetIdx);
+        return;
+      }
+      if (draggedBlockKey) {
+        const fromKey = draggedBlockKey;
+        const targetIdx = computeBoardInsertIndex(e.clientX, e.clientY, fromKey);
+        draggedBlockKey = null;
+        draggedApp = null;
+        clearDragHighlights();
+        const fromIdx = ordered.findIndex((x) => x.key === fromKey);
+        if (fromIdx < 0) return;
+        const next = [...ordered];
+        const [moved] = next.splice(fromIdx, 1);
+        next.splice(Math.max(0, Math.min(next.length, targetIdx)), 0, moved);
+        void persistBlockOrder(next);
+      }
+    });
+  }
+
   const attachBlockDragAndMove = (card, block, idx) => {
+    card.dataset.blockKey = block.key;
     if (!state.editMode) return;
+    const acceptAppDropAsReorder = block.kind !== "category";
     card.querySelectorAll("[data-wb-move]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -2529,21 +2547,47 @@ function renderUnifiedBentoBoard(grid, bmWidgets, otherWidgets, bmPayloads) {
       clearDragHighlights();
     });
     card.addEventListener("dragover", (e) => {
+      if (draggedApp && !draggedApp.isFree && acceptAppDropAsReorder) {
+        e.preventDefault();
+        const r = card.getBoundingClientRect();
+        const after = e.clientX >= r.left + r.width / 2;
+        card.classList.toggle("wb-drop-after", after);
+        card.classList.toggle("wb-drop-before", !after);
+        return;
+      }
       if (!draggedBlockKey || draggedBlockKey === block.key) return;
+      if (draggedApp && !acceptAppDropAsReorder) return;
       e.preventDefault();
       card.classList.add("drag-over");
     });
     card.addEventListener("dragleave", (e) => {
-      if (!card.contains(e.relatedTarget)) card.classList.remove("drag-over");
+      if (!card.contains(e.relatedTarget)) {
+        card.classList.remove("drag-over", "wb-drop-before", "wb-drop-after");
+      }
     });
-    card.addEventListener("drop", (e) => {
+    card.addEventListener("drop", async (e) => {
+      if (draggedApp && !draggedApp.isFree && acceptAppDropAsReorder) {
+        e.preventDefault();
+        e.stopPropagation();
+        const r = card.getBoundingClientRect();
+        const after = e.clientX >= r.left + r.width / 2;
+        const targetIdx = ordered.findIndex((x) => x.key === block.key) + (after ? 1 : 0);
+        const moved = draggedApp;
+        draggedApp = null;
+        draggedBlockKey = null;
+        clearDragHighlights();
+        await detachAppToFree(moved, targetIdx);
+        return;
+      }
       if (!draggedBlockKey || draggedBlockKey === block.key) return;
+      if (draggedApp && !acceptAppDropAsReorder) return;
       e.preventDefault();
       e.stopPropagation();
       clearDragHighlights();
       const fromIdx = ordered.findIndex((x) => x.key === draggedBlockKey);
       const toIdx = ordered.findIndex((x) => x.key === block.key);
       draggedBlockKey = null;
+      draggedApp = null;
       if (fromIdx < 0 || toIdx < 0) return;
       const next = [...ordered];
       const [moved] = next.splice(fromIdx, 1);
@@ -2635,67 +2679,50 @@ function renderUnifiedBentoBoard(grid, bmWidgets, otherWidgets, bmPayloads) {
         clearDragHighlights();
       });
 
-      appTile.addEventListener("dragover", (e) => {
-        if (!draggedApp || draggedApp.item.id === item.id) return;
-        e.preventDefault();
-        e.stopPropagation();
-        appTile.classList.add("bento-drag-over");
-      });
-      appTile.addEventListener("dragleave", () => appTile.classList.remove("bento-drag-over"));
-      appTile.addEventListener("drop", async (e) => {
-        if (!draggedApp || draggedApp.item.id === item.id) return;
-        e.preventDefault();
-        e.stopPropagation();
-        const moved = draggedApp;
-        draggedApp = null;
-        clearDragHighlights();
-        if (isFree) {
-          if (!moved.isFree) {
-            await detachAppToFree(moved, item.id, gridEl);
-            return;
-          }
+      if (!isFree && sourceCatId) {
+        appTile.addEventListener("dragover", (e) => {
+          if (!draggedApp || draggedApp.item.id === item.id) return;
+          e.preventDefault();
+          e.stopPropagation();
+          appTile.classList.add("bento-drag-over");
+        });
+        appTile.addEventListener("dragleave", () => appTile.classList.remove("bento-drag-over"));
+        appTile.addEventListener("drop", async (e) => {
+          if (!draggedApp || draggedApp.item.id === item.id) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const moved = draggedApp;
+          draggedApp = null;
+          draggedBlockKey = null;
+          clearDragHighlights();
           try {
+            if (moved.isFree || moved.sourceCatId !== sourceCatId) {
+              if (layout[`b:${moved.item.id}`]?.free) {
+                layout[`b:${moved.item.id}`] = { ...layout[`b:${moved.item.id}`], free: false };
+                await saveCanvasLayout(layout);
+              }
+              await api.updateBookmark(moved.item.id, {
+                widget_id: widget.id,
+                category_id: sourceCatId,
+                name: moved.item.name,
+                url: moved.item.url,
+                icon_override: moved.item.icon_override || "",
+                ping_enabled: !!moved.item.ping_enabled,
+              });
+            }
             const ids = Array.from(gridEl.querySelectorAll("[data-bm-id]"))
               .map((x) => x.dataset.bmId)
               .filter((id) => id && id !== moved.item.id);
             const targetIdx = ids.indexOf(item.id);
             if (targetIdx >= 0) ids.splice(targetIdx, 0, moved.item.id);
             else ids.push(moved.item.id);
-            await api.reorderBookmarks({ category_id: "", order: ids });
+            await api.reorderBookmarks({ category_id: sourceCatId, order: ids });
             renderGrid();
           } catch (err) {
-            toast(err.message || "Impossible de réorganiser l'application");
+            toast(err.message || "Impossible de déplacer l'application");
           }
-          return;
-        }
-        if (!sourceCatId) return;
-        try {
-          if (moved.isFree || moved.sourceCatId !== sourceCatId) {
-            if (layout[`b:${moved.item.id}`]?.free) {
-              layout[`b:${moved.item.id}`] = { ...layout[`b:${moved.item.id}`], free: false };
-              await saveCanvasLayout(layout);
-            }
-            await api.updateBookmark(moved.item.id, {
-              widget_id: widget.id,
-              category_id: sourceCatId,
-              name: moved.item.name,
-              url: moved.item.url,
-              icon_override: moved.item.icon_override || "",
-              ping_enabled: !!moved.item.ping_enabled,
-            });
-          }
-          const ids = Array.from(gridEl.querySelectorAll("[data-bm-id]"))
-            .map((x) => x.dataset.bmId)
-            .filter((id) => id && id !== moved.item.id);
-          const targetIdx = ids.indexOf(item.id);
-          if (targetIdx >= 0) ids.splice(targetIdx, 0, moved.item.id);
-          else ids.push(moved.item.id);
-          await api.reorderBookmarks({ category_id: sourceCatId, order: ids });
-          renderGrid();
-        } catch (err) {
-          toast(err.message || "Impossible de déplacer l'application");
-        }
-      });
+        });
+      }
     }
 
     return appTile;
@@ -3018,73 +3045,89 @@ function renderUnifiedBentoBoard(grid, bmWidgets, otherWidgets, bmPayloads) {
       return;
     }
 
-    // 3. Bande d'applications libres (hors catégorie)
-    if (block.kind === "free_apps") {
+    // 3. Tuile d'application libre (autonome sur la grille Bento, sans boîte de catégorie)
+    if (block.kind === "free_app") {
       const disp = getEffectiveCategoryDisplay(null, block.widget, layout);
       const span = block.span;
-      const card = document.createElement("section");
-      card.className = `glass-card wb-card wb-free-card wb-span-${span}${state.editMode ? " wb-card-editing" : ""}`;
-      card.dataset.catName = "accès rapide";
+      const appTile = buildAppTile(block.item, disp, block.categories, block.widget, null, true, board);
+      appTile.classList.add("wb-free-tile", `wb-span-${span}`);
+      appTile.dataset.blockKey = block.key;
 
       if (state.editMode) {
-        const header = document.createElement("div");
-        header.className = "widget-header wb-header wb-cat-header";
-        header.innerHTML = `
-          <div class="widget-title-group">
-            <h2 class="widget-title wb-cat-title muted">Applications hors catégorie</h2>
-          </div>
-          <div class="widget-controls">
-            <div class="widget-size-pills" role="group" aria-label="Largeur">
-              ${BENTO_SIZE_OPTIONS.map(([sp, lbl]) => `<button type="button" class="widget-size-pill${span === sp ? " active" : ""}" data-wb-span="${sp}">${lbl}</button>`).join("")}
-            </div>
-            <button type="button" class="widget-ctrl-btn" data-wb-move="-1" title="Déplacer avant" ${idx === 0 ? "disabled" : ""}>${iconSVG("chevron-left", 14)}</button>
-            <button type="button" class="widget-ctrl-btn" data-wb-move="1" title="Déplacer après" ${idx === ordered.length - 1 ? "disabled" : ""}>${iconSVG("chevron-right", 14)}</button>
-            <button type="button" class="widget-ctrl-btn" data-free-add-app title="Ajouter une app libre">${iconSVG("plus", 13)}</button>
-          </div>
-        `;
-        header.querySelectorAll("[data-wb-span]").forEach((btn) => {
-          btn.addEventListener("click", async (e) => {
+        const actions = appTile.querySelector(".canvas-tile-actions");
+        if (actions) {
+          const spanBtn = document.createElement("button");
+          spanBtn.type = "button";
+          spanBtn.className = "widget-ctrl-btn wb-free-span-btn";
+          spanBtn.title = `Largeur : ${span}/12 col (cliquer pour changer)`;
+          spanBtn.textContent = `${span}c`;
+          spanBtn.addEventListener("click", async (e) => {
             e.stopPropagation();
-            const nextSpan = Number(btn.dataset.wbSpan);
-            if (nextSpan === span) return;
+            const curIdx = BENTO_FREE_APP_SPANS.indexOf(span);
+            const nextSpan = BENTO_FREE_APP_SPANS[(curIdx + 1) % BENTO_FREE_APP_SPANS.length];
             await persistBentoMeta(null, { [block.key]: nextSpan });
             renderGrid();
           });
+          actions.prepend(spanBtn);
+        }
+
+        // Glisser-déposer comme tuile autonome sur le plateau (réorganisation ou dépôt dans une catégorie)
+        appTile.addEventListener("dragstart", () => {
+          draggedBlockKey = block.key;
         });
-        header.querySelector("[data-free-add-app]")?.addEventListener("click", (e) => {
-          e.stopPropagation();
-          openBookmarkModal(block.widget.id, allTabCategories, { category_id: "" });
+        appTile.addEventListener("dragend", () => {
+          draggedBlockKey = null;
         });
-        card.appendChild(header);
-        attachBlockDragAndMove(card, block, idx);
-        card.addEventListener("dragover", (e) => {
-          if (!draggedApp || draggedApp.isFree) return;
-          e.preventDefault();
-          card.classList.add("wb-cat-drop-target");
-        });
-        card.addEventListener("dragleave", (e) => {
-          if (!card.contains(e.relatedTarget)) card.classList.remove("wb-cat-drop-target");
-        });
-        card.addEventListener("drop", async (e) => {
-          if (!draggedApp || draggedApp.isFree) return;
+        appTile.addEventListener("dragover", (e) => {
+          if (draggedApp && draggedApp.item.id === block.item.id) return;
+          if (draggedBlockKey === block.key) return;
+          if (!draggedApp && !draggedBlockKey) return;
           e.preventDefault();
           e.stopPropagation();
-          const moved = draggedApp;
-          draggedApp = null;
-          clearDragHighlights();
-          await detachAppToFree(moved);
+          const r = appTile.getBoundingClientRect();
+          const after = e.clientX >= r.left + r.width / 2;
+          appTile.classList.toggle("wb-drop-after", after);
+          appTile.classList.toggle("wb-drop-before", !after);
+        });
+        appTile.addEventListener("dragleave", (e) => {
+          if (!appTile.contains(e.relatedTarget)) {
+            appTile.classList.remove("wb-drop-before", "wb-drop-after", "bento-drag-over");
+          }
+        });
+        appTile.addEventListener("drop", async (e) => {
+          if (draggedApp && draggedApp.item.id === block.item.id) return;
+          if (draggedBlockKey === block.key) return;
+          if (!draggedApp && !draggedBlockKey) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const r = appTile.getBoundingClientRect();
+          const after = e.clientX >= r.left + r.width / 2;
+          const baseIdx = ordered.findIndex((x) => x.key === block.key);
+          if (draggedApp && !draggedApp.isFree) {
+            const moved = draggedApp;
+            draggedApp = null;
+            draggedBlockKey = null;
+            clearDragHighlights();
+            await detachAppToFree(moved, baseIdx >= 0 ? baseIdx + (after ? 1 : 0) : ordered.length);
+            return;
+          }
+          if (draggedBlockKey) {
+            const fromIdx = ordered.findIndex((x) => x.key === draggedBlockKey);
+            draggedBlockKey = null;
+            draggedApp = null;
+            clearDragHighlights();
+            if (fromIdx < 0 || baseIdx < 0) return;
+            const next = [...ordered];
+            const [moved] = next.splice(fromIdx, 1);
+            let insertIdx = baseIdx + (after ? 1 : 0);
+            if (fromIdx < insertIdx) insertIdx -= 1;
+            next.splice(Math.max(0, Math.min(next.length, insertIdx)), 0, moved);
+            void persistBlockOrder(next);
+          }
         });
       }
 
-      const shape = normalizeTileShape(disp.card_layout);
-      const layoutCls = `wb-apps-${shape}${disp.display_mode === "icon_only" ? " wb-apps-icon-only" : ""}`;
-      const appGrid = document.createElement("div");
-      appGrid.className = `wb-app-grid ${layoutCls}`;
-      block.entries.forEach((en) => {
-        appGrid.appendChild(buildAppTile(en.item, disp, en.categories, en.widget, null, true, appGrid));
-      });
-      card.appendChild(appGrid);
-      board.appendChild(card);
+      board.appendChild(appTile);
     }
   });
 
