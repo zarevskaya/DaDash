@@ -1640,25 +1640,32 @@ function saveCollapsedCategories(set) {
   } catch {}
 }
 
-function createEdgeAutoScroller(onTick, getMaxScrollY = null) {
+function createEdgeAutoScroller(onTick, getMaxScrollY = null, opts = {}) {
+  const {
+    margin = 68,
+    maxDownSpeed = 14,
+    allowUp = true,
+    pauseOnUpMove = false,
+  } = opts;
   let rafId = 0;
   let lastY = null;
+  let prevY = null;
+  let pausedDown = false;
   const step = () => {
     if (lastY === null) {
       rafId = 0;
       return;
     }
-    const margin = 68;
     let delta = 0;
-    if (lastY > window.innerHeight - margin) {
+    if (!pausedDown && lastY > window.innerHeight - margin) {
       const maxScroll = typeof getMaxScrollY === "function" ? getMaxScrollY() : Infinity;
       if (window.scrollY < maxScroll) {
-        delta = Math.min(18, Math.ceil((lastY - (window.innerHeight - margin)) / 4) + 3);
+        delta = Math.min(maxDownSpeed, Math.ceil((lastY - (window.innerHeight - margin)) / 8) + 2);
         if (window.scrollY + delta > maxScroll) {
           delta = Math.max(0, maxScroll - window.scrollY);
         }
       }
-    } else if (lastY < margin && window.scrollY > 0) {
+    } else if (allowUp && lastY < margin && window.scrollY > 0) {
       delta = -Math.min(8, Math.ceil((margin - lastY) / 8) + 2);
     }
     if (delta !== 0) {
@@ -1669,11 +1676,21 @@ function createEdgeAutoScroller(onTick, getMaxScrollY = null) {
   };
   return {
     update(clientY) {
+      if (pauseOnUpMove && prevY !== null) {
+        if (clientY < prevY - 1) {
+          pausedDown = true;
+        } else if (clientY > prevY + 1) {
+          pausedDown = false;
+        }
+      }
+      prevY = clientY;
       lastY = clientY;
       if (!rafId) rafId = requestAnimationFrame(step);
     },
     stop() {
       lastY = null;
+      prevY = null;
+      pausedDown = false;
       if (rafId) {
         cancelAnimationFrame(rafId);
         rafId = 0;
@@ -2033,9 +2050,16 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
 
       const maxResizeScrollY = () => {
         const tileBottomInPage = tileTopInPage + target.h * stepY - gap;
-        return Math.max(startScrollY, Math.ceil(tileBottomInPage - window.innerHeight + stepY * 3 + 96));
+        return Math.max(startScrollY, Math.ceil(tileBottomInPage - window.innerHeight + stepY * 1.5 + 48));
       };
-      const scroller = axisY ? createEdgeAutoScroller(() => updateResize(), maxResizeScrollY) : { update() {}, stop() {} };
+      const scroller = axisY
+        ? createEdgeAutoScroller(() => updateResize(), maxResizeScrollY, {
+            margin: 40,
+            maxDownSpeed: 5,
+            allowUp: false,
+            pauseOnUpMove: true,
+          })
+        : { update() {}, stop() {} };
       const onMove = (ev) => {
         lastClientX = ev.clientX;
         lastClientY = ev.clientY;

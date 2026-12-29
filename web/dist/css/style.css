@@ -1315,17 +1315,16 @@ body.kiosk-mode .edit-banner {
   font-size: 0.86rem;
 }
 
-/* Grid — pas vertical fin de 64px pour ajuster chaque tuile sans espace vide */
+/* Conteneur principal : suit la hauteur réelle du canvas 2D (évite tout débordement hors de .app-shell) */
 .dashboard-grid {
-  display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-  grid-auto-rows: 64px;
+  display: flex;
+  flex-direction: column;
   gap: 12px;
   position: relative;
 }
 .dashboard-grid.editing-grid {
   min-height: 540px;
-  padding-bottom: 240px;
+  padding-bottom: 120px;
 }
 
 /* Glass Card — backdrop-filter activé uniquement si l'utilisateur règle glass_blur > 0 */
