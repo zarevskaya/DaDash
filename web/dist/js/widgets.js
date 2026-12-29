@@ -49,6 +49,7 @@ function weatherMiniIcon(name) {
     droplet: `<path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>`,
     wind: `<path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2"/><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/>`,
     sunrise: `<path d="M12 2v8"/><path d="m4.93 10.93 1.41 1.41"/><path d="M2 18h2"/><path d="M20 18h2"/><path d="m19.07 10.93-1.41 1.41"/><path d="M22 22H2"/><path d="m8 6 4-4 4 4"/><path d="M16 18a4 4 0 0 0-8 0"/>`,
+    sun: `<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>`,
   };
   return `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">${paths[name] || ""}</svg>`;
 }
@@ -359,6 +360,7 @@ export const widgetRenderers = {
     const showCondition = widget.config?.show_condition !== false;
     const showDetails = widget.config?.show_details !== false;
     const showSun = widget.config?.show_sun === true;
+    const showUV = widget.config?.show_uv === true;
     const showForecast = widget.config?.show_forecast !== false;
     const showLocation = showCity || (showCondition && d.condition);
     const hasMinMax = showMinMax && typeof d.today_min === "number" && typeof d.today_max === "number" && (d.today_min !== 0 || d.today_max !== 0);
@@ -406,55 +408,67 @@ export const widgetRenderers = {
 
     const windText = `${Math.round(d.wind_kmh ?? 0)} km/h${d.wind_cardinal ? ` ${d.wind_cardinal}` : ""}`;
     const precipProb = Number(d.precip_prob ?? 0);
+    const uvVal = typeof d.uv_max === "number" ? d.uv_max : null;
+    const uvLevel = uvVal === null ? "" : uvVal >= 8 ? "uv-high" : uvVal >= 6 ? "uv-med" : uvVal >= 3 ? "uv-mod" : "uv-low";
+    const hasMeta = showDetails || (showSun && d.sunrise && d.sunset) || (showUV && uvVal !== null);
 
     container.innerHTML = `
-      <div class="weather-widget weather-theme-${esc(theme)}${bgStyle === "ambiance" ? " weather-ambient" : ""}" data-mood="${esc(mood || "cloudy")}" data-forecast-count="${forecastList.length}">
-        ${(showIcon || showTemp || showLocation) ? `
-        <div class="weather-hero">
-          ${showIcon ? `<div class="weather-icon" aria-hidden="true">${weatherIconSVG(d.icon || "cloud-sun", 54, true)}</div>` : ""}
-          ${(showTemp || showLocation) ? `
-          <div class="weather-primary">
-            <div class="weather-temp-row">
-              ${showTemp ? `<div class="weather-temp">${Math.round(d.temperature ?? 0)}<span class="weather-unit">${esc(sym)}</span></div>` : ""}
-              ${hasMinMax ? `
-              <div class="weather-minmax mono" title="Températures min / max du jour">
-                <span class="weather-minmax-lo">↓${Math.round(d.today_min)}°</span>
-                <span class="weather-minmax-hi">↑${Math.round(d.today_max)}°</span>
+      <div class="weather-widget weather-theme-${esc(theme)}${bgStyle === "ambiance" ? " weather-ambient" : ""}${forecastHTML ? " has-forecast" : ""}" data-mood="${esc(mood || "cloudy")}" data-forecast-count="${forecastList.length}">
+        <div class="weather-main">
+          ${(showIcon || showTemp || showLocation) ? `
+          <div class="weather-hero">
+            ${showIcon ? `<div class="weather-icon" aria-hidden="true">${weatherIconSVG(d.icon || "cloud-sun", 54, true)}</div>` : ""}
+            ${(showTemp || showLocation) ? `
+            <div class="weather-primary">
+              <div class="weather-temp-row">
+                ${showTemp ? `<div class="weather-temp">${Math.round(d.temperature ?? 0)}<span class="weather-unit">${esc(sym)}</span></div>` : ""}
+                ${hasMinMax ? `
+                <div class="weather-minmax mono" title="Températures min / max du jour">
+                  <span class="weather-minmax-lo">↓${Math.round(d.today_min)}°</span>
+                  <span class="weather-minmax-hi">↑${Math.round(d.today_max)}°</span>
+                </div>` : ""}
+              </div>
+              ${showLocation ? `
+              <div class="weather-location">
+                ${showCity ? `<span class="weather-city">${esc(d.city || "Local")}</span>` : ""}
+                ${(showCity && showCondition && d.condition) ? `<span class="weather-sep" aria-hidden="true">·</span>` : ""}
+                ${(showCondition && d.condition) ? `<span class="weather-condition">${esc(d.condition)}</span>` : ""}
               </div>` : ""}
-            </div>
-            ${showLocation ? `
-            <div class="weather-location">
-              ${showCity ? `<span class="weather-city">${esc(d.city || "Local")}</span>` : ""}
-              ${(showCity && showCondition && d.condition) ? `<span class="weather-sep" aria-hidden="true">·</span>` : ""}
-              ${(showCondition && d.condition) ? `<span class="weather-condition">${esc(d.condition)}</span>` : ""}
             </div>` : ""}
           </div>` : ""}
-        </div>` : ""}
-        ${showDetails ? `
-          <div class="weather-meta">
-            <div class="weather-meta-item" title="Température ressentie">
-              <span class="weather-meta-ico" aria-hidden="true">${weatherMiniIcon("thermometer")}</span>
-              <span class="weather-meta-label">Ressenti</span>
-              <strong class="mono">${Math.round(d.apparent ?? 0)}${esc(sym)}</strong>
+          ${hasMeta ? `
+            <div class="weather-meta">
+              ${showDetails ? `
+              <div class="weather-meta-item" title="Température ressentie">
+                <span class="weather-meta-ico" aria-hidden="true">${weatherMiniIcon("thermometer")}</span>
+                <span class="weather-meta-label">Ressenti</span>
+                <strong class="mono">${Math.round(d.apparent ?? 0)}${esc(sym)}</strong>
+              </div>
+              <div class="weather-meta-item" title="Humidité${precipProb > 0 ? ` · Risque de pluie ${precipProb}%` : ""}">
+                <span class="weather-meta-ico" aria-hidden="true">${weatherMiniIcon("droplet")}</span>
+                <span class="weather-meta-label">Hum.</span>
+                <strong class="mono">${d.humidity ?? 0}%</strong>
+                ${precipProb >= 20 ? `<span class="weather-rain-badge mono">${precipProb}%</span>` : ""}
+              </div>
+              <div class="weather-meta-item" title="Vent">
+                <span class="weather-meta-ico" aria-hidden="true">${weatherMiniIcon("wind")}</span>
+                <span class="weather-meta-label">Vent</span>
+                <strong class="mono">${esc(windText)}</strong>
+              </div>` : ""}
+              ${(showUV && uvVal !== null) ? `
+              <div class="weather-meta-item weather-meta-uv ${uvLevel}" title="Indice UV maximal du jour">
+                <span class="weather-meta-ico" aria-hidden="true">${weatherMiniIcon("sun")}</span>
+                <span class="weather-meta-label">UV</span>
+                <strong class="mono">${uvVal.toFixed(1)}</strong>
+              </div>` : ""}
+              ${(showSun && d.sunrise && d.sunset) ? `
+              <div class="weather-meta-item weather-meta-sun" title="Lever et coucher du soleil">
+                <span class="weather-meta-ico" aria-hidden="true">${weatherMiniIcon("sunrise")}</span>
+                <strong class="mono">${esc(d.sunrise)}–${esc(d.sunset)}</strong>
+              </div>` : ""}
             </div>
-            <div class="weather-meta-item" title="Humidité${precipProb > 0 ? ` · Risque de pluie ${precipProb}%` : ""}">
-              <span class="weather-meta-ico" aria-hidden="true">${weatherMiniIcon("droplet")}</span>
-              <span class="weather-meta-label">Hum.</span>
-              <strong class="mono">${d.humidity ?? 0}%</strong>
-              ${precipProb >= 20 ? `<span class="weather-rain-badge mono">${precipProb}%</span>` : ""}
-            </div>
-            <div class="weather-meta-item" title="Vent">
-              <span class="weather-meta-ico" aria-hidden="true">${weatherMiniIcon("wind")}</span>
-              <span class="weather-meta-label">Vent</span>
-              <strong class="mono">${esc(windText)}</strong>
-            </div>
-            ${(showSun && d.sunrise && d.sunset) ? `
-            <div class="weather-meta-item weather-meta-sun" title="Lever et coucher du soleil">
-              <span class="weather-meta-ico" aria-hidden="true">${weatherMiniIcon("sunrise")}</span>
-              <strong class="mono">${esc(d.sunrise)}–${esc(d.sunset)}</strong>
-            </div>` : ""}
-          </div>
-        ` : ""}
+          ` : ""}
+        </div>
         ${forecastHTML ? `<div class="weather-forecast" style="--forecast-cols:${forecastList.length}">${forecastHTML}</div>` : ""}
       </div>
     `;

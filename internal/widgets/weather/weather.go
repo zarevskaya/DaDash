@@ -48,6 +48,7 @@ func (p *Provider) Metadata() widgets.WidgetMeta {
 			{Key: "show_condition", Label: "Afficher l'état météo", Type: "boolean", Default: true},
 			{Key: "show_details", Label: "Afficher ressenti, humidité et vent", Type: "boolean", Default: true},
 			{Key: "show_sun", Label: "Afficher lever / coucher du soleil", Type: "boolean", Default: false},
+			{Key: "show_uv", Label: "Afficher l'indice UV", Type: "boolean", Default: false},
 			{Key: "show_forecast", Label: "Afficher les prévisions", Type: "boolean", Default: true},
 		},
 	}
@@ -69,6 +70,7 @@ func (p *Provider) DefaultConfig() map[string]any {
 		"show_condition": true,
 		"show_details":   true,
 		"show_sun":       false,
+		"show_uv":        false,
 		"show_forecast":  true,
 	}
 }

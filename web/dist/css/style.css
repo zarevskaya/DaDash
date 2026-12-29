@@ -6421,19 +6421,108 @@ select option:checked, .select option:checked {
   overflow: hidden;
   container-type: size;
 }
-.wb-card[data-widget-type="weather"] {
-  padding: 0;
-  min-height: 170px;
-  overflow: hidden;
-  container-type: size;
-}
-.wb-card[data-widget-type="clock"] > .wb-body,
-.wb-card[data-widget-type="weather"] > .wb-body {
+.wb-card[data-widget-type="clock"] > .wb-body {
   flex: 1;
   overflow: hidden;
   justify-content: center;
   align-items: center;
   container-type: size;
+}
+
+/* Widget Météo Bento : respecte toujours les options activées + layout 2 colonnes sur cartes larges */
+.wb-card[data-widget-type="weather"] {
+  padding: 14px 16px;
+  min-height: 150px;
+  overflow: hidden;
+  container-type: inline-size;
+}
+.wb-card[data-widget-type="weather"] > .wb-header {
+  padding: 0 0 8px 0;
+  margin-bottom: 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+}
+.wb-card[data-widget-type="weather"] > .wb-body {
+  flex: 1 1 auto;
+  max-height: none;
+  overflow: visible;
+  justify-content: center;
+  align-items: stretch;
+  padding: 0;
+  container-type: inline-size;
+  container-name: widget-content;
+}
+.wb-card[data-widget-type="weather"] .weather-widget {
+  height: auto;
+  overflow: visible;
+  gap: 12px;
+}
+.wb-card[data-widget-type="weather"] .weather-main {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.wb-card[data-widget-type="weather"] .weather-hero {
+  gap: 12px;
+}
+.wb-card[data-widget-type="weather"] .weather-icon {
+  width: clamp(42px, 13cqw, 58px);
+  height: clamp(42px, 13cqw, 58px);
+}
+.wb-card[data-widget-type="weather"] .weather-temp {
+  font-size: clamp(1.85rem, 8.5cqw, 2.75rem);
+}
+.wb-card[data-widget-type="weather"] .weather-minmax {
+  display: inline-flex;
+  font-size: 0.74rem;
+  padding: 3px 8px;
+}
+.wb-card[data-widget-type="weather"] .weather-location {
+  font-size: 0.88rem;
+}
+.wb-card[data-widget-type="weather"] .weather-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.75rem;
+}
+.wb-card[data-widget-type="weather"] .weather-meta-item {
+  display: inline-flex;
+  padding: 4px 9px;
+}
+.wb-card[data-widget-type="weather"] .weather-meta-uv.uv-high strong { color: #f87171; }
+.wb-card[data-widget-type="weather"] .weather-meta-uv.uv-med strong { color: #fb923c; }
+.wb-card[data-widget-type="weather"] .weather-meta-uv.uv-mod strong { color: #fbbf24; }
+.wb-card[data-widget-type="weather"] .weather-forecast {
+  display: grid;
+  gap: 6px;
+  padding-top: 10px;
+}
+.wb-card[data-widget-type="weather"] .forecast-day {
+  font-size: 0.74rem;
+  padding: 7px 5px;
+  gap: 4px;
+}
+.wb-card[data-widget-type="weather"] .forecast-icon {
+  width: 22px;
+  height: 22px;
+}
+.wb-card[data-widget-type="weather"] .forecast-bar {
+  display: block;
+}
+@container widget-content (min-width: 470px) {
+  .wb-card[data-widget-type="weather"] .weather-widget.has-forecast {
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    gap: 18px;
+    align-items: center;
+  }
+  .wb-card[data-widget-type="weather"] .weather-widget.has-forecast .weather-forecast {
+    border-top: none;
+    padding-top: 0;
+    border-left: 1px solid var(--border);
+    padding-left: 16px;
+  }
 }
 .wb-card[data-widget-type="iframe"] > .wb-body {
   min-height: 320px;
@@ -6474,9 +6563,12 @@ select option:checked, .select option:checked {
     grid-column: 1 / -1 !important;
     padding: 14px 15px;
   }
-  .wb-card[data-widget-type="clock"],
-  .wb-card[data-widget-type="weather"] {
+  .wb-card[data-widget-type="clock"] {
     padding: 0;
     height: 175px !important;
+  }
+  .wb-card[data-widget-type="weather"] {
+    padding: 14px 15px;
+    height: auto !important;
   }
 }
