@@ -1659,7 +1659,7 @@ function createEdgeAutoScroller(onTick, getMaxScrollY = null) {
         }
       }
     } else if (lastY < margin && window.scrollY > 0) {
-      delta = -Math.min(18, Math.ceil((margin - lastY) / 4) + 3);
+      delta = -Math.min(8, Math.ceil((margin - lastY) / 8) + 2);
     }
     if (delta !== 0) {
       window.scrollBy(0, delta);
@@ -1974,7 +1974,10 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       let lastClientX = startX;
       let lastClientY = startY;
       const prevPadBottom = containerEl.style.paddingBottom;
+      const prevMinH = containerEl.style.minHeight;
       if (axisY) {
+        const curContainerH = containerEl.getBoundingClientRect().height;
+        if (curContainerH > 0) containerEl.style.minHeight = `${Math.ceil(curContainerH)}px`;
         containerEl.style.paddingBottom = "640px";
       }
 
@@ -2016,6 +2019,7 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
         window.removeEventListener("pointercancel", onUp);
         if (axisY) {
           containerEl.style.paddingBottom = prevPadBottom;
+          containerEl.style.minHeight = prevMinH;
         }
         tile.classList.remove("canvas-resizing", "canvas-resize-blocked");
         badge.remove();
