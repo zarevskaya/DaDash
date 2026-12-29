@@ -6624,3 +6624,171 @@ select option:checked, .select option:checked {
     height: auto !important;
   }
 }
+
+
+/* ==========================================================================
+   GridStack.js Unified Freeform 2D Board (float + nested category subGrids)
+   ========================================================================== */
+.gs-main-grid {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-height: 120px;
+}
+.gs-main-grid.gs-editing {
+  min-height: 620px;
+  border-radius: var(--radius-lg);
+  background-image: radial-gradient(color-mix(in srgb, var(--border-strong) 45%, transparent) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.gs-main-grid > .grid-stack-item > .grid-stack-item-content,
+.gs-subgrid > .grid-stack-item > .grid-stack-item-content {
+  overflow: visible;
+}
+
+.gs-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  padding: 14px 16px;
+  container-type: inline-size;
+  container-name: tile;
+  overflow: hidden !important;
+}
+.gs-card.gs-cat-card {
+  padding: 12px 14px;
+}
+.gs-main-grid.gs-editing .gs-card.gs-cat-card {
+  overflow: visible !important;
+}
+.gs-card.gs-card-editing {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  cursor: grab;
+}
+.gs-card.gs-card-editing:active {
+  cursor: grabbing;
+}
+.gs-card.gs-card-editing .widget-controls {
+  opacity: 1 !important;
+}
+
+.gs-widget-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.gs-card:hover > .gs-widget-body {
+  scrollbar-color: color-mix(in srgb, var(--text-muted) 38%, transparent) transparent;
+}
+.gs-card[data-widget-type="clock"] > .gs-widget-body,
+.gs-card[data-widget-type="weather"] > .gs-widget-body {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  overflow: hidden;
+  padding-right: 0;
+}
+.gs-card[data-widget-type="iframe"] > .gs-widget-body {
+  overflow: hidden;
+  padding-right: 0;
+}
+
+/* Catégories avec sous-grille imbriquée */
+.gs-cat-header {
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  flex-shrink: 0;
+}
+.gs-cat-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.gs-main-grid.gs-editing .gs-cat-body {
+  overflow: visible;
+}
+.gs-subgrid {
+  min-height: 76px;
+  width: 100%;
+}
+.gs-subgrid:empty::after {
+  content: "Aucune application";
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 72px;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  opacity: 0.75;
+}
+.gs-subgrid.gs-editing:empty::after {
+  content: "Glissez une icône ici ou cliquez sur +";
+  border: 1px dashed color-mix(in srgb, var(--border-strong) 70%, transparent);
+  border-radius: var(--radius-md);
+}
+.gs-cat-item.cat-collapsed .gs-cat-header {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: none;
+}
+.gs-cat-item.cat-collapsed .gs-cat-body {
+  display: none;
+}
+.gs-cat-item.cat-collapsed .canvas-cat-chevron {
+  transform: rotate(-90deg);
+}
+.gs-main-grid:not(.gs-editing) .gs-cat-item.cat-hide-title .gs-cat-header {
+  display: none;
+}
+
+/* Tuiles d'applications (identiques libres ou dans une catégorie) */
+.gs-app-tile {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: stretch;
+  overflow: hidden !important;
+}
+.gs-app-tile > .wb-app-link {
+  width: 100%;
+  height: 100%;
+}
+.gs-app-item.search-hidden,
+.gs-cat-item.search-hidden,
+.gs-widget-item.search-hidden {
+  display: none !important;
+}
+
+/* Placeholder GridStack élégant (style thème DaDash) */
+.grid-stack-placeholder > .placeholder-content {
+  border: 2px dashed var(--accent) !important;
+  border-radius: var(--radius-md) !important;
+  background: color-mix(in srgb, var(--accent) 14%, transparent) !important;
+}
+.grid-stack-item.ui-draggable-dragging {
+  z-index: 9999 !important;
+}
+.grid-stack-item.ui-draggable-dragging > .grid-stack-item-content {
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.38) !important;
+  opacity: 0.92 !important;
+}
+.grid-stack-item > .ui-resizable-se {
+  filter: invert(0.6);
+  opacity: 0.7;
+}
+.grid-stack-item > .ui-resizable-se:hover {
+  opacity: 1;
+}
+
+@media (max-width: 720px) {
+  .gs-main-grid .hide-on-mobile {
+    display: none !important;
+  }
+}

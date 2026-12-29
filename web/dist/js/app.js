@@ -721,7 +721,7 @@ function applyUnifiedSearch(rawInput) {
     });
     if (!secHasMatch) sec.classList.add("search-hidden");
   });
-  document.querySelectorAll(".wb-free-tile.bm-card, .canvas-grid > .bm-card").forEach((bm) => {
+  document.querySelectorAll(".gs-main-grid > .gs-app-item, .wb-free-tile.bm-card").forEach((bm) => {
     const hit =
       (bm.dataset.bmName || "").includes(lower) ||
       (bm.dataset.bmUrl || "").includes(lower);
@@ -1704,533 +1704,41 @@ function saveCollapsedCategories(set) {
   } catch {}
 }
 
-function createEdgeAutoScroller(onTick, getMaxScrollY = null, opts = {}) {
-  const {
-    margin = 68,
-    maxDownSpeed = 14,
-    allowUp = true,
-    pauseOnUpMove = false,
-  } = opts;
-  let rafId = 0;
-  let lastY = null;
-  let prevY = null;
-  let pausedDown = false;
-  const step = () => {
-    if (lastY === null) {
-      rafId = 0;
-      return;
-    }
-    let delta = 0;
-    if (!pausedDown && lastY > window.innerHeight - margin) {
-      const maxScroll = typeof getMaxScrollY === "function" ? getMaxScrollY() : Infinity;
-      if (window.scrollY < maxScroll) {
-        delta = Math.min(maxDownSpeed, Math.ceil((lastY - (window.innerHeight - margin)) / 8) + 2);
-        if (window.scrollY + delta > maxScroll) {
-          delta = Math.max(0, maxScroll - window.scrollY);
-        }
-      }
-    } else if (allowUp && lastY < margin && window.scrollY > 0) {
-      delta = -Math.min(8, Math.ceil((margin - lastY) / 8) + 2);
-    }
-    if (delta !== 0) {
-      window.scrollBy(0, delta);
-      if (onTick) onTick();
-    }
-    rafId = requestAnimationFrame(step);
-  };
-  return {
-    update(clientY) {
-      if (pauseOnUpMove && prevY !== null) {
-        if (clientY < prevY - 1) {
-          pausedDown = true;
-        } else if (clientY > prevY + 1) {
-          pausedDown = false;
-        }
-      }
-      prevY = clientY;
-      lastY = clientY;
-      if (!rafId) rafId = requestAnimationFrame(step);
-    },
-    stop() {
-      lastY = null;
-      prevY = null;
-      pausedDown = false;
-      if (rafId) {
-        cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
-    },
-  };
+function defaultGridStackSizeForWidget(w) {
+  const type = w?.type || "";
+  if (type === "clock") return { w: 4, h: 2, minW: 2, minH: 2 };
+  if (type === "weather") return { w: 4, h: 3, minW: 3, minH: 2 };
+  if (["dns", "proxmox", "pbs", "uptime"].includes(type)) return { w: 4, h: 3, minW: 3, minH: 2 };
+  if (type === "docker") return { w: 12, h: 4, minW: 4, minH: 3 };
+  if (type === "iframe") return { w: 6, h: 5, minW: 3, minH: 3 };
+  if (type === "notes") return { w: 4, h: 3, minW: 2, minH: 2 };
+  return { w: 6, h: 3, minW: 3, minH: 2 };
 }
 
-function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, onLiveResize, opts = {}) {
-  if (!state.editMode) return;
-  const { getMinHeight, minWidth, getSiblings, edgeHandles, appDrag } = opts;
-
-  const snapshotSiblings = () => {
-    if (!getSiblings) return [];
-    return getSiblings()
-      .filter((s) => s && s.key !== it.key && s.rect)
-      .map((s) => ({ item: s, rect: { ...s.rect } }));
-  };
-
-  const applyPushedPreview = (sourceRect, snap, cols) => {
-    const pushed = computePushedLayout(it.key, sourceRect, snap);
-    snap.forEach(({ item }) => {
-      const r = pushed.get(item.key);
-      if (r && item.el) applyCanvasTileRect(item.el, r, cols);
-    });
-    return pushed;
-  };
-
-  const restoreSnapshot = (snap, cols) => {
-    snap.forEach(({ item, rect }) => {
-      if (item.el) applyCanvasTileRect(item.el, rect, cols);
-    });
-  };
-
-  const commitPushed = (pushed, snap, cols) => {
-    const changed = [];
-    snap.forEach(({ item, rect }) => {
-      const next = pushed?.get(item.key);
-      if (!next) return;
-      if (next.x !== rect.x || next.y !== rect.y || next.w !== rect.w || next.h !== rect.h) {
-        item.rect = { ...item.rect, ...next };
-        if (item.el) applyCanvasTileRect(item.el, item.rect, cols);
-        changed.push(item);
-      }
-    });
-    return changed;
-  };
-
-  // 1. Move libre par glisser-déposer (pousse les autres tuiles + apps libres / inter-catégories)
-  tile.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0) return;
-    if (e.target.closest("button, a, input, select, textarea, .canvas-resize-se, .canvas-resize-e, .canvas-resize-s")) return;
-    e.preventDefault();
-    e.stopPropagation();
-
-    const { colW, rowH, gap, cols } = getMetrics();
-    const stepX = colW + gap;
-    const stepY = rowH + gap;
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const startScrollY = window.scrollY;
-    const startRect = tile.getBoundingClientRect();
-    const cw = Math.max(1, Math.min(cols, it.rect.w));
-    const orig = { ...it.rect, x: Math.max(1, Math.min(cols + 1 - cw, it.rect.x)), w: cw };
-    const snap = snapshotSiblings();
-    const maxExistingRow = snap.reduce(
-      (m, s) => Math.max(m, (s.rect?.y || 1) + (s.rect?.h || 1) - 1),
-      Math.max(1, orig.y + orig.h - 1)
-    );
-    const maxDragY = maxExistingRow + 4;
-    const maxScrollYAtStart = Math.max(0, document.documentElement.scrollHeight - window.innerHeight) + Math.round(stepY * 3);
-    const prevContainerMinH = containerEl.style.minHeight;
-    let target = { ...orig };
-    let lastPushed = null;
-    let pushTimer = 0;
-    let moved = false;
-    let dragClone = null;
-    let hoveredCatGrid = null;
-    let hoveringOuter = false;
-    let outerTarget = null;
-    let lastClientX = startX;
-    let lastClientY = startY;
-
-    const snapWithHysteresis = (rawFloat, currentVal, minVal, maxVal, deadzone = 0.32) => {
-      const clamped = Math.max(minVal, Math.min(maxVal, rawFloat));
-      const candidate = Math.round(clamped);
-      if (candidate === currentVal) return currentVal;
-      if (candidate > currentVal && clamped < currentVal + 0.5 + deadzone) return currentVal;
-      if (candidate < currentVal && clamped > currentVal - 0.5 - deadzone) return currentVal;
-      return candidate;
-    };
-
-    const ghost = document.createElement("div");
-    ghost.className = "canvas-drop-ghost";
-    applyCanvasTileRect(ghost, target, cols);
-    ghost.textContent = `Col ${formatGridPos(target.x)} · Lig ${formatGridPos(target.y)} (${formatGridSpan(target.w)}×${formatGridSpan(target.h)})`;
-
-    const outerGhost = document.createElement("div");
-    outerGhost.className = "canvas-drop-ghost";
-
-    const clearHoverTargets = () => {
-      if (hoveredCatGrid) {
-        hoveredCatGrid.closest(".canvas-cat-panel")?.classList.remove("canvas-cat-drop-target");
-        hoveredCatGrid = null;
-      }
-      if (hoveringOuter && appDrag?.outerCanvas) {
-        appDrag.outerCanvas.classList.remove("canvas-outer-drop-target");
-        outerGhost.remove();
-        hoveringOuter = false;
-      }
-    };
-
-    const updateMove = () => {
-      const dx = lastClientX - startX;
-      const dy = (lastClientY + window.scrollY) - (startY + startScrollY);
-      if (!moved && Math.hypot(dx, dy) < 5) return;
-      if (!moved) {
-        moved = true;
-        // Figer la hauteur minimale du conteneur pendant le drag pour éviter toute boucle scrollY <-> hauteur de grille
-        const curH = containerEl.getBoundingClientRect().height;
-        if (curH > 0) containerEl.style.minHeight = `${Math.ceil(curH)}px`;
-        if (appDrag) {
-          dragClone = tile.cloneNode(true);
-          dragClone.classList.add("canvas-drag-clone");
-          dragClone.style.left = `${startRect.left}px`;
-          dragClone.style.top = `${startRect.top}px`;
-          dragClone.style.width = `${startRect.width}px`;
-          dragClone.style.height = `${startRect.height}px`;
-          document.body.appendChild(dragClone);
-          tile.classList.add("canvas-drag-origin");
-        } else {
-          tile.classList.add("canvas-dragging");
-        }
-        containerEl.appendChild(ghost);
-      }
-
-      if (dragClone) {
-        dragClone.style.transform = `translate3d(${lastClientX - startX}px, ${lastClientY - startY}px, 0)`;
-      } else {
-        tile.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
-      }
-
-      if (appDrag) {
-        const catPanels = Array.from(document.querySelectorAll(".canvas-cat-panel"));
-        let hitCatGrid = null;
-        for (const panel of catPanels) {
-          const r = panel.getBoundingClientRect();
-          if (lastClientX >= r.left && lastClientX <= r.right && lastClientY >= r.top && lastClientY <= r.bottom) {
-            hitCatGrid = panel.querySelector(".canvas-cat-grid");
-            break;
-          }
-        }
-        if (hitCatGrid && hitCatGrid !== containerEl) {
-          if (hoveredCatGrid !== hitCatGrid) {
-            clearHoverTargets();
-            restoreSnapshot(snap, cols);
-            lastPushed = null;
-            hoveredCatGrid = hitCatGrid;
-            hitCatGrid.closest(".canvas-cat-panel")?.classList.add("canvas-cat-drop-target");
-          }
-          ghost.style.display = "none";
-          return;
-        }
-        const oRect = appDrag.outerCanvas ? appDrag.outerCanvas.getBoundingClientRect() : null;
-        const inOuter = oRect && lastClientX >= oRect.left && lastClientX <= oRect.right && lastClientY >= oRect.top && lastClientY <= oRect.bottom + 260;
-        if (!hitCatGrid && inOuter && appDrag.outerCanvas !== containerEl) {
-          if (!hoveringOuter) {
-            clearHoverTargets();
-            restoreSnapshot(snap, cols);
-            lastPushed = null;
-            hoveringOuter = true;
-            appDrag.outerCanvas.classList.add("canvas-outer-drop-target");
-            appDrag.outerCanvas.appendChild(outerGhost);
-          }
-          const om = appDrag.getOuterMetrics();
-          const outerItemsList = appDrag.getOuterItems ? appDrag.getOuterItems() : [];
-          const outerMaxRow = outerItemsList.reduce(
-            (m, o) => Math.max(m, (o.rect?.y || 1) + (o.rect?.h || 1) - 1),
-            1
-          );
-          const ow = Math.max(1, Math.min(CANVAS_COLS, orig.w));
-          const ox = Math.max(1, Math.min(CANVAS_COLS + 1 - ow, Math.floor((lastClientX - oRect.left) / (om.colW + om.gap)) + 1));
-          const oy = Math.max(1, Math.min(outerMaxRow + 8, Math.floor((lastClientY - oRect.top) / (om.rowH + om.gap)) + 1));
-          outerTarget = { x: ox, y: oy, w: ow, h: orig.h };
-          applyCanvasTileRect(outerGhost, outerTarget, CANVAS_COLS);
-          outerGhost.classList.remove("canvas-drop-invalid");
-          outerGhost.textContent = `Libre · Col ${formatGridPos(ox)} · Lig ${formatGridPos(oy)}`;
-          ghost.style.display = "none";
-          return;
-        }
-        clearHoverTargets();
-        ghost.style.display = "";
-      }
-
-      const nx = snapWithHysteresis(orig.x + dx / stepX, target.x, 1, cols + 1 - orig.w, 0.32);
-      const ny = snapWithHysteresis(orig.y + dy / stepY, target.y, 1, maxDragY, 0.32);
-      if (nx !== target.x || ny !== target.y) {
-        target = { x: nx, y: ny, w: orig.w, h: orig.h };
-        applyCanvasTileRect(ghost, target, cols);
-        ghost.classList.remove("canvas-drop-invalid");
-        ghost.textContent = `Col ${formatGridPos(target.x)} · Lig ${formatGridPos(target.y)} (${formatGridSpan(target.w)}×${formatGridSpan(target.h)})`;
-        if (pushTimer) clearTimeout(pushTimer);
-        pushTimer = setTimeout(() => {
-          lastPushed = applyPushedPreview(target, snap, cols);
-        }, 45);
-      }
-    };
-
-    const scroller = createEdgeAutoScroller(() => { if (moved) updateMove(); }, () => maxScrollYAtStart);
-    const onMove = (ev) => {
-      lastClientX = ev.clientX;
-      lastClientY = ev.clientY;
-      scroller.update(ev.clientY);
-      updateMove();
-    };
-
-    const onUp = (ev) => {
-      if (pushTimer) {
-        clearTimeout(pushTimer);
-        pushTimer = 0;
-      }
-      scroller.stop();
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-
-      const destCatGrid = appDrag && moved ? hoveredCatGrid : null;
-      const droppedOnOuter = appDrag && moved && hoveringOuter && outerTarget;
-      clearHoverTargets();
-
-      if (dragClone) {
-        dragClone.remove();
-        dragClone = null;
-      }
-      tile.classList.remove("canvas-drag-origin", "canvas-dragging");
-      tile.style.transform = "";
-      containerEl.style.minHeight = prevContainerMinH;
-      ghost.remove();
-
-      if (destCatGrid) {
-        restoreSnapshot(snap, cols);
-        const destCatId = destCatGrid.dataset.catId;
-        const destCols = Math.max(1, Number(destCatGrid.style.getPropertyValue("--cat-cols")) || 6);
-        const destRect = destCatGrid.getBoundingClientRect();
-        const dGap = parseFloat(getComputedStyle(destCatGrid).columnGap || "8") || 8;
-        const dRowH = parseFloat(getComputedStyle(destCatGrid).gridAutoRows || "64") || 64;
-        const dColW = Math.max(24, (destRect.width - dGap * (destCols - 1)) / destCols);
-        const dw = Math.max(1, Math.min(destCols, orig.w));
-        const dx = Math.max(1, Math.min(destCols + 1 - dw, Math.floor((ev.clientX - destRect.left) / (dColW + dGap)) + 1));
-        const dy = Math.max(1, Math.floor((ev.clientY - destRect.top) / (dRowH + dGap)) + 1);
-        appDrag.onDropInCategory({ destCatId, rect: { x: dx, y: dy, w: dw, h: orig.h } });
-        return;
-      }
-
-      if (droppedOnOuter) {
-        restoreSnapshot(snap, cols);
-        appDrag.onDropOnOuter({ rect: outerTarget });
-        return;
-      }
-
-      if (moved && (target.x !== orig.x || target.y !== orig.y)) {
-        const pushed = lastPushed || applyPushedPreview(target, snap, cols);
-        const changedSiblings = commitPushed(pushed, snap, cols);
-        it.rect = { ...it.rect, ...target };
-        applyCanvasTileRect(tile, it.rect, cols);
-        onSave(it.rect, changedSiblings);
-      } else {
-        restoreSnapshot(snap, cols);
-      }
-    };
-
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
-  });
-
-  // 2. Redimensionnement (coin bas-droit + bords droit/bas sur catégories & widgets)
-  const bindResize = (el, axisX, axisY) => {
-    el.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0) return;
-      e.preventDefault();
-      e.stopPropagation();
-      try { el.setPointerCapture(e.pointerId); } catch {}
-
-      const { colW, rowH, gap, cols } = getMetrics();
-      const stepX = colW + gap;
-      const stepY = rowH + gap;
-      const startX = e.clientX;
-      const startY = e.clientY;
-      const startScrollY = window.scrollY;
-      const tileRect0 = tile.getBoundingClientRect();
-      const tileLeftInPage = tileRect0.left + window.scrollX;
-      const tileTopInPage = tileRect0.top + startScrollY;
-      const grabOffsetX = (startX + window.scrollX) - (tileRect0.right + window.scrollX);
-      const grabOffsetY = (startY + startScrollY) - (tileRect0.bottom + startScrollY);
-      const cw = Math.max(1, Math.min(cols, it.rect.w));
-      const orig = { ...it.rect, x: Math.max(1, Math.min(cols + 1 - cw, it.rect.x)), w: cw };
-      const minW = Math.max(1, Math.min(cols, Number(minWidth || 1)));
-      const minH = getMinHeight ? Math.max(1, getMinHeight()) : 1;
-      const snap = snapshotSiblings();
-      let target = { ...orig };
-      let lastPushed = null;
-      let lastClientX = startX;
-      let lastClientY = startY;
-      const prevMinH = containerEl.style.minHeight;
-      let peakContainerH = 0;
-      const lockContainerPeakHeight = () => {
-        if (!axisY) return;
-        const h = Math.ceil(containerEl.getBoundingClientRect().height);
-        if (h > peakContainerH) {
-          peakContainerH = h;
-          containerEl.style.minHeight = `${peakContainerH}px`;
-        }
-      };
-      lockContainerPeakHeight();
-
-      tile.classList.add("canvas-resizing");
-      tile.classList.remove("cat-fit-content");
-      const badge = document.createElement("div");
-      badge.className = "canvas-resize-badge";
-      badge.textContent = `${formatGridSpan(target.w)}×${formatGridSpan(target.h)}`;
-      tile.appendChild(badge);
-
-      const snapResize = (rawFloat, currentVal, minVal, maxVal, deadzone = 0.22) => {
-        const clamped = Math.max(minVal, Math.min(maxVal, rawFloat));
-        const cand = Math.round(clamped);
-        if (cand === currentVal) return currentVal;
-        if (cand > currentVal && clamped < currentVal + 0.5 + deadzone) return currentVal;
-        if (cand < currentVal && clamped > currentVal - 0.5 - deadzone) return currentVal;
-        return cand;
-      };
-
-      const updateResize = () => {
-        let nw = orig.w;
-        let nx = orig.x;
-        let nh = orig.h;
-        if (axisX) {
-          const desiredPxW = (lastClientX + window.scrollX - grabOffsetX) - tileLeftInPage;
-          const rawW = (desiredPxW + gap) / stepX;
-          nw = snapResize(rawW, target.w, minW, cols, 0.2);
-          nx = Math.max(1, Math.min(orig.x, cols + 1 - nw));
-        }
-        if (axisY) {
-          const desiredPxH = (lastClientY + window.scrollY - grabOffsetY) - tileTopInPage;
-          const rawH = (desiredPxH + gap) / stepY;
-          nh = snapResize(rawH, target.h, minH, CANVAS_MAX_ROWS, 0.22);
-        }
-        if (nx !== target.x || nw !== target.w || nh !== target.h) {
-          target = { x: nx, y: orig.y, w: nw, h: nh };
-          applyCanvasTileRect(tile, target, cols);
-          badge.textContent = `${formatGridSpan(target.w)}×${formatGridSpan(target.h)}`;
-          lastPushed = applyPushedPreview(target, snap, cols);
-          if (onLiveResize) onLiveResize(target);
-          lockContainerPeakHeight();
-        }
-      };
-
-      const maxResizeScrollY = () => {
-        const tileBottomInPage = tileTopInPage + target.h * stepY - gap;
-        return Math.max(startScrollY, Math.ceil(tileBottomInPage - window.innerHeight + stepY * 1.5 + 48));
-      };
-      const scroller = axisY
-        ? createEdgeAutoScroller(() => updateResize(), maxResizeScrollY, {
-            margin: 40,
-            maxDownSpeed: 5,
-            allowUp: false,
-            pauseOnUpMove: true,
-          })
-        : { update() {}, stop() {} };
-      const onMove = (ev) => {
-        lastClientX = ev.clientX;
-        lastClientY = ev.clientY;
-        scroller.update(ev.clientY);
-        updateResize();
-      };
-
-      const onUp = (ev) => {
-        try { if (ev?.pointerId !== undefined) el.releasePointerCapture(ev.pointerId); } catch {}
-        scroller.stop();
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-        window.removeEventListener("pointercancel", onUp);
-        if (axisY) {
-          containerEl.style.minHeight = prevMinH;
-        }
-        tile.classList.remove("canvas-resizing", "canvas-resize-blocked");
-        badge.remove();
-        if (target.x !== orig.x || target.w !== orig.w || target.h !== orig.h) {
-          const pushed = lastPushed || applyPushedPreview(target, snap, cols);
-          const changedSiblings = commitPushed(pushed, snap, cols);
-          it.rect = { ...it.rect, ...target };
-          applyCanvasTileRect(tile, it.rect, cols);
-          if (onLiveResize) onLiveResize(it.rect);
-          onSave(it.rect, changedSiblings);
-        } else {
-          restoreSnapshot(snap, cols);
-          if (onLiveResize) onLiveResize(orig);
-        }
-      };
-
-      window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", onUp);
-      window.addEventListener("pointercancel", onUp);
-    });
-    tile.appendChild(el);
-  };
-
-  bindResize(buildCornerResizeHandle(), true, true);
-  if (edgeHandles) {
-    const rightEdge = document.createElement("div");
-    rightEdge.className = "canvas-resize-e";
-    rightEdge.title = "Glisser pour ajuster la largeur";
-    bindResize(rightEdge, true, false);
-
-    const bottomEdge = document.createElement("div");
-    bottomEdge.className = "canvas-resize-s";
-    bottomEdge.title = "Glisser pour ajuster la hauteur";
-    bindResize(bottomEdge, false, true);
-  }
+function defaultGridStackSizeForApp(disp) {
+  const shape = normalizeTileShape(disp?.card_layout);
+  if (disp?.display_mode === "icon_only") return { w: 1, h: 1 };
+  if (shape === "horizontal") return { w: 2, h: 1 };
+  return { w: 1, h: 1 };
 }
 
-const BENTO_SPANS = [3, 4, 6, 8, 12];
-const BENTO_FREE_APP_SPANS = [1, 2, 3, 4];
-const BENTO_SIZE_OPTIONS = [
-  [3, "1/4"],
-  [4, "1/3"],
-  [6, "1/2"],
-  [8, "2/3"],
-  [12, "Large"],
-];
-
-function snapBentoSpan(raw, allowed = BENTO_SPANS) {
-  const n = Number(raw || 0);
-  if (!Number.isFinite(n) || n <= 0) return 6;
-  let best = allowed[0];
-  let bestDiff = Math.abs(n - best);
-  for (const s of allowed) {
-    const d = Math.abs(n - s);
-    if (d < bestDiff) {
-      best = s;
-      bestDiff = d;
-    }
-  }
-  return best;
-}
-
-function normalizeBentoWidgetSpan(w) {
-  const s = Number(w.col_span || 0);
-  if (s > 0) return snapBentoSpan(s);
-  if (["clock", "weather", "dns", "proxmox", "pbs", "uptime"].includes(w.type)) return 4;
-  if (w.type === "docker") return 12;
-  return 6;
-}
-
-function renderUnifiedBentoBoard(grid, bmWidgets, otherWidgets, bmPayloads) {
+async function renderCanvasGrid(grid, visibleWidgets) {
   grid.classList.remove("editing-grid");
   state.widgetFitters = new Map();
 
+  const bmWidgets = visibleWidgets.filter((w) => w.type === "bookmarks");
+  const otherWidgets = visibleWidgets.filter((w) => w.type !== "bookmarks");
+
+  const bmPayloads = await Promise.all(
+    bmWidgets.map((w) =>
+      api.widgetData(w.id, false).then((p) => ({ w, p })).catch(() => ({ w, p: { data: { categories: [], free_items: [] } } }))
+    )
+  );
+
   const layout = getCanvasLayout();
   const tabKey = isTabsEnabled() ? (state.activeTabId || "tab-default") : "__all__";
-  const bentoOrderMap = (layout.__bento_order && typeof layout.__bento_order === "object") ? { ...layout.__bento_order } : {};
-  const bentoSpanMap = (layout.__bento_span && typeof layout.__bento_span === "object") ? { ...layout.__bento_span } : {};
-
-  const persistBentoMeta = async (nextOrderKeys = null, nextSpanPatch = null) => {
-    const nextLayout = { ...layout };
-    if (nextOrderKeys) {
-      bentoOrderMap[tabKey] = nextOrderKeys;
-      nextLayout.__bento_order = bentoOrderMap;
-    }
-    if (nextSpanPatch) {
-      Object.assign(bentoSpanMap, nextSpanPatch);
-      nextLayout.__bento_span = bentoSpanMap;
-    }
-    Object.assign(layout, nextLayout);
-    await saveCanvasLayout(layout);
-  };
+  const gsTabsMap = (layout.__gs && typeof layout.__gs === "object") ? { ...layout.__gs } : {};
+  const savedTabGS = (gsTabsMap[tabKey] && typeof gsTabsMap[tabKey] === "object") ? { ...gsTabsMap[tabKey] } : {};
 
   const ensureBookmarksWidget = async () => {
     let targetBM = bmWidgets[0];
@@ -2247,111 +1755,48 @@ function renderUnifiedBentoBoard(grid, bmWidgets, otherWidgets, bmPayloads) {
     return targetBM;
   };
 
-  // Collecter toutes les catégories, icônes libres et widgets de l'onglet
+  // Collecter catégories, icônes libres et widgets de l'onglet
   const allTabCategories = [];
   bmPayloads.forEach(({ p }) => {
     (p?.data?.categories || []).forEach((c) => allTabCategories.push(c));
   });
 
-  const blocks = [];
   const freeAppEntries = [];
-
-  otherWidgets.forEach((w, idx) => {
-    const key = `w:${w.id}`;
-    const legacy = layout[key];
-    const savedSpan = bentoSpanMap[key];
-    const span = savedSpan
-      ? snapBentoSpan(savedSpan)
-      : (legacy?.w ? snapBentoSpan(legacy.w / 2) : normalizeBentoWidgetSpan(w));
-    blocks.push({
-      key,
-      kind: "widget",
-      widget: w,
-      span,
-      sortY: Number.isFinite(Number(legacy?.y)) ? Number(legacy.y) : 1000 + (w.position ?? idx),
-      sortX: Number.isFinite(Number(legacy?.x)) ? Number(legacy.x) : idx,
-    });
-  });
+  const categoryEntries = [];
 
   bmPayloads.forEach(({ w, p }) => {
     const categories = p?.data?.categories || [];
     const freeItems = (p?.data?.free_items || []).filter((item) => !String(item.url || "").startsWith("spacer://"));
     freeItems.forEach((bm) => {
-      freeAppEntries.push({ item: bm, widget: w, categories: allTabCategories, fromCat: null });
+      freeAppEntries.push({ item: bm, widget: w, categories: allTabCategories });
     });
-    categories.forEach((cat, idx) => {
+    categories.forEach((cat) => {
       const allCatApps = (cat.items || []).filter((item) => !String(item.url || "").startsWith("spacer://"));
       const insideApps = [];
       allCatApps.forEach((bm) => {
         if (layout[`b:${bm.id}`]?.free) {
-          freeAppEntries.push({ item: bm, widget: w, categories: allTabCategories, fromCat: cat });
+          freeAppEntries.push({ item: bm, widget: w, categories: allTabCategories });
         } else {
           insideApps.push(bm);
         }
       });
-      const key = `c:${cat.id}`;
-      const legacy = layout[key];
-      const savedSpan = bentoSpanMap[key];
-      const defaultSpan = insideApps.length > 0 && insideApps.length <= 4 ? 6 : 12;
-      const span = savedSpan
-        ? snapBentoSpan(savedSpan)
-        : (legacy?.w ? snapBentoSpan(legacy.w / 2) : defaultSpan);
-      blocks.push({
-        key,
-        kind: "category",
-        widget: w,
-        categories: allTabCategories,
-        category: cat,
-        appItems: insideApps,
-        span,
-        sortY: Number.isFinite(Number(legacy?.y)) ? Number(legacy.y) : 2000 + idx,
-        sortX: Number.isFinite(Number(legacy?.x)) ? Number(legacy.x) : idx,
-      });
+      categoryEntries.push({ category: cat, widget: w, categories: allTabCategories, appItems: insideApps });
     });
   });
 
-  freeAppEntries.forEach((en, idx) => {
-    const key = `b:${en.item.id}`;
-    const disp = getEffectiveCategoryDisplay(null, en.widget, layout);
-    const shape = normalizeTileShape(disp.card_layout);
-    const defaultSpan = disp.display_mode === "icon_only"
-      ? 1
-      : (shape === "horizontal" ? 2 : 1);
-    const savedSpan = bentoSpanMap[key];
-    const legacy = layout[key];
-    blocks.push({
-      key,
-      kind: "free_app",
-      item: en.item,
-      widget: en.widget,
-      categories: en.categories,
-      span: savedSpan ? snapBentoSpan(savedSpan, BENTO_FREE_APP_SPANS) : defaultSpan,
-      sortY: Number.isFinite(Number(legacy?.y)) ? Number(legacy.y) : 0,
-      sortX: Number.isFinite(Number(legacy?.x)) ? Number(legacy.x) : idx,
-    });
-  });
-
-  // Barre d'outils unifiée en mode Édition (sur tous les onglets)
+  // Barre d'outils en mode Édition
   if (state.editMode) {
     const bar = document.createElement("div");
     bar.className = "canvas-toolbar wb-toolbar";
     bar.innerHTML = `
-      <button type="button" class="btn btn-primary btn-sm" id="wb-add-app">${iconSVG("plus", 14)} App</button>
-      <button type="button" class="btn btn-ghost btn-sm" id="wb-add-widget">${iconSVG("plus", 14)} Widget</button>
-      <button type="button" class="btn btn-ghost btn-sm" id="wb-add-section">${iconSVG("plus", 14)} Catégorie</button>
-      ${bmWidgets[0] ? `<button type="button" class="btn btn-ghost btn-sm" id="wb-global-display">${iconSVG("sliders", 14)} Affichage icônes</button>` : ""}
-      <button type="button" class="btn btn-ghost btn-sm" id="wb-check-health">${iconSVG("activity", 14)} Vérifier statuts</button>
-      <button type="button" class="btn btn-ghost btn-sm" id="wb-switch-canvas" title="Passer cet onglet en placement libre X/Y">${iconSVG("layout-grid", 14)} Mode Libre (X/Y)</button>
-      <span class="muted" style="font-size:0.78rem;margin-left:auto;">Choisissez la largeur (1/4 · 1/3 · 1/2 · 2/3 · Large) · Glissez cartes ou icônes pour réorganiser</span>
+      <button type="button" class="btn btn-primary btn-sm" id="gs-add-app">${iconSVG("plus", 14)} App</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="gs-add-widget">${iconSVG("plus", 14)} Widget</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="gs-add-section">${iconSVG("plus", 14)} Catégorie</button>
+      ${bmWidgets[0] ? `<button type="button" class="btn btn-ghost btn-sm" id="gs-global-display">${iconSVG("sliders", 14)} Affichage icônes</button>` : ""}
+      <button type="button" class="btn btn-ghost btn-sm" id="gs-check-health">${iconSVG("activity", 14)} Vérifier statuts</button>
+      <span class="muted" style="font-size:0.78rem;margin-left:auto;">Placement libre X/Y · Glissez une icône hors ou dans une catégorie · Redimensionnez par les bords</span>
     `;
-    bar.querySelector("#wb-switch-canvas")?.addEventListener("click", async () => {
-      const nextModes = (layout.__tab_layout_mode && typeof layout.__tab_layout_mode === "object") ? { ...layout.__tab_layout_mode } : {};
-      nextModes[tabKey] = "canvas";
-      layout.__tab_layout_mode = nextModes;
-      await saveCanvasLayout(layout);
-      renderGrid();
-    });
-    bar.querySelector("#wb-add-app")?.addEventListener("click", async () => {
+    bar.querySelector("#gs-add-app")?.addEventListener("click", async () => {
       try {
         const targetBM = await ensureBookmarksWidget();
         if (targetBM) openBookmarkModal(targetBM.id, allTabCategories, { category_id: "" });
@@ -2359,252 +1804,124 @@ function renderUnifiedBentoBoard(grid, bmWidgets, otherWidgets, bmPayloads) {
         toast(err.message || "Impossible d'ajouter une application");
       }
     });
-    bar.querySelector("#wb-add-widget")?.addEventListener("click", openAddWidgetModal);
-    bar.querySelector("#wb-add-section")?.addEventListener("click", async () => {
+    bar.querySelector("#gs-add-widget")?.addEventListener("click", openAddWidgetModal);
+    bar.querySelector("#gs-add-section")?.addEventListener("click", async () => {
       const targetBM = await ensureBookmarksWidget();
       if (targetBM) openCategoryModal(targetBM.id);
     });
-    bar.querySelector("#wb-global-display")?.addEventListener("click", () => {
+    bar.querySelector("#gs-global-display")?.addEventListener("click", () => {
       openCategoryDisplayModal(null, bmWidgets[0], layout);
     });
-    bar.querySelector("#wb-check-health")?.addEventListener("click", async () => {
+    bar.querySelector("#gs-check-health")?.addEventListener("click", async () => {
       await api.refreshServicesHealth().catch(() => {});
       toast("Vérification des statuts lancée");
     });
     grid.appendChild(bar);
   }
 
-  if (blocks.length === 0) {
+  const totalBlocks = otherWidgets.length + categoryEntries.length + freeAppEntries.length;
+  if (totalBlocks === 0) {
     const empty = document.createElement("div");
     empty.className = "glass-card widget-card";
     empty.style.cssText = "grid-column:1 / -1;text-align:center;padding:42px;";
     empty.innerHTML = `
-      <p class="muted" style="margin-bottom:16px;">${isTabsEnabled() ? "Cet onglet est vide. Ajoutez une catégorie ou un widget." : "Votre dashboard est vide. Ajoutez votre première catégorie ou widget."}</p>
+      <p class="muted" style="margin-bottom:16px;">${isTabsEnabled() ? "Cet onglet est vide. Ajoutez une catégorie, une application ou un widget." : "Votre dashboard est vide. Ajoutez votre première catégorie, application ou widget."}</p>
       <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
-        <button id="wb-empty-add-cat" class="btn btn-primary">Ajouter une catégorie</button>
-        <button id="wb-empty-add-widget" class="btn btn-ghost">Ajouter un widget</button>
+        <button id="gs-empty-add-cat" class="btn btn-primary">Ajouter une catégorie</button>
+        <button id="gs-empty-add-app" class="btn btn-ghost">Ajouter une app libre</button>
+        <button id="gs-empty-add-widget" class="btn btn-ghost">Ajouter un widget</button>
       </div>
     `;
     grid.appendChild(empty);
-    empty.querySelector("#wb-empty-add-widget")?.addEventListener("click", openAddWidgetModal);
-    empty.querySelector("#wb-empty-add-cat")?.addEventListener("click", async () => {
+    empty.querySelector("#gs-empty-add-widget")?.addEventListener("click", openAddWidgetModal);
+    empty.querySelector("#gs-empty-add-cat")?.addEventListener("click", async () => {
       const targetBM = await ensureBookmarksWidget();
       if (targetBM) openCategoryModal(targetBM.id);
+    });
+    empty.querySelector("#gs-empty-add-app")?.addEventListener("click", async () => {
+      const targetBM = await ensureBookmarksWidget();
+      if (targetBM) openBookmarkModal(targetBM.id, allTabCategories, { category_id: "" });
     });
     return;
   }
 
-  // Trier les blocs : ordre Bento enregistré en priorité, sinon position visuelle précédente (y puis x)
-  const savedOrder = Array.isArray(bentoOrderMap[tabKey]) ? bentoOrderMap[tabKey] : [];
-  const orderIdx = new Map(savedOrder.map((k, i) => [k, i]));
-  const ordered = [...blocks].sort((a, b) => {
-    const ia = orderIdx.has(a.key) ? orderIdx.get(a.key) : Infinity;
-    const ib = orderIdx.has(b.key) ? orderIdx.get(b.key) : Infinity;
-    if (ia !== ib) return ia - ib;
-    return a.sortY - b.sortY || a.sortX - b.sortX;
-  });
-
-  const board = document.createElement("div");
-  board.className = `wb-grid${state.editMode ? " wb-editing" : ""}`;
-  grid.appendChild(board);
-
-  const allDots = new Map();
-  let draggedBlockKey = null;
-  let draggedApp = null; // { item, sourceCatId, isFree, widget }
-
-  const clearDragHighlights = () => {
-    board.classList.remove("wb-dragging-cat-app", "wb-board-drop-target");
-    board.querySelectorAll(".wb-card.drag-over, .wb-cat-drop-target, .wb-app-tile.bento-drag-over, .wb-drop-before, .wb-drop-after").forEach((el) => {
-      el.classList.remove("drag-over", "wb-cat-drop-target", "bento-drag-over", "wb-drop-before", "wb-drop-after");
-    });
-  };
-
-  const computeBoardInsertIndex = (clientX, clientY, excludeKey = null) => {
-    const children = Array.from(board.children).filter((el) => el.dataset.blockKey && el.dataset.blockKey !== excludeKey);
-    for (let i = 0; i < children.length; i++) {
-      const r = children[i].getBoundingClientRect();
-      if (clientY < r.top) return i;
-      if (clientY <= r.bottom && clientX < r.left + r.width / 2) return i;
-    }
-    return children.length;
-  };
-
-  const insertKeyInOrder = (newKey, targetIndex) => {
-    const keys = ordered.map((b) => b.key).filter((k) => k !== newKey);
-    const idx = Math.max(0, Math.min(keys.length, targetIndex));
-    keys.splice(idx, 0, newKey);
-    return keys;
-  };
-
-  const detachAppToFree = async (moved, targetIndex = null) => {
-    try {
-      const bKey = `b:${moved.item.id}`;
-      layout[bKey] = { ...(layout[bKey] || {}), free: true };
-      let insertAt = targetIndex;
-      if (insertAt === null || insertAt === undefined) {
-        const srcIdx = moved.sourceCatId ? ordered.findIndex((b) => b.key === `c:${moved.sourceCatId}`) : -1;
-        insertAt = srcIdx >= 0 ? srcIdx + 1 : ordered.length;
-      }
-      bentoOrderMap[tabKey] = insertKeyInOrder(bKey, insertAt);
-      layout.__bento_order = bentoOrderMap;
-      await saveCanvasLayout(layout);
-      await api.updateBookmark(moved.item.id, {
-        widget_id: moved.widget.id,
-        category_id: "",
-        name: moved.item.name,
-        url: moved.item.url,
-        icon_override: moved.item.icon_override || "",
-        ping_enabled: !!moved.item.ping_enabled,
-      });
-      toast(`"${moved.item.name}" libéré sur le dashboard`);
-      renderGrid();
-    } catch (err) {
-      toast(err.message || "Impossible de sortir l'application");
-    }
-  };
-
-  const persistBlockOrder = async (nextOrdered) => {
-    const keys = nextOrdered.map((b) => b.key);
-    try {
-      await persistBentoMeta(keys, null);
-      const widgetIds = nextOrdered.filter((b) => b.kind === "widget").map((b) => b.widget.id);
-      if (widgetIds.length > 1) {
-        nextOrdered.filter((b) => b.kind === "widget").forEach((b, i) => { b.widget.position = i; });
-        api.reorderWidgets(widgetIds).catch(() => {});
-      }
-      renderGrid();
-    } catch (err) {
-      toast(err.message || "Impossible d'enregistrer l'ordre");
-    }
-  };
-
-  if (state.editMode) {
-    // Permet de lâcher une icône (depuis une catégorie) ou une tuile libre directement dans l'espace libre du plateau
-    board.addEventListener("dragover", (e) => {
-      if (!draggedApp && !draggedBlockKey) return;
-      if (e.target.closest(".wb-card, .wb-free-tile")) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = "move";
-      board.classList.add("wb-board-drop-target");
-    });
-    board.addEventListener("dragleave", (e) => {
-      if (!board.contains(e.relatedTarget) || e.relatedTarget?.closest?.(".wb-card, .wb-free-tile")) {
-        board.classList.remove("wb-board-drop-target");
-      }
-    });
-    board.addEventListener("drop", async (e) => {
-      if (!draggedApp && !draggedBlockKey) return;
-      if (e.target.closest(".wb-card, .wb-free-tile")) return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (draggedApp && !draggedApp.isFree) {
-        const targetIdx = computeBoardInsertIndex(e.clientX, e.clientY);
-        const moved = draggedApp;
-        draggedApp = null;
-        draggedBlockKey = null;
-        clearDragHighlights();
-        await detachAppToFree(moved, targetIdx);
-        return;
-      }
-      if (draggedBlockKey) {
-        const fromKey = draggedBlockKey;
-        const targetIdx = computeBoardInsertIndex(e.clientX, e.clientY, fromKey);
-        draggedBlockKey = null;
-        draggedApp = null;
-        clearDragHighlights();
-        const fromIdx = ordered.findIndex((x) => x.key === fromKey);
-        if (fromIdx < 0) return;
-        const next = [...ordered];
-        const [moved] = next.splice(fromIdx, 1);
-        next.splice(Math.max(0, Math.min(next.length, targetIdx)), 0, moved);
-        void persistBlockOrder(next);
-      }
-    });
+  const GS = window.GridStack;
+  if (!GS) {
+    grid.innerHTML = `<div class="glass-card widget-card" style="padding:24px;">Erreur de chargement de GridStack. Rechargez la page.</div>`;
+    return;
   }
 
-  const attachBlockDragAndMove = (card, block, idx) => {
-    card.dataset.blockKey = block.key;
-    if (!state.editMode) return;
-    const acceptAppDropAsReorder = block.kind !== "category";
-    card.querySelectorAll("[data-wb-move]").forEach((btn) => {
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const delta = Number(btn.dataset.wbMove);
-        const swapIdx = idx + delta;
-        if (swapIdx < 0 || swapIdx >= ordered.length) return;
-        const next = [...ordered];
-        [next[idx], next[swapIdx]] = [next[swapIdx], next[idx]];
-        void persistBlockOrder(next);
-      });
-    });
+  const mainEl = document.createElement("div");
+  mainEl.className = `grid-stack gs-main-grid${state.editMode ? " gs-editing" : ""}`;
+  grid.appendChild(mainEl);
 
-    card.draggable = true;
-    card.addEventListener("dragstart", (e) => {
-      if (draggedApp || e.target.closest(".wb-app-tile, button, a, input, select, textarea")) {
-        if (!draggedApp) e.preventDefault();
-        return;
-      }
-      draggedBlockKey = block.key;
-      card.classList.add("dragging");
-      e.dataTransfer.effectAllowed = "move";
-      e.dataTransfer?.setData("text/plain", block.key);
-    });
-    card.addEventListener("dragend", () => {
-      draggedBlockKey = null;
-      card.classList.remove("dragging");
-      clearDragHighlights();
-    });
-    card.addEventListener("dragover", (e) => {
-      if (draggedApp && !draggedApp.isFree && acceptAppDropAsReorder) {
-        e.preventDefault();
-        const r = card.getBoundingClientRect();
-        const after = e.clientX >= r.left + r.width / 2;
-        card.classList.toggle("wb-drop-after", after);
-        card.classList.toggle("wb-drop-before", !after);
-        return;
-      }
-      if (!draggedBlockKey || draggedBlockKey === block.key) return;
-      if (draggedApp && !acceptAppDropAsReorder) return;
-      e.preventDefault();
-      card.classList.add("drag-over");
-    });
-    card.addEventListener("dragleave", (e) => {
-      if (!card.contains(e.relatedTarget)) {
-        card.classList.remove("drag-over", "wb-drop-before", "wb-drop-after");
-      }
-    });
-    card.addEventListener("drop", async (e) => {
-      if (draggedApp && !draggedApp.isFree && acceptAppDropAsReorder) {
-        e.preventDefault();
-        e.stopPropagation();
-        const r = card.getBoundingClientRect();
-        const after = e.clientX >= r.left + r.width / 2;
-        const targetIdx = ordered.findIndex((x) => x.key === block.key) + (after ? 1 : 0);
-        const moved = draggedApp;
-        draggedApp = null;
-        draggedBlockKey = null;
-        clearDragHighlights();
-        await detachAppToFree(moved, targetIdx);
-        return;
-      }
-      if (!draggedBlockKey || draggedBlockKey === block.key) return;
-      if (draggedApp && !acceptAppDropAsReorder) return;
-      e.preventDefault();
-      e.stopPropagation();
-      clearDragHighlights();
-      const fromIdx = ordered.findIndex((x) => x.key === draggedBlockKey);
-      const toIdx = ordered.findIndex((x) => x.key === block.key);
-      draggedBlockKey = null;
-      draggedApp = null;
-      if (fromIdx < 0 || toIdx < 0) return;
-      const next = [...ordered];
-      const [moved] = next.splice(fromIdx, 1);
-      next.splice(toIdx, 0, moved);
-      void persistBlockOrder(next);
+  const allDots = new Map();
+  const bmMetaMap = new Map(); // bmId -> { item, widget }
+  const subGrids = new Map(); // catId -> { subGrid, cat, widget, countEl }
+  let isInitializing = true;
+  let saveTimer = 0;
+
+  const syncCatCounts = () => {
+    subGrids.forEach(({ subGrid, countEl }) => {
+      if (!countEl) return;
+      const n = subGrid.engine.nodes.length;
+      countEl.textContent = String(n);
+      countEl.title = `${n} application(s)`;
     });
   };
 
-  const buildAppTile = (item, disp, categories, widget, sourceCatId, isFree, gridEl) => {
+  const mainGrid = GS.init({
+    column: 12,
+    float: true,
+    cellHeight: 88,
+    margin: 7,
+    animate: true,
+    staticGrid: !state.editMode,
+    disableDrag: !state.editMode,
+    disableResize: !state.editMode,
+    minRow: state.editMode ? 9 : 1,
+    resizable: { handles: "e, se, s, sw, w" },
+    draggable: {
+      cancel: ".gs-subgrid .grid-stack-item, button, a, input, select, textarea, .canvas-tile-actions, .widget-controls",
+    },
+    acceptWidgets: (el) => el && el.classList && el.classList.contains("gs-app-item"),
+    columnOpts: {
+      breakpointForWindow: true,
+      breakpoints: [{ w: 720, c: 1 }],
+    },
+  }, mainEl);
+
+  const snapshotAndSaveLayout = () => {
+    const nextTabGS = { ...savedTabGS };
+    const seen = new Set();
+    mainGrid.engine.nodes.forEach((n) => {
+      const id = n.id || n.el?.dataset?.gsId;
+      if (!id) return;
+      seen.add(id);
+      nextTabGS[id] = { x: n.x, y: n.y, w: n.w, h: n.h };
+    });
+    subGrids.forEach(({ subGrid, cat }) => {
+      subGrid.engine.nodes.forEach((n) => {
+        const id = n.id || n.el?.dataset?.gsId;
+        if (!id) return;
+        seen.add(id);
+        nextTabGS[id] = { x: n.x, y: n.y, w: n.w, h: n.h, catId: cat.id };
+      });
+    });
+    Object.assign(savedTabGS, nextTabGS);
+    gsTabsMap[tabKey] = savedTabGS;
+    layout.__gs = gsTabsMap;
+    saveCanvasLayout(layout).catch(() => {});
+  };
+
+  const scheduleSaveLayout = () => {
+    if (isInitializing) return;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(snapshotAndSaveLayout, 180);
+  };
+
+  const buildAppGridItem = (item, disp, categories, widget) => {
+    bmMetaMap.set(item.id, { item, widget });
     const showName = disp.display_mode === "icon_name_url" || disp.display_mode === "icon_name";
     const showURL = disp.display_mode === "icon_name_url" || disp.display_mode === "icon_url";
     const isIconOnly = disp.display_mode === "icon_only";
@@ -2615,13 +1932,17 @@ function renderUnifiedBentoBoard(grid, bmWidgets, otherWidgets, bmPayloads) {
     try { host = new URL(item.url).host; } catch {}
     const iconURL = resolveAppIconURL(item.name, item.icon_override);
 
-    const appTile = document.createElement("div");
-    appTile.className = `wb-app-tile bm-card wb-app-${shape}${isIconOnly ? " wb-app-icon-only" : ""}${state.editMode ? " wb-app-editing" : ""}`;
-    applyAppTileOpacity(appTile, disp);
-    appTile.dataset.bmId = item.id;
-    appTile.dataset.bmName = (item.name || "").toLowerCase();
-    appTile.dataset.bmUrl = (item.url || "").toLowerCase();
-    appTile.dataset.bmHref = item.url || "";
+    const itemEl = document.createElement("div");
+    itemEl.className = "grid-stack-item gs-app-item bm-card";
+    itemEl.dataset.gsId = `b:${item.id}`;
+    itemEl.dataset.bmId = item.id;
+    itemEl.dataset.bmName = (item.name || "").toLowerCase();
+    itemEl.dataset.bmUrl = (item.url || "").toLowerCase();
+    itemEl.dataset.bmHref = item.url || "";
+
+    const content = document.createElement("div");
+    content.className = `grid-stack-item-content wb-app-tile gs-app-tile wb-app-${shape}${isIconOnly ? " wb-app-icon-only" : ""}${state.editMode ? " wb-app-editing" : ""}`;
+    applyAppTileOpacity(content, disp);
 
     const link = document.createElement(state.editMode ? "div" : "a");
     link.className = `wb-app-link layout-${layoutMode}`;
@@ -2635,14 +1956,14 @@ function renderUnifiedBentoBoard(grid, bmWidgets, otherWidgets, bmPayloads) {
       ? ""
       : `<div class="wb-app-info">${showName ? `<div class="wb-app-name">${escHTML(item.name)}</div>` : ""}${showURL ? `<div class="wb-app-host">${escHTML(host)}</div>` : ""}</div>`;
     link.innerHTML = `<div class="wb-app-icon"><img src="${escHTML(iconURL)}" alt="${escHTML(item.name)}" loading="lazy" draggable="false" /></div>${infoHTML}`;
-    appTile.appendChild(link);
+    content.appendChild(link);
 
     if (disp.show_ping && item.ping_enabled && !state.editMode) {
       const dot = document.createElement("span");
       dot.className = "ping-dot";
       dot.dataset.pingId = item.id;
       dot.title = "Vérification...";
-      appTile.appendChild(dot);
+      content.appendChild(dot);
       allDots.set(item.id, dot);
     }
 
@@ -2650,1145 +1971,216 @@ function renderUnifiedBentoBoard(grid, bmWidgets, otherWidgets, bmPayloads) {
       const actions = document.createElement("div");
       actions.className = "canvas-tile-actions";
       actions.innerHTML = `
-        ${!isFree && sourceCatId ? `<button type="button" class="widget-ctrl-btn" data-app-detach title="Sortir de la catégorie (rendre libre)">${iconSVG("external-link", 12)}</button>` : ""}
         <button type="button" class="widget-ctrl-btn" data-app-edit title="Modifier">${iconSVG("edit", 12)}</button>
         <button type="button" class="widget-ctrl-btn danger" data-app-del title="Supprimer">${iconSVG("trash", 12)}</button>
       `;
-      actions.querySelector("[data-app-detach]")?.addEventListener("click", (e) => {
-        e.stopPropagation();
-        void detachAppToFree({ item, sourceCatId, isFree, widget });
-      });
       actions.querySelector("[data-app-edit]").addEventListener("click", (e) => {
         e.stopPropagation();
-        openBookmarkModal(widget.id, categories, item);
+        const latest = bmMetaMap.get(item.id);
+        openBookmarkModal(latest?.widget?.id || widget.id, categories, latest?.item || item);
       });
       actions.querySelector("[data-app-del]").addEventListener("click", async (e) => {
         e.stopPropagation();
         await api.deleteBookmark(item.id);
         renderGrid();
       });
-      appTile.appendChild(actions);
-
-      appTile.draggable = true;
-      appTile.addEventListener("dragstart", (e) => {
-        if (e.target.closest("button")) { e.preventDefault(); return; }
-        e.stopPropagation();
-        draggedBlockKey = null;
-        draggedApp = { item, sourceCatId, isFree, widget };
-        appTile.classList.add("bento-dragging");
-        if (!isFree) board.classList.add("wb-dragging-cat-app");
-        e.dataTransfer.effectAllowed = "move";
-        e.dataTransfer?.setData("text/plain", `app:${item.id}`);
-      });
-      appTile.addEventListener("dragend", (e) => {
-        e.stopPropagation();
-        draggedApp = null;
-        appTile.classList.remove("bento-dragging");
-        clearDragHighlights();
-      });
-
-      if (!isFree && sourceCatId) {
-        appTile.addEventListener("dragover", (e) => {
-          if (!draggedApp || draggedApp.item.id === item.id) return;
-          e.preventDefault();
-          e.stopPropagation();
-          appTile.classList.add("bento-drag-over");
-        });
-        appTile.addEventListener("dragleave", () => appTile.classList.remove("bento-drag-over"));
-        appTile.addEventListener("drop", async (e) => {
-          if (!draggedApp || draggedApp.item.id === item.id) return;
-          e.preventDefault();
-          e.stopPropagation();
-          const moved = draggedApp;
-          draggedApp = null;
-          draggedBlockKey = null;
-          clearDragHighlights();
-          try {
-            if (moved.isFree || moved.sourceCatId !== sourceCatId) {
-              if (layout[`b:${moved.item.id}`]?.free) {
-                layout[`b:${moved.item.id}`] = { ...layout[`b:${moved.item.id}`], free: false };
-                await saveCanvasLayout(layout);
-              }
-              await api.updateBookmark(moved.item.id, {
-                widget_id: widget.id,
-                category_id: sourceCatId,
-                name: moved.item.name,
-                url: moved.item.url,
-                icon_override: moved.item.icon_override || "",
-                ping_enabled: !!moved.item.ping_enabled,
-              });
-            }
-            const ids = Array.from(gridEl.querySelectorAll("[data-bm-id]"))
-              .map((x) => x.dataset.bmId)
-              .filter((id) => id && id !== moved.item.id);
-            const targetIdx = ids.indexOf(item.id);
-            if (targetIdx >= 0) ids.splice(targetIdx, 0, moved.item.id);
-            else ids.push(moved.item.id);
-            await api.reorderBookmarks({ category_id: sourceCatId, order: ids });
-            renderGrid();
-          } catch (err) {
-            toast(err.message || "Impossible de déplacer l'application");
-          }
-        });
-      }
+      content.appendChild(actions);
     }
 
-    return appTile;
+    itemEl.appendChild(content);
+    return itemEl;
   };
 
-  ordered.forEach((block, idx) => {
-    // 1. Carte Widget
-    if (block.kind === "widget") {
-      const w = block.widget;
-      const meta = state.catalog.find((c) => c.type === w.type) || { icon: "layout-grid", name: w.type };
-      const span = block.span;
-      const card = document.createElement("section");
-      card.className = `glass-card wb-card widget-card wb-span-${span}${state.editMode ? " wb-card-editing" : ""}`;
-      if (w.config?.hide_header) card.classList.add("hide-tile-header");
-      if (w.config?.hide_on_mobile) card.classList.add("hide-on-mobile");
-      if (w.config?.mobile_order !== undefined && w.config?.mobile_order !== null && w.config?.mobile_order !== "") {
-        card.dataset.mobileOrder = String(w.config.mobile_order);
-        card.style.setProperty("--mobile-order", String(Number(w.config.mobile_order)));
-      }
-      card.dataset.widgetId = w.id;
-      card.dataset.widgetType = w.type;
-      card.dataset.widgetTitle = w.title;
-
-      if (w.config?.card_opacity !== undefined && w.config?.card_opacity !== null && w.config?.card_opacity !== "") {
-        const wop = Math.max(0, Math.min(100, Number(w.config.card_opacity)));
-        card.style.setProperty("--card-opacity", String(wop / 100));
-        card.classList.toggle("tile-frameless", wop === 0);
-        card.classList.toggle("tile-has-frame", wop > 0);
-      }
-      if (w.config?.card_radius !== undefined && w.config?.card_radius !== null && w.config?.card_radius !== "") {
-        card.style.borderRadius = `${Number(w.config.card_radius)}px`;
-      }
-      if (w.config?.card_blur !== undefined && w.config?.card_blur !== null && w.config?.card_blur !== "") {
-        const b = Number(w.config.card_blur);
-        card.style.backdropFilter = b > 0 ? `blur(${b}px)` : "none";
-        card.style.webkitBackdropFilter = b > 0 ? `blur(${b}px)` : "none";
-      }
-
-      const linkedInt = w.integration_id ? state.integrations.find((i) => i.id === w.integration_id) : null;
-      const brandSlug = linkedInt?.type || (["jellyfin", "immich", "komga", "audiobookshelf", "radarr", "sonarr", "seerr", "docker", "proxmox", "pbs"].includes(w.type) ? w.type : "");
-      const iconInner = brandSlug
-        ? `<img class="wb-brand-img" src="${resolveAppIconURL(brandSlug)}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex'" /><span style="display:none;align-items:center;justify-content:center;">${iconSVG(meta.icon, 15)}</span>`
-        : iconSVG(meta.icon, 15);
-
-      const titleHref = !state.editMode && linkedInt?.base_url ? linkedInt.base_url : "";
-      const titleGroupHTML = titleHref
-        ? `<a class="widget-title-group widget-title-link" href="${escHTML(titleHref)}" target="_blank" rel="noopener noreferrer" title="Ouvrir ${escHTML(w.title)}">
-            <div class="widget-title-icon wb-title-icon">${iconInner}</div>
-            <h2 class="widget-title">${escHTML(w.title)}</h2>
-          </a>`
-        : `<div class="widget-title-group">
-            <div class="widget-title-icon wb-title-icon">${iconInner}</div>
-            <h2 class="widget-title">${escHTML(w.title)}</h2>
-          </div>`;
-
-      card.innerHTML = `
-        <div class="widget-header wb-header">
-          ${titleGroupHTML}
-          <div class="widget-controls">
-            ${state.editMode ? `
-              <div class="widget-size-pills" role="group" aria-label="Largeur du widget">
-                ${BENTO_SIZE_OPTIONS.map(([sp, lbl]) => `<button type="button" class="widget-size-pill${span === sp ? " active" : ""}" data-wb-span="${sp}">${lbl}</button>`).join("")}
-              </div>
-              <button type="button" class="widget-ctrl-btn" data-wb-move="-1" title="Déplacer avant" ${idx === 0 ? "disabled" : ""}>${iconSVG("chevron-left", 14)}</button>
-              <button type="button" class="widget-ctrl-btn" data-wb-move="1" title="Déplacer après" ${idx === ordered.length - 1 ? "disabled" : ""}>${iconSVG("chevron-right", 14)}</button>
-            ` : ""}
-            <button type="button" class="widget-ctrl-btn" data-action="refresh" title="Rafraîchir">${iconSVG("refresh", 13)}</button>
-            <button type="button" class="widget-ctrl-btn" data-action="edit" title="Configurer">${iconSVG("edit", 13)}</button>
-            ${state.editMode ? `<button type="button" class="widget-ctrl-btn danger" data-action="delete" title="Supprimer">${iconSVG("trash", 13)}</button>` : ""}
-          </div>
-        </div>
-        <div class="widget-body wb-body" data-body-for="${w.id}"><span class="muted">Chargement...</span></div>
-      `;
-
-      card.querySelector('[data-action="refresh"]')?.addEventListener("click", () => refreshWidget(w.id, true));
-      card.querySelector('[data-action="edit"]')?.addEventListener("click", () => openEditWidgetModal(w));
-      card.querySelector('[data-action="delete"]')?.addEventListener("click", async () => {
-        if (!confirm(`Supprimer le widget "${w.title}" ?`)) return;
-        await api.deleteWidget(w.id);
-        toast("Widget supprimé");
-        await loadDashboard();
-      });
-
-      if (state.editMode) {
-        card.querySelectorAll("[data-wb-span]").forEach((btn) => {
-          btn.addEventListener("click", async (e) => {
-            e.stopPropagation();
-            const nextSpan = Number(btn.dataset.wbSpan);
-            if (nextSpan === span) return;
-            try {
-              await persistBentoMeta(null, { [block.key]: nextSpan });
-              const updated = await api.updateWidget(w.id, { ...w, col_span: nextSpan });
-              w.col_span = updated?.col_span ?? nextSpan;
-              renderGrid();
-            } catch (err) {
-              toast(err.message || "Impossible de modifier la largeur");
-            }
-          });
-        });
-        attachBlockDragAndMove(card, block, idx);
-      }
-
-      board.appendChild(card);
-
-      const bodyEl = card.querySelector(`[data-body-for="${w.id}"]`);
-      if (bodyEl) {
-        if (w.type === "clock") {
-          mountWidgetPayload(w, bodyEl, { status: "ok", data: { tz: w.config?.custom_tz || w.config?.tz || "Europe/Paris" } });
-        } else if (w.type === "notes") {
-          mountWidgetPayload(w, bodyEl, { status: "ok", data: { content: w.config?.content || "" } });
-        } else if (state.payloadObjects?.has(w.id)) {
-          mountWidgetPayload(w, bodyEl, state.payloadObjects.get(w.id));
-        }
-      }
-      refreshWidget(w.id, false);
-      return;
+  // 1. Ajouter les icônes libres sur la grille principale
+  freeAppEntries.forEach(({ item, widget, categories }) => {
+    const key = `b:${item.id}`;
+    const disp = getEffectiveCategoryDisplay(null, widget, layout);
+    const def = defaultGridStackSizeForApp(disp);
+    const saved = savedTabGS[key] && !savedTabGS[key].catId ? savedTabGS[key] : null;
+    const itemEl = buildAppGridItem(item, disp, categories, widget);
+    mainEl.appendChild(itemEl);
+    const opts = {
+      id: key,
+      w: saved?.w || def.w,
+      h: saved?.h || def.h,
+      minW: 1,
+      minH: 1,
+    };
+    if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+      opts.x = saved.x;
+      opts.y = saved.y;
+    } else {
+      opts.autoPosition = true;
     }
-
-    // 2. Carte Catégorie d'applications
-    if (block.kind === "category") {
-      const cat = block.category;
-      const disp = getEffectiveCategoryDisplay(cat.id, block.widget, layout);
-      const collapsedSet = getCollapsedCategories();
-      const canCollapseNow = !state.editMode && !disp.hide_title;
-      const isCollapsed = canCollapseNow && collapsedSet.has(cat.id);
-      const span = block.span;
-
-      const card = document.createElement("section");
-      card.className = `glass-card wb-card wb-cat-card bm-cat-section wb-span-${span}${state.editMode ? " wb-card-editing" : ""}${isCollapsed ? " cat-collapsed" : ""}${disp.hide_title ? " cat-hide-title" : ""}`;
-      applyCategoryPanelOpacity(card, disp);
-      if (disp.hide_on_mobile) card.classList.add("hide-on-mobile");
-      if (disp.mobile_order !== null && disp.mobile_order !== undefined) {
-        card.dataset.mobileOrder = String(disp.mobile_order);
-        card.style.setProperty("--mobile-order", String(disp.mobile_order));
-      }
-      card.dataset.catId = cat.id;
-      card.dataset.catName = (cat.name || "").toLowerCase();
-
-      const header = document.createElement("div");
-      header.className = "widget-header wb-header wb-cat-header";
-
-      const titleBtn = document.createElement("button");
-      titleBtn.type = "button";
-      titleBtn.className = "wb-cat-toggle";
-      titleBtn.setAttribute("aria-expanded", isCollapsed ? "false" : "true");
-      titleBtn.title = isCollapsed ? "Déplier la catégorie" : "Replier la catégorie";
-      titleBtn.innerHTML = `
-        <span class="canvas-cat-chevron" aria-hidden="true">▾</span>
-        <h2 class="widget-title wb-cat-title">${escHTML(cat.name || "Catégorie")}</h2>
-        <span class="wb-cat-count" title="${block.appItems.length} application(s)">${block.appItems.length}</span>
-      `;
-      titleBtn.addEventListener("click", (e) => {
-        if (!canCollapseNow) return;
-        e.stopPropagation();
-        const next = getCollapsedCategories();
-        const willCollapse = !next.has(cat.id);
-        if (willCollapse) next.add(cat.id);
-        else next.delete(cat.id);
-        saveCollapsedCategories(next);
-        card.classList.toggle("cat-collapsed", willCollapse);
-        titleBtn.setAttribute("aria-expanded", willCollapse ? "false" : "true");
-        titleBtn.title = willCollapse ? "Déplier la catégorie" : "Replier la catégorie";
-      });
-      header.appendChild(titleBtn);
-
-      const controls = document.createElement("div");
-      controls.className = "widget-controls";
-
-      const triggerCatHealth = (btn) => {
-        triggerCategoryHealthCheck(btn, cat.name, block.appItems, (services) => {
-          Object.entries(services || {}).forEach(([id, st]) => {
-            const dot = allDots.get(id);
-            if (!dot || !st) return;
-            const isUp = st.status === "up";
-            dot.classList.remove("online", "offline");
-            dot.classList.add(isUp ? "online" : "offline");
-            dot.title = isUp
-              ? `En ligne · HTTP ${st.http_code || 200} · ${st.latency_ms} ms`
-              : `Hors ligne · ${st.error || "Injoignable"}`;
-          });
-        });
-      };
-
-      if (state.editMode) {
-        controls.innerHTML = `
-          <div class="widget-size-pills" role="group" aria-label="Largeur de la catégorie">
-            ${BENTO_SIZE_OPTIONS.map(([sp, lbl]) => `<button type="button" class="widget-size-pill${span === sp ? " active" : ""}" data-wb-span="${sp}">${lbl}</button>`).join("")}
-          </div>
-          <button type="button" class="widget-ctrl-btn" data-wb-move="-1" title="Déplacer avant" ${idx === 0 ? "disabled" : ""}>${iconSVG("chevron-left", 14)}</button>
-          <button type="button" class="widget-ctrl-btn" data-wb-move="1" title="Déplacer après" ${idx === ordered.length - 1 ? "disabled" : ""}>${iconSVG("chevron-right", 14)}</button>
-          <button type="button" class="widget-ctrl-btn" data-cat-add-app title="Ajouter une app dans cette catégorie">${iconSVG("plus", 13)}</button>
-          <button type="button" class="widget-ctrl-btn" data-cat-display title="Affichage des icônes (nom, URL, disposition...)">${iconSVG("sliders", 13)}</button>
-          <button type="button" class="widget-ctrl-btn cat-health-btn" data-cat-health title="Vérifier les statuts">${iconSVG("activity", 13)}</button>
-          <button type="button" class="widget-ctrl-btn" data-cat-edit title="Renommer">${iconSVG("edit", 13)}</button>
-          <button type="button" class="widget-ctrl-btn danger" data-cat-del title="Supprimer">${iconSVG("trash", 13)}</button>
-        `;
-        controls.querySelectorAll("[data-wb-span]").forEach((btn) => {
-          btn.addEventListener("click", async (e) => {
-            e.stopPropagation();
-            const nextSpan = Number(btn.dataset.wbSpan);
-            if (nextSpan === span) return;
-            await persistBentoMeta(null, { [block.key]: nextSpan });
-            renderGrid();
-          });
-        });
-        controls.querySelector("[data-cat-add-app]")?.addEventListener("click", (e) => {
-          e.stopPropagation();
-          openBookmarkModal(block.widget.id, block.categories, { category_id: cat.id });
-        });
-        controls.querySelector("[data-cat-display]")?.addEventListener("click", (e) => {
-          e.stopPropagation();
-          openCategoryDisplayModal(cat, block.widget, layout);
-        });
-        controls.querySelector("[data-cat-health]")?.addEventListener("click", (e) => {
-          e.stopPropagation();
-          triggerCatHealth(e.currentTarget);
-        });
-        controls.querySelector("[data-cat-edit]")?.addEventListener("click", (e) => {
-          e.stopPropagation();
-          openCategoryModal(block.widget.id, cat);
-        });
-        controls.querySelector("[data-cat-del]")?.addEventListener("click", async (e) => {
-          e.stopPropagation();
-          const insideCount = block.appItems.length;
-          const msg = insideCount > 0
-            ? `Supprimer la catégorie "${cat.name}" ? Les ${insideCount} application(s) à l'intérieur resteront sur le dashboard en accès libre.`
-            : `Supprimer la catégorie vide "${cat.name}" ?`;
-          if (!confirm(msg)) return;
-          try {
-            block.appItems.forEach((bm) => {
-              layout[`b:${bm.id}`] = { ...(layout[`b:${bm.id}`] || {}), free: true };
-            });
-            delete layout[block.key];
-            delete layout[`cd:${cat.id}`];
-            await saveCanvasLayout(layout);
-            await api.deleteCategory(cat.id);
-            renderGrid();
-          } catch (err) {
-            toast(err.message || "Erreur lors de la suppression");
-          }
-        });
-      } else {
-        const healthBtn = document.createElement("button");
-        healthBtn.type = "button";
-        healthBtn.className = "widget-ctrl-btn cat-health-btn";
-        healthBtn.title = `Vérifier le statut des services de ${cat.name || "cette catégorie"}`;
-        healthBtn.innerHTML = iconSVG("activity", 13);
-        healthBtn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          triggerCatHealth(healthBtn);
-        });
-        controls.appendChild(healthBtn);
-      }
-
-      header.appendChild(controls);
-      card.appendChild(header);
-
-      const shape = normalizeTileShape(disp.card_layout);
-      const layoutCls = `wb-apps-${shape}${disp.display_mode === "icon_only" ? " wb-apps-icon-only" : ""}`;
-      const appGrid = document.createElement("div");
-      appGrid.className = `wb-app-grid ${layoutCls}`;
-      appGrid.dataset.catId = cat.id;
-
-      if (block.appItems.length === 0) {
-        const emptyCat = document.createElement("div");
-        emptyCat.className = "canvas-cat-empty";
-        emptyCat.textContent = state.editMode ? "Glissez une app ici ou cliquez sur +" : "Aucune application";
-        appGrid.appendChild(emptyCat);
-      } else {
-        block.appItems.forEach((item) => {
-          appGrid.appendChild(buildAppTile(item, disp, block.categories, block.widget, cat.id, false, appGrid));
-        });
-      }
-
-      card.appendChild(appGrid);
-
-      if (state.editMode) {
-        attachBlockDragAndMove(card, block, idx);
-        // Accepter le dépôt d'une application venue d'une autre catégorie ou des apps libres
-        card.addEventListener("dragover", (e) => {
-          if (!draggedApp) return;
-          e.preventDefault();
-          if (draggedApp.isFree || draggedApp.sourceCatId !== cat.id) {
-            card.classList.add("wb-cat-drop-target");
-          }
-        });
-        card.addEventListener("dragleave", (e) => {
-          if (!card.contains(e.relatedTarget)) card.classList.remove("wb-cat-drop-target");
-        });
-        card.addEventListener("drop", async (e) => {
-          if (!draggedApp) return;
-          e.preventDefault();
-          e.stopPropagation();
-          const moved = draggedApp;
-          draggedApp = null;
-          clearDragHighlights();
-          if (!moved.isFree && moved.sourceCatId === cat.id) return;
-          try {
-            if (layout[`b:${moved.item.id}`]?.free) {
-              layout[`b:${moved.item.id}`] = { ...layout[`b:${moved.item.id}`], free: false };
-              await saveCanvasLayout(layout);
-            }
-            await api.updateBookmark(moved.item.id, {
-              widget_id: block.widget.id,
-              category_id: cat.id,
-              name: moved.item.name,
-              url: moved.item.url,
-              icon_override: moved.item.icon_override || "",
-              ping_enabled: !!moved.item.ping_enabled,
-            });
-            toast(`"${moved.item.name}" placé dans ${cat.name}`);
-            renderGrid();
-          } catch (err) {
-            toast(err.message || "Impossible de déplacer l'application");
-          }
-        });
-      }
-
-      board.appendChild(card);
-      return;
-    }
-
-    // 3. Tuile d'application libre (autonome sur la grille Bento, sans boîte de catégorie)
-    if (block.kind === "free_app") {
-      const disp = getEffectiveCategoryDisplay(null, block.widget, layout);
-      const span = block.span;
-      const appTile = buildAppTile(block.item, disp, block.categories, block.widget, null, true, board);
-      appTile.classList.add("wb-free-tile", `wb-span-${span}`);
-      appTile.dataset.blockKey = block.key;
-
-      if (state.editMode) {
-        const actions = appTile.querySelector(".canvas-tile-actions");
-        if (actions) {
-          const spanBtn = document.createElement("button");
-          spanBtn.type = "button";
-          spanBtn.className = "widget-ctrl-btn wb-free-span-btn";
-          spanBtn.title = `Largeur : ${span}/12 col (cliquer pour changer)`;
-          spanBtn.textContent = `${span}c`;
-          spanBtn.addEventListener("click", async (e) => {
-            e.stopPropagation();
-            const curIdx = BENTO_FREE_APP_SPANS.indexOf(span);
-            const nextSpan = BENTO_FREE_APP_SPANS[(curIdx + 1) % BENTO_FREE_APP_SPANS.length];
-            await persistBentoMeta(null, { [block.key]: nextSpan });
-            renderGrid();
-          });
-          actions.prepend(spanBtn);
-        }
-
-        // Glisser-déposer comme tuile autonome sur le plateau (réorganisation ou dépôt dans une catégorie)
-        appTile.addEventListener("dragstart", () => {
-          draggedBlockKey = block.key;
-        });
-        appTile.addEventListener("dragend", () => {
-          draggedBlockKey = null;
-        });
-        appTile.addEventListener("dragover", (e) => {
-          if (draggedApp && draggedApp.item.id === block.item.id) return;
-          if (draggedBlockKey === block.key) return;
-          if (!draggedApp && !draggedBlockKey) return;
-          e.preventDefault();
-          e.stopPropagation();
-          const r = appTile.getBoundingClientRect();
-          const after = e.clientX >= r.left + r.width / 2;
-          appTile.classList.toggle("wb-drop-after", after);
-          appTile.classList.toggle("wb-drop-before", !after);
-        });
-        appTile.addEventListener("dragleave", (e) => {
-          if (!appTile.contains(e.relatedTarget)) {
-            appTile.classList.remove("wb-drop-before", "wb-drop-after", "bento-drag-over");
-          }
-        });
-        appTile.addEventListener("drop", async (e) => {
-          if (draggedApp && draggedApp.item.id === block.item.id) return;
-          if (draggedBlockKey === block.key) return;
-          if (!draggedApp && !draggedBlockKey) return;
-          e.preventDefault();
-          e.stopPropagation();
-          const r = appTile.getBoundingClientRect();
-          const after = e.clientX >= r.left + r.width / 2;
-          const baseIdx = ordered.findIndex((x) => x.key === block.key);
-          if (draggedApp && !draggedApp.isFree) {
-            const moved = draggedApp;
-            draggedApp = null;
-            draggedBlockKey = null;
-            clearDragHighlights();
-            await detachAppToFree(moved, baseIdx >= 0 ? baseIdx + (after ? 1 : 0) : ordered.length);
-            return;
-          }
-          if (draggedBlockKey) {
-            const fromIdx = ordered.findIndex((x) => x.key === draggedBlockKey);
-            draggedBlockKey = null;
-            draggedApp = null;
-            clearDragHighlights();
-            if (fromIdx < 0 || baseIdx < 0) return;
-            const next = [...ordered];
-            const [moved] = next.splice(fromIdx, 1);
-            let insertIdx = baseIdx + (after ? 1 : 0);
-            if (fromIdx < insertIdx) insertIdx -= 1;
-            next.splice(Math.max(0, Math.min(next.length, insertIdx)), 0, moved);
-            void persistBlockOrder(next);
-          }
-        });
-      }
-
-      board.appendChild(appTile);
-    }
+    mainGrid.makeWidget(itemEl, opts);
   });
 
-  // Polling léger des pastilles de statut (/api/services/health)
-  if (allDots.size > 0) {
-    const applyHealth = (services = {}) => {
-      Object.entries(services).forEach(([id, st]) => {
-        const dot = allDots.get(id);
-        if (!dot || !st) return;
-        const isUp = st.status === "up";
-        dot.classList.remove("online", "offline");
-        dot.classList.add(isUp ? "online" : "offline");
-        dot.title = isUp
-          ? `En ligne · HTTP ${st.http_code || 200} · ${st.latency_ms} ms`
-          : `Hors ligne · ${st.error || "Injoignable"}`;
-      });
-    };
-    const poll = () => {
-      if (document.hidden) return;
-      api.servicesHealth().then((r) => applyHealth(r?.services)).catch(() => {});
-    };
-    poll();
-    const t = setInterval(poll, 30000);
-    state.refreshTimers.set("__canvas_health__", t);
-  }
-}
-
-async function renderCanvasGrid(grid, visibleWidgets) {
-  grid.classList.remove("editing-grid");
-
-  const bmWidgets = visibleWidgets.filter((w) => w.type === "bookmarks");
-  const otherWidgets = visibleWidgets.filter((w) => w.type !== "bookmarks");
-
-  const bmPayloads = await Promise.all(
-    bmWidgets.map((w) =>
-      api.widgetData(w.id, false).then((p) => ({ w, p })).catch(() => ({ w, p: { data: { categories: [] } } }))
-    )
-  );
-
-  const layout = getCanvasLayout();
-  const tabKey = isTabsEnabled() ? (state.activeTabId || "tab-default") : "__all__";
-  const savedTabMode = layout.__tab_layout_mode?.[tabKey];
-  // Par défaut : Canvas libre (X/Y) sur les onglets avec apps/catégories, Bento fluide sur les onglets widgets seuls
-  const effectiveMode = savedTabMode === "bento" || savedTabMode === "canvas"
-    ? savedTabMode
-    : (bmWidgets.length > 0 ? "canvas" : "bento");
-
-  if (effectiveMode === "bento") {
-    renderUnifiedBentoBoard(grid, bmWidgets, otherWidgets, bmPayloads);
-    return;
-  }
-
-  // Barre d'outils en mode Édition
-  if (state.editMode) {
-    const bar = document.createElement("div");
-    bar.className = "canvas-toolbar";
-    bar.innerHTML = `
-      <button type="button" class="btn btn-primary btn-sm" id="canvas-add-app">${iconSVG("plus", 14)} App</button>
-      <button type="button" class="btn btn-ghost btn-sm" id="canvas-add-widget">${iconSVG("plus", 14)} Widget</button>
-      <button type="button" class="btn btn-ghost btn-sm" id="canvas-add-section">${iconSVG("plus", 14)} Catégorie</button>
-      ${bmWidgets[0] ? `<button type="button" class="btn btn-ghost btn-sm" id="canvas-global-display">${iconSVG("sliders", 14)} Affichage icônes</button>` : ""}
-      <button type="button" class="btn btn-ghost btn-sm" id="canvas-check-health">${iconSVG("activity", 14)} Vérifier statuts</button>
-      <button type="button" class="btn btn-ghost btn-sm" id="canvas-switch-bento" title="Passer cet onglet en grille Bento automatique">${iconSVG("layout-grid", 14)} Mode Bento</button>
-      <span class="muted" style="font-size:0.78rem;margin-left:auto;">Glissez librement (hors ou dans une catégorie) · Redimensionnez par le coin ou les bords</span>
-    `;
-    bar.querySelector("#canvas-switch-bento")?.addEventListener("click", async () => {
-      const nextModes = (layout.__tab_layout_mode && typeof layout.__tab_layout_mode === "object") ? { ...layout.__tab_layout_mode } : {};
-      nextModes[tabKey] = "bento";
-      layout.__tab_layout_mode = nextModes;
-      await saveCanvasLayout(layout);
-      renderGrid();
-    });
-    const ensureBookmarksWidget = async () => {
-      let targetBM = bmWidgets[0];
-      if (!targetBM) {
-        const created = await api.createWidget({
-          tab_id: isTabsEnabled() ? state.activeTabId : (state.tabs[0]?.id || "tab-default"),
-          type: "bookmarks",
-          title: "Applications",
-          col_span: 12,
-        });
-        state.widgets = await api.listWidgets();
-        targetBM = state.widgets.find((x) => x.id === created.id) || state.widgets.find((x) => x.type === "bookmarks");
-      }
-      return targetBM;
-    };
-    bar.querySelector("#canvas-add-app").addEventListener("click", async () => {
-      try {
-        const targetBM = await ensureBookmarksWidget();
-        if (!targetBM) return;
-        const allCategories = [];
-        bmPayloads.forEach(({ p }) => {
-          (p?.data?.categories || []).forEach((c) => allCategories.push(c));
-        });
-        openBookmarkModal(targetBM.id, allCategories, { category_id: "" });
-      } catch (err) {
-        toast(err.message || "Impossible d'ajouter une application");
-      }
-    });
-    bar.querySelector("#canvas-add-widget").addEventListener("click", openAddWidgetModal);
-    bar.querySelector("#canvas-add-section").addEventListener("click", async () => {
-      const targetBM = await ensureBookmarksWidget();
-      if (targetBM) openCategoryModal(targetBM.id);
-    });
-    bar.querySelector("#canvas-global-display")?.addEventListener("click", () => {
-      openCategoryDisplayModal(null, bmWidgets[0], layout);
-    });
-    bar.querySelector("#canvas-check-health").addEventListener("click", async () => {
-      await api.refreshServicesHealth().catch(() => {});
-      toast("Vérification des statuts lancée");
-    });
-    grid.appendChild(bar);
-  }
-
-  const canvas = document.createElement("div");
-  canvas.className = `canvas-grid${state.editMode ? " canvas-editing" : ""}`;
-  grid.appendChild(canvas);
-
-  // Vraies cases carrées dynamiques : la hauteur d'une sous-ligne = largeur réelle d'une sous-colonne (0.5 unité)
-  let liveSquareSize = 44;
-  let liveCanvasGap = 12;
-  const catRowSyncers = [];
-  state.widgetFitters = new Map();
-  let applyCollapsedVisualLayout = () => {};
-  const syncSquareGridRows = () => {
-    const w = canvas.getBoundingClientRect().width;
-    if (w <= 0) return;
-    const cs = getComputedStyle(canvas);
-    const gap = parseFloat(cs.columnGap || cs.gap || "12") || 12;
-    liveCanvasGap = gap;
-    const isMobile = window.innerWidth <= 720;
-    const cols = isMobile ? 4 : CANVAS_COLS;
-    const colW = Math.max(isMobile ? 56 : 28, Math.floor((w - gap * (cols - 1)) / cols));
-    liveSquareSize = colW;
-    canvas.style.setProperty("--mobile-cell", `${colW}px`);
-    canvas.style.gridAutoRows = isMobile ? "auto" : `${colW}px`;
-    catRowSyncers.forEach((fn) => fn());
-    applyCollapsedVisualLayout();
-  };
-  syncSquareGridRows();
-  if (typeof ResizeObserver !== "undefined") {
-    const ro = new ResizeObserver(syncSquareGridRows);
-    ro.observe(canvas);
-    state.cleanups.set("__canvas_ro__", () => ro.disconnect());
-  }
-
-  // Construire la liste des tuiles de niveau supérieur :
-  // widgets (w:<id>) + catégories avec onglet (c:<catId>) + icônes libres indépendantes (category_id NULL ou free: true)
-  const items = [];
+  // 2. Ajouter les widgets sur la grille principale
   otherWidgets.forEach((w) => {
-    items.push({ key: `w:${w.id}`, kind: "widget", widget: w, def: defaultCanvasSizeForWidget(w) });
-  });
-  const allTabCategories = [];
-  bmPayloads.forEach(({ p }) => {
-    (p?.data?.categories || []).forEach((c) => allTabCategories.push(c));
-  });
-  bmPayloads.forEach(({ w, p }) => {
-    const categories = p?.data?.categories || [];
-    const freeItems = (p?.data?.free_items || []).filter((item) => !String(item.url || "").startsWith("spacer://"));
-    freeItems.forEach((bm) => {
-      items.push({
-        key: `b:${bm.id}`,
-        kind: "free_app",
-        widget: w,
-        categories: allTabCategories,
-        category: null,
-        bookmark: bm,
-        def: { w: 2, h: 2 },
-      });
-    });
-    categories.forEach((cat) => {
-      const allCatApps = (cat.items || []).filter((item) => !String(item.url || "").startsWith("spacer://"));
-      const insideApps = [];
-      allCatApps.forEach((bm) => {
-        if (layout[`b:${bm.id}`]?.free) {
-          items.push({
-            key: `b:${bm.id}`,
-            kind: "free_app",
-            widget: w,
-            categories: allTabCategories,
-            category: cat,
-            bookmark: bm,
-            def: { w: 2, h: 2 },
-          });
-        } else {
-          insideApps.push(bm);
-        }
-      });
-      const defW = insideApps.length > 3 ? CANVAS_COLS : 12;
-      const perRow = Math.max(1, Math.floor(defW / 2));
-      const rowsNeeded = Math.max(1, Math.ceil(insideApps.length / perRow));
-      const defH = Math.max(3, Math.min(20, rowsNeeded * 2 + 1));
-      items.push({
-        key: `c:${cat.id}`,
-        kind: "category",
-        widget: w,
-        categories,
-        category: cat,
-        appItems: insideApps,
-        def: { w: defW, h: defH },
-      });
-    });
-  });
+    const key = `w:${w.id}`;
+    const meta = state.catalog.find((c) => c.type === w.type) || { icon: "layout-grid", name: w.type };
+    const def = defaultGridStackSizeForWidget(w);
+    const saved = savedTabGS[key];
 
-  if (items.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "glass-card widget-card";
-    empty.style.cssText = "grid-column:1 / -1;text-align:center;padding:42px;";
-    empty.innerHTML = `
-      <p class="muted" style="margin-bottom:14px;">${isTabsEnabled() ? "Cet onglet est vide. Ajoutez une catégorie ou un widget." : "Votre dashboard est vide. Ajoutez votre première catégorie ou widget."}</p>
-      <button id="canvas-empty-add" class="btn btn-primary" style="margin:0 auto;">Ajouter un widget</button>
-    `;
-    canvas.appendChild(empty);
-    empty.querySelector("#canvas-empty-add")?.addEventListener("click", openAddWidgetModal);
-    return;
-  }
+    const itemEl = document.createElement("div");
+    itemEl.className = "grid-stack-item gs-widget-item";
+    itemEl.dataset.gsId = key;
+    if (w.config?.hide_on_mobile) itemEl.classList.add("hide-on-mobile");
 
-  // Charger les coordonnées connues et placer automatiquement sans chevauchement
-  const placed = [];
-  let dirty = !!layout.__migrated;
+    const card = document.createElement("section");
+    card.className = `grid-stack-item-content glass-card widget-card gs-card${state.editMode ? " gs-card-editing" : ""}`;
+    if (w.config?.hide_header) card.classList.add("hide-tile-header");
+    card.dataset.widgetId = w.id;
+    card.dataset.widgetType = w.type;
+    card.dataset.widgetTitle = w.title;
 
-  items.forEach((it) => {
-    const r = layout[it.key];
-    if (r && Number.isFinite(Number(r.x)) && Number.isFinite(Number(r.y)) && Number.isFinite(Number(r.w)) && Number.isFinite(Number(r.h))) {
-      const w = Math.max(1, Math.min(CANVAS_COLS, Math.round(Number(r.w))));
-      const h = Math.max(1, Math.min(CANVAS_MAX_ROWS, Math.round(Number(r.h))));
-      const x = Math.max(1, Math.min(CANVAS_COLS + 1 - w, Math.round(Number(r.x))));
-      const y = Math.max(1, Math.round(Number(r.y)));
-      it.rect = { x, y, w, h };
-      if (r.manualH) it.rect.manualH = true;
-      if (it.kind === "free_app") it.rect.free = true;
-      if (placed.some((p) => canvasRectsOverlap(it.rect, p))) {
-        const slot = findFreeCanvasSlot(placed, w, h, y, CANVAS_COLS);
-        it.rect = it.kind === "free_app" ? { ...slot, free: true } : slot;
-        layout[it.key] = it.rect;
-        dirty = true;
-      } else if (x !== r.x || y !== r.y || w !== r.w || h !== r.h) {
-        layout[it.key] = it.rect;
-        dirty = true;
-      }
-      placed.push(it.rect);
+    if (w.config?.card_opacity !== undefined && w.config?.card_opacity !== null && w.config?.card_opacity !== "") {
+      const wop = Math.max(0, Math.min(100, Number(w.config.card_opacity)));
+      card.style.setProperty("--card-opacity", String(wop / 100));
+      card.classList.toggle("tile-frameless", wop === 0);
+      card.classList.toggle("tile-has-frame", wop > 0);
     }
-  });
-
-  items.forEach((it) => {
-    if (it.rect) return;
-    const slot = findFreeCanvasSlot(placed, it.def.w, it.def.h, 1, CANVAS_COLS);
-    it.rect = it.kind === "free_app" ? { ...slot, free: true } : slot;
-    layout[it.key] = it.rect;
-    placed.push(it.rect);
-    dirty = true;
-  });
-
-  const getOuterMetrics = makeCanvasMetricsGetter(canvas, CANVAS_COLS);
-  const allDots = new Map();
-
-  const renderAppCardContent = (appTile, item, disp, categories, widget) => {
-    const showName = disp.display_mode === "icon_name_url" || disp.display_mode === "icon_name";
-    const showURL = disp.display_mode === "icon_name_url" || disp.display_mode === "icon_url";
-    const isIconOnly = disp.display_mode === "icon_only";
-
-    let host = item.url;
-    try { host = new URL(item.url).host; } catch {}
-    const iconURL = resolveAppIconURL(item.name, item.icon_override);
-    const link = document.createElement(state.editMode ? "div" : "a");
-    const shape = normalizeTileShape(disp.card_layout);
-    const layoutCls = isIconOnly
-      ? " layout-icon-only"
-      : (shape === "horizontal" ? " layout-horizontal" : " layout-stacked");
-    link.className = `canvas-app${layoutCls}`;
-    link.title = `${item.name} — ${host}`;
-    if (!state.editMode) {
-      link.href = item.url;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
+    if (w.config?.card_radius !== undefined && w.config?.card_radius !== null && w.config?.card_radius !== "") {
+      card.style.borderRadius = `${Number(w.config.card_radius)}px`;
     }
-    const infoHTML = isIconOnly
-      ? ""
-      : `<div class="canvas-app-info">${showName ? `<div class="canvas-app-name">${escHTML(item.name)}</div>` : ""}${showURL ? `<div class="canvas-app-host">${escHTML(host)}</div>` : ""}</div>`;
-    link.innerHTML = `<div class="canvas-app-icon"><img src="${escHTML(iconURL)}" alt="${escHTML(item.name)}" loading="lazy" /></div>${infoHTML}`;
-    appTile.appendChild(link);
-
-    if (disp.show_ping && item.ping_enabled && !state.editMode) {
-      const dot = document.createElement("span");
-      dot.className = "ping-dot";
-      dot.dataset.pingId = item.id;
-      dot.title = "Vérification...";
-      appTile.appendChild(dot);
-      allDots.set(item.id, dot);
+    if (w.config?.card_blur !== undefined && w.config?.card_blur !== null && w.config?.card_blur !== "") {
+      const b = Number(w.config.card_blur);
+      card.style.backdropFilter = b > 0 ? `blur(${b}px)` : "none";
+      card.style.webkitBackdropFilter = b > 0 ? `blur(${b}px)` : "none";
     }
 
-    if (state.editMode) {
-      const actions = document.createElement("div");
-      actions.className = "canvas-tile-actions";
-      actions.innerHTML = `
-        <button type="button" class="widget-ctrl-btn" data-app-edit title="Modifier">${iconSVG("edit", 12)}</button>
-        <button type="button" class="widget-ctrl-btn danger" data-app-del title="Supprimer">${iconSVG("trash", 12)}</button>
-      `;
-      actions.querySelector("[data-app-edit]").addEventListener("click", (e) => {
-        e.stopPropagation();
-        openBookmarkModal(widget.id, categories, item);
-      });
-      actions.querySelector("[data-app-del]").addEventListener("click", async (e) => {
-        e.stopPropagation();
-        await api.deleteBookmark(item.id);
-        renderGrid();
-      });
-      appTile.appendChild(actions);
-    }
-  };
+    const linkedInt = w.integration_id ? state.integrations.find((i) => i.id === w.integration_id) : null;
+    const brandSlug = linkedInt?.type || (["jellyfin", "immich", "komga", "audiobookshelf", "radarr", "sonarr", "seerr", "docker", "proxmox", "pbs"].includes(w.type) ? w.type : "");
+    const iconInner = brandSlug
+      ? `<img class="wb-brand-img" src="${resolveAppIconURL(brandSlug)}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex'" /><span style="display:none;align-items:center;justify-content:center;">${iconSVG(meta.icon, 15)}</span>`
+      : iconSVG(meta.icon, 15);
 
-  const makeDropInCategoryHandler = (item, key) => async ({ destCatId, rect }) => {
-    try {
-      layout[key] = { x: rect.x, y: rect.y, w: rect.w, h: rect.h, free: false };
-      if (item.category_id !== destCatId) {
-        await api.updateBookmark(item.id, {
-          category_id: destCatId,
-          name: item.name,
-          url: item.url,
-          icon_override: item.icon_override || "",
-          ping_enabled: !!item.ping_enabled,
-        });
-      }
-      await saveCanvasLayout(layout);
-      toast(`"${item.name}" placé dans la catégorie`);
-      renderGrid();
-    } catch (err) {
-      toast(err.message);
-    }
-  };
+    const titleHref = !state.editMode && linkedInt?.base_url ? linkedInt.base_url : "";
+    const titleGroupHTML = titleHref
+      ? `<a class="widget-title-group widget-title-link" href="${escHTML(titleHref)}" target="_blank" rel="noopener noreferrer" title="Ouvrir ${escHTML(w.title)}">
+          <div class="widget-title-icon wb-title-icon">${iconInner}</div>
+          <h2 class="widget-title">${escHTML(w.title)}</h2>
+        </a>`
+      : `<div class="widget-title-group">
+          <div class="widget-title-icon wb-title-icon">${iconInner}</div>
+          <h2 class="widget-title">${escHTML(w.title)}</h2>
+        </div>`;
 
-  items.forEach((it) => {
-    const tile = document.createElement("div");
-    tile.className = `canvas-tile${state.editMode ? " canvas-editing" : ""}`;
-    applyCanvasTileRect(tile, it.rect, CANVAS_COLS);
-    it.el = tile;
-
-    if (it.kind === "widget") {
-      const w = it.widget;
-      const meta = state.catalog.find((c) => c.type === w.type) || { icon: "layout-grid", name: w.type };
-      tile.classList.add("canvas-widget-tile", "widget-card");
-      if (w.config?.hide_header) tile.classList.add("hide-tile-header");
-      if (w.config?.hide_on_mobile) tile.classList.add("hide-on-mobile");
-      if (w.config?.mobile_order !== undefined && w.config?.mobile_order !== null && w.config?.mobile_order !== "") {
-        tile.dataset.mobileOrder = String(w.config.mobile_order);
-        tile.style.setProperty("--mobile-order", String(Number(w.config.mobile_order)));
-      }
-      tile.dataset.widgetId = w.id;
-      tile.dataset.widgetType = w.type;
-      tile.dataset.widgetTitle = w.title;
-
-      if (w.config?.card_opacity !== undefined && w.config?.card_opacity !== null && w.config?.card_opacity !== "") {
-        const wop = Math.max(0, Math.min(100, Number(w.config.card_opacity)));
-        tile.style.setProperty("--card-opacity", String(wop / 100));
-        tile.classList.toggle("tile-frameless", wop === 0);
-        tile.classList.toggle("tile-has-frame", wop > 0);
-      }
-      if (w.config?.card_radius !== undefined && w.config?.card_radius !== null && w.config?.card_radius !== "") {
-        tile.style.borderRadius = `${Number(w.config.card_radius)}px`;
-      }
-      if (w.config?.card_blur !== undefined && w.config?.card_blur !== null && w.config?.card_blur !== "") {
-        const b = Number(w.config.card_blur);
-        tile.style.backdropFilter = b > 0 ? `blur(${b}px)` : "none";
-        tile.style.webkitBackdropFilter = b > 0 ? `blur(${b}px)` : "none";
-      }
-
-      const linkedInt = w.integration_id ? state.integrations.find((i) => i.id === w.integration_id) : null;
-      const titleHref = !state.editMode && linkedInt?.base_url ? linkedInt.base_url : "";
-      const titleGroupHTML = titleHref
-        ? `<a class="widget-title-group widget-title-link" href="${escHTML(titleHref)}" target="_blank" rel="noopener noreferrer" title="Ouvrir ${escHTML(w.title)}">
-            <div class="widget-title-icon">${iconSVG(meta.icon, 14)}</div>
-            <h2 class="widget-title">${escHTML(w.title)}</h2>
-          </a>`
-        : `<div class="widget-title-group">
-            <div class="widget-title-icon">${iconSVG(meta.icon, 14)}</div>
-            <h2 class="widget-title">${escHTML(w.title)}</h2>
-          </div>`;
-
-      const isAutoHeightWidget = !["clock", "weather", "iframe", "notes"].includes(w.type);
-      const quickSizes = [
-        ["S", 6, "¼ largeur (3 unités)"],
-        ["M", 8, "⅓ largeur (4 unités)"],
-        ["L", 12, "½ largeur (6 unités)"],
-        ["XL", 24, "Pleine largeur (12 unités)"],
-      ];
-
-      tile.innerHTML = `
-        <div class="widget-header">
-          ${titleGroupHTML}
-          <div class="widget-controls">
-            ${state.editMode ? `
-              <div class="widget-size-pills" role="group" aria-label="Taille rapide">
-                ${quickSizes.map(([lbl, subW, tip]) => `<button type="button" class="widget-size-pill${it.rect.w === subW ? " active" : ""}" data-quick-w="${subW}" title="${tip}">${lbl}</button>`).join("")}
-                <button type="button" class="widget-size-pill" data-quick-h="-1" title="Réduire la hauteur (-0.5)">−</button>
-                <button type="button" class="widget-size-pill" data-quick-h="1" title="Augmenter la hauteur (+0.5)">+</button>
-              </div>
-            ` : ""}
-            ${state.editMode && isAutoHeightWidget ? `<button class="widget-ctrl-btn" data-action="autofit" title="Ajuster la hauteur au contenu">${iconSVG("maximize", 13)}</button>` : ""}
-            <button class="widget-ctrl-btn" data-action="refresh" title="Rafraîchir">${iconSVG("refresh", 13)}</button>
-            <button class="widget-ctrl-btn" data-action="edit" title="Configurer">${iconSVG("edit", 13)}</button>
-            ${state.editMode ? `<button class="widget-ctrl-btn danger" data-action="delete" title="Supprimer">${iconSVG("trash", 13)}</button>` : ""}
-          </div>
+    card.innerHTML = `
+      <div class="widget-header wb-header">
+        ${titleGroupHTML}
+        <div class="widget-controls">
+          <button type="button" class="widget-ctrl-btn" data-action="refresh" title="Rafraîchir">${iconSVG("refresh", 13)}</button>
+          <button type="button" class="widget-ctrl-btn" data-action="edit" title="Configurer">${iconSVG("edit", 13)}</button>
+          ${state.editMode ? `<button type="button" class="widget-ctrl-btn danger" data-action="delete" title="Supprimer">${iconSVG("trash", 13)}</button>` : ""}
         </div>
-        <div class="widget-body" data-body-for="${w.id}"><span class="muted">Chargement...</span></div>
-      `;
-
-      const fitWidgetHeight = (force = false) => {
-        if (!isAutoHeightWidget || window.innerWidth <= 720) return;
-        if (!force && it.rect?.manualH) return;
-        const headerEl = tile.querySelector(":scope > .widget-header");
-        const bEl = tile.querySelector(`[data-body-for="${w.id}"]`);
-        if (!bEl) return;
-        const prevFlex = bEl.style.flex;
-        const prevH = bEl.style.height;
-        const prevOverflow = bEl.style.overflow;
-        bEl.style.flex = "0 0 auto";
-        bEl.style.height = "auto";
-        bEl.style.overflow = "visible";
-        const headerH = headerEl && getComputedStyle(headerEl).position !== "absolute"
-          ? headerEl.getBoundingClientRect().height + (parseFloat(getComputedStyle(headerEl).marginBottom) || 0)
-          : 0;
-        const tileCS = getComputedStyle(tile);
-        const borderV = (parseFloat(tileCS.borderTopWidth) || 0) + (parseFloat(tileCS.borderBottomWidth) || 0);
-        const contentH = Math.ceil(headerH + bEl.scrollHeight + borderV + 4);
-        bEl.style.flex = prevFlex;
-        bEl.style.height = prevH;
-        bEl.style.overflow = prevOverflow;
-        if (contentH <= 16) return;
-        const gap = liveCanvasGap;
-        let nextH = 2;
-        while (nextH < 24) {
-          const totalPx = nextH * liveSquareSize + (nextH - 1) * gap;
-          if (totalPx >= contentH) break;
-          nextH++;
-        }
-        if (force && it.rect.manualH) {
-          delete it.rect.manualH;
-        }
-        if (nextH !== it.rect.h) {
-          const grew = nextH > it.rect.h;
-          it.rect = { ...it.rect, h: nextH };
-          applyCanvasTileRect(tile, it.rect, CANVAS_COLS);
-          layout[it.key] = it.rect;
-          if (grew) {
-            pushDownOverlappingOuterItems(it.key, it.rect, items, layout);
-          }
-          if (force) saveCanvasLayout(layout);
-        } else if (force) {
-          layout[it.key] = it.rect;
-          saveCanvasLayout(layout);
-        }
-      };
-      if (isAutoHeightWidget) {
-        state.widgetFitters.set(w.id, fitWidgetHeight);
-      }
-
-      tile.querySelectorAll("[data-quick-w]").forEach((btn) => {
-        btn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          const nextW = Number(btn.dataset.quickW);
-          const nextX = Math.max(1, Math.min(it.rect.x, CANVAS_COLS + 1 - nextW));
-          it.rect = { ...it.rect, x: nextX, w: nextW };
-          delete it.rect.manualH;
-          applyCanvasTileRect(tile, it.rect, CANVAS_COLS);
-          layout[it.key] = it.rect;
-          pushDownOverlappingOuterItems(it.key, it.rect, items, layout);
-          tile.querySelectorAll("[data-quick-w]").forEach((b) => b.classList.toggle("active", Number(b.dataset.quickW) === nextW));
-          saveCanvasLayout(layout);
-          if (isAutoHeightWidget) {
-            requestAnimationFrame(() => fitWidgetHeight(true));
-          }
-        });
-      });
-
-      tile.querySelectorAll("[data-quick-h]").forEach((btn) => {
-        btn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          const delta = Number(btn.dataset.quickH);
-          const nextH = Math.max(2, Math.min(CANVAS_MAX_ROWS, (it.rect.h || 2) + delta));
-          if (nextH === it.rect.h) return;
-          const grew = nextH > it.rect.h;
-          it.rect = { ...it.rect, h: nextH, manualH: true };
-          prevHBeforeResize.val = nextH;
-          applyCanvasTileRect(tile, it.rect, CANVAS_COLS);
-          layout[it.key] = it.rect;
-          if (grew) {
-            pushDownOverlappingOuterItems(it.key, it.rect, items, layout);
-          }
-          saveCanvasLayout(layout);
-        });
-      });
-
-      tile.querySelector('[data-action="autofit"]')?.addEventListener("click", () => {
-        fitWidgetHeight(true);
-        toast("Hauteur ajustée au contenu");
-      });
-      tile.querySelector('[data-action="refresh"]')?.addEventListener("click", () => refreshWidget(w.id, true));
-      tile.querySelector('[data-action="edit"]')?.addEventListener("click", () => openEditWidgetModal(w));
-      tile.querySelector('[data-action="delete"]')?.addEventListener("click", async () => {
-        if (!confirm(`Supprimer le widget "${w.title}" ?`)) return;
-        await api.deleteWidget(w.id);
-        toast("Widget supprimé");
-        await loadDashboard();
-      });
-
-      const prevHBeforeResize = { val: it.rect.h };
-      attachFreeformInteractions(
-        canvas,
-        tile,
-        it,
-        getOuterMetrics,
-        (rect, pushed = []) => {
-          const heightChanged = rect.h !== prevHBeforeResize.val;
-          if (heightChanged) {
-            rect = { ...rect, manualH: true };
-            it.rect = rect;
-          }
-          prevHBeforeResize.val = rect.h;
-          layout[it.key] = rect;
-          pushed.forEach((s) => { layout[s.key] = s.rect; });
-          tile.querySelectorAll("[data-quick-w]").forEach((b) => b.classList.toggle("active", Number(b.dataset.quickW) === rect.w));
-          saveCanvasLayout(layout);
-          if (!heightChanged && isAutoHeightWidget && !it.rect.manualH) {
-            requestAnimationFrame(() => fitWidgetHeight(false));
-          }
-        },
-        null,
-        {
-          minWidth: ["clock", "weather"].includes(w.type) ? 2 : 4,
-          getMinHeight: () => 2,
-          getSiblings: () => items,
-          edgeHandles: true,
-        }
-      );
-      canvas.appendChild(tile);
-
-      const bodyEl = tile.querySelector(`[data-body-for="${w.id}"]`);
-      if (bodyEl) {
-        if (w.type === "clock") {
-          mountWidgetPayload(w, bodyEl, { status: "ok", data: { tz: w.config?.custom_tz || w.config?.tz || "Europe/Paris" } });
-        } else if (w.type === "notes") {
-          mountWidgetPayload(w, bodyEl, { status: "ok", data: { content: w.config?.content || "" } });
-        } else if (state.payloadObjects?.has(w.id)) {
-          mountWidgetPayload(w, bodyEl, state.payloadObjects.get(w.id));
-        }
-      }
-      refreshWidget(w.id, false);
-      return;
-    }
-
-    if (it.kind === "free_app") {
-      const item = it.bookmark;
-      const disp = getEffectiveCategoryDisplay(null, it.widget, layout);
-      tile.classList.add("bm-card");
-      applyAppTileOpacity(tile, disp);
-      tile.dataset.bmId = item.id;
-      tile.dataset.bmName = (item.name || "").toLowerCase();
-      tile.dataset.bmUrl = (item.url || "").toLowerCase();
-      tile.dataset.bmHref = item.url || "";
-      renderAppCardContent(tile, item, disp, it.categories, it.widget);
-
-      attachFreeformInteractions(
-        canvas,
-        tile,
-        it,
-        getOuterMetrics,
-        (rect, pushed = []) => {
-          layout[it.key] = { ...rect, free: true };
-          pushed.forEach((s) => { layout[s.key] = s.rect; });
-          saveCanvasLayout(layout);
-        },
-        null,
-        {
-          getSiblings: () => items,
-          appDrag: {
-            outerCanvas: canvas,
-            getOuterMetrics,
-            getOuterItems: () => items,
-            onDropInCategory: makeDropInCategoryHandler(item, it.key),
-            onDropOnOuter: ({ rect }) => {
-              it.rect = { ...rect, free: true };
-              layout[it.key] = it.rect;
-              applyCanvasTileRect(tile, it.rect, CANVAS_COLS);
-              saveCanvasLayout(layout);
-            },
-          },
-        }
-      );
-      canvas.appendChild(tile);
-      return;
-    }
-
-    // kind === "category" : fenêtre avec onglet en haut à gauche + grille libre 2D interne
-    const cat = it.category;
-    const collapsedSet = getCollapsedCategories();
-    const canCollapseNow = () => !state.editMode && window.innerWidth > 720;
-    const isCollapsed = collapsedSet.has(cat.id) && canCollapseNow();
-    tile.classList.add("canvas-category-tile", "bm-cat-section");
-    if (isCollapsed) tile.classList.add("cat-collapsed");
-    tile.dataset.catId = cat.id;
-    tile.dataset.catName = (cat.name || "").toLowerCase();
-
-    const tabRow = document.createElement("div");
-    tabRow.className = "canvas-cat-tab-row";
-    const tabEl = document.createElement("div");
-    tabEl.className = "canvas-cat-tab";
-    tabEl.setAttribute("role", "button");
-    tabEl.setAttribute("tabindex", "0");
-    tabEl.setAttribute("aria-expanded", isCollapsed ? "false" : "true");
-    tabEl.title = isCollapsed ? "Déplier la catégorie" : "Replier la catégorie";
-    tabEl.innerHTML = `
-      <span class="canvas-cat-chevron" aria-hidden="true">▾</span>
-      <span class="canvas-cat-title"></span>
-      <span class="canvas-cat-count" title="${it.appItems.length} application(s)">${it.appItems.length}</span>
+      </div>
+      <div class="widget-body wb-body gs-widget-body" data-body-for="${w.id}"><span class="muted">Chargement...</span></div>
     `;
-    tabEl.querySelector(".canvas-cat-title").textContent = cat.name || "Catégorie";
-    let tabDownPos = null;
-    tabEl.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0) return;
-      tabDownPos = { x: e.clientX, y: e.clientY };
+
+    card.querySelector('[data-action="refresh"]')?.addEventListener("click", () => refreshWidget(w.id, true));
+    card.querySelector('[data-action="edit"]')?.addEventListener("click", () => openEditWidgetModal(w));
+    card.querySelector('[data-action="delete"]')?.addEventListener("click", async () => {
+      if (!confirm(`Supprimer le widget "${w.title}" ?`)) return;
+      await api.deleteWidget(w.id);
+      toast("Widget supprimé");
+      await loadDashboard();
     });
-    const toggleCollapse = () => {
-      // Replier n'a de sens qu'en affichage normal sur grand écran (en édition ou sur mobile, la catégorie reste dépliée)
-      if (!canCollapseNow()) return;
+
+    itemEl.appendChild(card);
+    mainEl.appendChild(itemEl);
+
+    const opts = {
+      id: key,
+      w: saved?.w || def.w,
+      h: saved?.h || def.h,
+      minW: def.minW,
+      minH: def.minH,
+    };
+    if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+      opts.x = saved.x;
+      opts.y = saved.y;
+    } else {
+      opts.autoPosition = true;
+    }
+    mainGrid.makeWidget(itemEl, opts);
+
+    const bodyEl = card.querySelector(`[data-body-for="${w.id}"]`);
+    if (bodyEl) {
+      if (w.type === "clock") {
+        mountWidgetPayload(w, bodyEl, { status: "ok", data: { tz: w.config?.custom_tz || w.config?.tz || "Europe/Paris" } });
+      } else if (w.type === "notes") {
+        mountWidgetPayload(w, bodyEl, { status: "ok", data: { content: w.config?.content || "" } });
+      } else if (state.payloadObjects?.has(w.id)) {
+        mountWidgetPayload(w, bodyEl, state.payloadObjects.get(w.id));
+      }
+    }
+    refreshWidget(w.id, false);
+  });
+
+  // 3. Ajouter les catégories (avec sous-grille GridStack imbriquée pour le drag libre hors/dans catégorie)
+  categoryEntries.forEach(({ category: cat, widget, categories, appItems }) => {
+    const key = `c:${cat.id}`;
+    const disp = getEffectiveCategoryDisplay(cat.id, widget, layout);
+    const collapsedSet = getCollapsedCategories();
+    const canCollapseNow = !state.editMode && !disp.hide_title;
+    const isCollapsed = canCollapseNow && collapsedSet.has(cat.id);
+    const saved = savedTabGS[key];
+    const appDef = defaultGridStackSizeForApp(disp);
+    const defaultCatW = appItems.length > 0 && appItems.length <= 4 ? 6 : 12;
+    const catW = saved?.w || defaultCatW;
+    const perRow = Math.max(1, Math.floor(catW / appDef.w));
+    const neededRows = Math.max(1, Math.ceil(appItems.length / perRow));
+    const expandedH = saved?.h || Math.max(2, neededRows + 1);
+
+    const itemEl = document.createElement("div");
+    itemEl.className = `grid-stack-item gs-cat-item bm-cat-section${isCollapsed ? " cat-collapsed" : ""}${disp.hide_title ? " cat-hide-title" : ""}`;
+    itemEl.dataset.gsId = key;
+    itemEl.dataset.catId = cat.id;
+    itemEl.dataset.catName = (cat.name || "").toLowerCase();
+    if (disp.hide_on_mobile) itemEl.classList.add("hide-on-mobile");
+
+    const card = document.createElement("section");
+    card.className = `grid-stack-item-content glass-card wb-cat-card gs-card gs-cat-card${state.editMode ? " gs-card-editing" : ""}`;
+    applyCategoryPanelOpacity(card, disp);
+
+    const header = document.createElement("div");
+    header.className = "widget-header wb-header wb-cat-header gs-cat-header";
+
+    const titleBtn = document.createElement("button");
+    titleBtn.type = "button";
+    titleBtn.className = "wb-cat-toggle";
+    titleBtn.setAttribute("aria-expanded", isCollapsed ? "false" : "true");
+    titleBtn.title = isCollapsed ? "Déplier la catégorie" : "Replier la catégorie";
+    titleBtn.innerHTML = `
+      <span class="canvas-cat-chevron" aria-hidden="true">▾</span>
+      <h2 class="widget-title wb-cat-title">${escHTML(cat.name || "Catégorie")}</h2>
+      <span class="wb-cat-count" title="${appItems.length} application(s)">${appItems.length}</span>
+    `;
+    const countEl = titleBtn.querySelector(".wb-cat-count");
+    titleBtn.addEventListener("click", (e) => {
+      if (!canCollapseNow) return;
+      e.stopPropagation();
       const next = getCollapsedCategories();
       const willCollapse = !next.has(cat.id);
       if (willCollapse) next.add(cat.id);
       else next.delete(cat.id);
       saveCollapsedCategories(next);
-      tile.classList.toggle("cat-collapsed", willCollapse);
-      tabEl.setAttribute("aria-expanded", willCollapse ? "false" : "true");
-      tabEl.title = willCollapse ? "Déplier la catégorie" : "Replier la catégorie";
-      applyCollapsedVisualLayout();
-    };
-    tabEl.addEventListener("click", (e) => {
-      if (tabDownPos && Math.hypot(e.clientX - tabDownPos.x, e.clientY - tabDownPos.y) >= 5) {
-        tabDownPos = null;
-        return;
-      }
-      tabDownPos = null;
-      e.stopPropagation();
-      toggleCollapse();
+      itemEl.classList.toggle("cat-collapsed", willCollapse);
+      titleBtn.setAttribute("aria-expanded", willCollapse ? "false" : "true");
+      titleBtn.title = willCollapse ? "Déplier la catégorie" : "Replier la catégorie";
+      mainGrid.update(itemEl, { h: willCollapse ? 1 : expandedH });
     });
-    tabEl.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        toggleCollapse();
-      }
-    });
-    tabRow.appendChild(tabEl);
+    header.appendChild(titleBtn);
+
+    const controls = document.createElement("div");
+    controls.className = "widget-controls";
 
     const triggerCatHealth = (btn) => {
-      triggerCategoryHealthCheck(btn, cat.name, it.appItems, (services) => {
+      const currentApps = Array.from(subGridEl.querySelectorAll(".gs-app-item"))
+        .map((el) => bmMetaMap.get(el.dataset.bmId)?.item)
+        .filter(Boolean);
+      triggerCategoryHealthCheck(btn, cat.name, currentApps, (services) => {
         Object.entries(services || {}).forEach(([id, st]) => {
           const dot = allDots.get(id);
           if (!dot || !st) return;
@@ -3803,51 +2195,44 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     };
 
     if (state.editMode) {
-      const actions = document.createElement("div");
-      actions.className = "canvas-cat-tab-actions";
-      actions.innerHTML = `
-        <button type="button" class="widget-ctrl-btn" data-cat-add-app title="Ajouter une app dans cette catégorie">${iconSVG("plus", 12)}</button>
-        <button type="button" class="widget-ctrl-btn" data-cat-display title="Affichage des icônes (nom, URL, disposition...)">${iconSVG("sliders", 12)}</button>
-        <button type="button" class="widget-ctrl-btn cat-health-btn" data-cat-health title="Vérifier les statuts">${iconSVG("activity", 12)}</button>
-        <button type="button" class="widget-ctrl-btn" data-cat-edit title="Renommer">${iconSVG("edit", 12)}</button>
-        <button type="button" class="widget-ctrl-btn danger" data-cat-del title="Supprimer">${iconSVG("trash", 12)}</button>
+      controls.innerHTML = `
+        <button type="button" class="widget-ctrl-btn" data-cat-add-app title="Ajouter une app dans cette catégorie">${iconSVG("plus", 13)}</button>
+        <button type="button" class="widget-ctrl-btn" data-cat-display title="Affichage des icônes (nom, URL, disposition...)">${iconSVG("sliders", 13)}</button>
+        <button type="button" class="widget-ctrl-btn cat-health-btn" data-cat-health title="Vérifier les statuts">${iconSVG("activity", 13)}</button>
+        <button type="button" class="widget-ctrl-btn" data-cat-edit title="Renommer">${iconSVG("edit", 13)}</button>
+        <button type="button" class="widget-ctrl-btn danger" data-cat-del title="Supprimer">${iconSVG("trash", 13)}</button>
       `;
-      actions.querySelector("[data-cat-add-app]").addEventListener("click", (e) => {
+      controls.querySelector("[data-cat-add-app]")?.addEventListener("click", (e) => {
         e.stopPropagation();
-        openBookmarkModal(it.widget.id, it.categories, { category_id: cat.id });
+        openBookmarkModal(widget.id, categories, { category_id: cat.id });
       });
-      actions.querySelector("[data-cat-display]").addEventListener("click", (e) => {
+      controls.querySelector("[data-cat-display]")?.addEventListener("click", (e) => {
         e.stopPropagation();
-        openCategoryDisplayModal(cat, it.widget, layout);
+        openCategoryDisplayModal(cat, widget, layout);
       });
-      actions.querySelector("[data-cat-health]")?.addEventListener("click", (e) => {
+      controls.querySelector("[data-cat-health]")?.addEventListener("click", (e) => {
         e.stopPropagation();
         triggerCatHealth(e.currentTarget);
       });
-      actions.querySelector("[data-cat-edit]").addEventListener("click", (e) => {
+      controls.querySelector("[data-cat-edit]")?.addEventListener("click", (e) => {
         e.stopPropagation();
-        openCategoryModal(it.widget.id, cat);
+        openCategoryModal(widget.id, cat);
       });
-      actions.querySelector("[data-cat-del]").addEventListener("click", async (e) => {
+      controls.querySelector("[data-cat-del]")?.addEventListener("click", async (e) => {
         e.stopPropagation();
-        const insideCount = it.appItems.length;
+        const insideCount = subGridEl.querySelectorAll(".gs-app-item").length;
         const msg = insideCount > 0
-          ? `Supprimer le cadre de catégorie "${cat.name}" ? Les ${insideCount} application(s) à l'intérieur resteront sur le dashboard en accès libre.`
+          ? `Supprimer la catégorie "${cat.name}" ? Les ${insideCount} application(s) à l'intérieur resteront sur le dashboard en accès libre.`
           : `Supprimer la catégorie vide "${cat.name}" ?`;
         if (!confirm(msg)) return;
         try {
-          // Conserver la position visuelle approximative des apps libérées sur le canvas
-          it.appItems.forEach((bm) => {
-            const innerR = layout[`b:${bm.id}`];
-            layout[`b:${bm.id}`] = {
-              x: Math.max(1, Math.min(CANVAS_COLS, (it.rect?.x || 1) + ((innerR?.x || 1) - 1))),
-              y: Math.max(1, (it.rect?.y || 1) + ((innerR?.y || 1) - 1)),
-              w: innerR?.w || 2,
-              h: innerR?.h || 2,
-              free: true,
-            };
+          Array.from(subGridEl.querySelectorAll(".gs-app-item")).forEach((el) => {
+            const bmId = el.dataset.bmId;
+            if (bmId) layout[`b:${bmId}`] = { ...(layout[`b:${bmId}`] || {}), free: true };
           });
-          delete layout[it.key];
+          delete savedTabGS[key];
+          gsTabsMap[tabKey] = savedTabGS;
+          layout.__gs = gsTabsMap;
           delete layout[`cd:${cat.id}`];
           await saveCanvasLayout(layout);
           await api.deleteCategory(cat.id);
@@ -3856,313 +2241,184 @@ async function renderCanvasGrid(grid, visibleWidgets) {
           toast(err.message || "Erreur lors de la suppression");
         }
       });
-      tabRow.appendChild(actions);
-    }
-
-    const panel = document.createElement("div");
-    panel.className = "canvas-cat-panel";
-    if (!state.editMode) {
+    } else {
       const healthBtn = document.createElement("button");
       healthBtn.type = "button";
-      healthBtn.className = "widget-ctrl-btn cat-health-btn canvas-cat-panel-health";
+      healthBtn.className = "widget-ctrl-btn cat-health-btn";
       healthBtn.title = `Vérifier le statut des services de ${cat.name || "cette catégorie"}`;
       healthBtn.innerHTML = iconSVG("activity", 13);
       healthBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         triggerCatHealth(healthBtn);
       });
-      panel.appendChild(healthBtn);
+      controls.appendChild(healthBtn);
     }
-    const innerGrid = document.createElement("div");
-    innerGrid.className = `canvas-cat-grid${state.editMode ? " canvas-editing" : ""}`;
-    innerGrid.dataset.catId = cat.id;
-    const getCatCols = () => Math.max(1, it.rect.w);
-    innerGrid.style.setProperty("--cat-cols", String(getCatCols()));
-    panel.appendChild(innerGrid);
 
-    tile.appendChild(tabRow);
-    tile.appendChild(panel);
+    header.appendChild(controls);
+    card.appendChild(header);
 
-    // Placer les icônes à l'intérieur de la catégorie (même grille libre 2D + anti-collision)
-    const appEntries = it.appItems.map((bm) => ({
-      key: `b:${bm.id}`,
-      bookmark: bm,
-      def: { w: 2, h: 2 },
-    }));
-    const catPlaced = [];
-    const childRefs = [];
+    const catBody = document.createElement("div");
+    catBody.className = "gs-cat-body";
+    const subGridEl = document.createElement("div");
+    subGridEl.className = `grid-stack gs-subgrid${state.editMode ? " gs-editing" : ""}`;
+    subGridEl.dataset.catId = cat.id;
+    catBody.appendChild(subGridEl);
+    card.appendChild(catBody);
 
-    appEntries.forEach((ae) => {
-      const r = layout[ae.key];
-      if (r && Number.isFinite(Number(r.x)) && Number.isFinite(Number(r.y)) && Number.isFinite(Number(r.w)) && Number.isFinite(Number(r.h))) {
-        const w = Math.max(1, Math.min(getCatCols(), Math.round(Number(r.w))));
-        const h = Math.max(1, Math.min(CANVAS_MAX_ROWS, Math.round(Number(r.h))));
-        const x = Math.max(1, Math.min(getCatCols() + 1 - w, Math.round(Number(r.x))));
-        const y = Math.max(1, Math.round(Number(r.y)));
-        ae.rect = { x, y, w, h };
-        if (catPlaced.some((p) => canvasRectsOverlap(ae.rect, p))) {
-          ae.rect = findFreeCanvasSlot(catPlaced, w, h, y, getCatCols());
-          layout[ae.key] = { ...ae.rect, free: false };
-          dirty = true;
-        }
-        catPlaced.push(ae.rect);
-      }
-    });
+    itemEl.appendChild(card);
+    mainEl.appendChild(itemEl);
 
-    appEntries.forEach((ae) => {
-      if (ae.rect) return;
-      const slot = findFreeCanvasSlot(catPlaced, ae.def.w, ae.def.h, 1, getCatCols());
-      ae.rect = slot;
-      layout[ae.key] = { ...slot, free: false };
-      catPlaced.push(slot);
-      dirty = true;
-    });
-
-    // Cases toujours carrées à l'intérieur des catégories (jamais écrasées, même sur 1 ligne)
-    const getCatChrome = () => {
-      if (getEffectiveCategoryDisplay(cat.id, it.widget, layout).hide_title) return 14;
-      const measuredTab = tabRow.getBoundingClientRect().height;
-      const tabH = measuredTab > 0 ? Math.ceil(measuredTab) : 24;
-      return tabH + 16; // 12px padding (6+6) + 2px bordure + 2px marge de sécurité
+    const catOpts = {
+      id: key,
+      w: catW,
+      h: isCollapsed ? 1 : expandedH,
+      minW: 3,
+      minH: isCollapsed ? 1 : 2,
     };
-    const getInnerRowH = () => computeCategoryInnerRowHeight(innerGrid, getCatCols(), liveSquareSize, 6);
-    const getCatMinH = () => computeCategoryMinHeight(appEntries, liveSquareSize, liveCanvasGap, getInnerRowH(), 6, getCatChrome());
-    const syncInnerRowHeight = () => {
-      const rowH = getInnerRowH();
-      innerGrid.style.gridAutoRows = `${rowH}px`;
-      if (window.innerWidth > 720) {
-        const minH = getCatMinH();
-        if (it.rect.h < minH) {
-          it.rect = { ...it.rect, h: minH };
-          applyCanvasTileRect(tile, it.rect, CANVAS_COLS);
-          layout[it.key] = it.rect;
-          pushDownOverlappingOuterItems(it.key, it.rect, items, layout);
-        }
-      }
-    };
-    catRowSyncers.push(syncInnerRowHeight);
-
-    const syncCatMinHeight = (saveIfChanged = false) => {
-      const minH = getCatMinH();
-      if (it.rect.h < minH) {
-        it.rect = { ...it.rect, h: minH };
-        applyCanvasTileRect(tile, it.rect, CANVAS_COLS);
-        layout[it.key] = it.rect;
-        pushDownOverlappingOuterItems(it.key, it.rect, items, layout);
-        if (saveIfChanged) saveCanvasLayout(layout);
-        else dirty = true;
-      }
-      syncInnerRowHeight();
-    };
-    syncCatMinHeight(false);
-
-    const getInnerMetrics = makeCanvasMetricsGetter(innerGrid, getCatCols);
-
-    if (appEntries.length === 0) {
-      const emptyCat = document.createElement("div");
-      emptyCat.className = "canvas-cat-empty";
-      emptyCat.textContent = state.editMode ? "Glissez une app ici ou cliquez sur + dans l'onglet" : "Aucune application";
-      innerGrid.appendChild(emptyCat);
+    if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+      catOpts.x = saved.x;
+      catOpts.y = saved.y;
+    } else {
+      catOpts.autoPosition = true;
     }
+    mainGrid.makeWidget(itemEl, catOpts);
 
-    const disp = getEffectiveCategoryDisplay(cat.id, it.widget, layout);
-    applyCategoryPanelOpacity(tile, disp);
-    if (disp.hide_on_mobile) tile.classList.add("hide-on-mobile");
-    if (disp.mobile_order !== null && disp.mobile_order !== undefined) {
-      tile.dataset.mobileOrder = String(disp.mobile_order);
-      tile.style.setProperty("--mobile-order", String(disp.mobile_order));
-    }
-    if (disp.hide_title) {
-      tile.classList.add("cat-hide-title");
-      tile.classList.remove("cat-collapsed");
-    }
-
-    appEntries.forEach((ae) => {
-      const item = ae.bookmark;
-      const appTile = document.createElement("div");
-      ae.el = appTile;
-      appTile.className = `canvas-tile bm-card${state.editMode ? " canvas-editing" : ""}`;
-      applyAppTileOpacity(appTile, disp);
-      applyCanvasTileRect(appTile, ae.rect, getCatCols());
-      appTile.dataset.bmId = item.id;
-      appTile.dataset.bmName = (item.name || "").toLowerCase();
-      appTile.dataset.bmUrl = (item.url || "").toLowerCase();
-      appTile.dataset.bmHref = item.url || "";
-      renderAppCardContent(appTile, item, disp, it.categories, it.widget);
-
-      attachFreeformInteractions(
-        innerGrid,
-        appTile,
-        ae,
-        getInnerMetrics,
-        (rect, pushed = []) => {
-          layout[ae.key] = { ...rect, free: false };
-          pushed.forEach((s) => { layout[s.key] = { ...s.rect, free: false }; });
-          syncCatMinHeight(false);
-          saveCanvasLayout(layout);
-        },
-        () => {
-          syncCatMinHeight(false);
-        },
-        {
-          getSiblings: () => appEntries,
-          appDrag: {
-            outerCanvas: canvas,
-            getOuterMetrics,
-            getOuterItems: () => items,
-            onDropInCategory: makeDropInCategoryHandler(item, ae.key),
-            onDropOnOuter: async ({ rect }) => {
-              try {
-                await api.updateBookmark(item.id, {
-                  widget_id: it.widget.id,
-                  category_id: "",
-                  name: item.name,
-                  url: item.url,
-                  icon_override: item.icon_override || "",
-                  ping_enabled: !!item.ping_enabled,
-                });
-                layout[ae.key] = { ...rect, free: true };
-                pushDownOverlappingOuterItems(ae.key, rect, items, layout);
-                await saveCanvasLayout(layout);
-                toast(`"${item.name}" détaché en icône libre`);
-                renderGrid();
-              } catch (err) {
-                toast(err.message || "Impossible de sortir l'application");
-              }
-            },
-          },
-        }
-      );
-      innerGrid.appendChild(appTile);
-      childRefs.push({ el: appTile, ae });
-    });
-
-    // Quand on redimensionne la fenêtre de catégorie (coin ou bords), adapter les colonnes internes et pousser les voisins
-    attachFreeformInteractions(
-      canvas,
-      tile,
-      it,
-      getOuterMetrics,
-      (rect, pushed = []) => {
-        layout[it.key] = rect;
-        pushed.forEach((s) => { layout[s.key] = s.rect; });
-        syncInnerRowHeight();
-        saveCanvasLayout(layout);
+    // Initialiser la sous-grille GridStack imbriquée
+    const subGrid = GS.init({
+      column: Math.max(1, Math.min(12, catW)),
+      float: true,
+      cellHeight: 82,
+      margin: 5,
+      animate: true,
+      staticGrid: !state.editMode,
+      disableDrag: !state.editMode,
+      disableResize: !state.editMode,
+      minRow: 1,
+      resizable: { handles: "e, se, s" },
+      draggable: {
+        cancel: "button, a, input, select, textarea, .canvas-tile-actions",
       },
-      (rect) => {
-        const nextCols = Math.max(1, rect.w);
-        innerGrid.style.setProperty("--cat-cols", String(nextCols));
-        childRefs.forEach(({ el, ae }) => applyCanvasTileRect(el, ae.rect, nextCols));
-        innerGrid.style.gridAutoRows = `${computeCategoryInnerRowHeight(innerGrid, nextCols, liveSquareSize, 6)}px`;
-      },
-      {
-        getMinHeight: () => getCatMinH(),
-        getSiblings: () => items,
-        edgeHandles: true,
+      acceptWidgets: (el) => el && el.classList && el.classList.contains("gs-app-item"),
+    }, subGridEl);
+
+    subGrids.set(cat.id, { subGrid, cat, widget, countEl });
+
+    appItems.forEach((bm) => {
+      const bKey = `b:${bm.id}`;
+      const bSaved = savedTabGS[bKey] && savedTabGS[bKey].catId === cat.id ? savedTabGS[bKey] : null;
+      const appEl = buildAppGridItem(bm, disp, categories, widget);
+      subGridEl.appendChild(appEl);
+      const bOpts = {
+        id: bKey,
+        w: bSaved?.w || appDef.w,
+        h: bSaved?.h || appDef.h,
+        minW: 1,
+        minH: 1,
+      };
+      if (bSaved && Number.isFinite(bSaved.x) && Number.isFinite(bSaved.y)) {
+        bOpts.x = bSaved.x;
+        bOpts.y = bSaved.y;
+      } else {
+        bOpts.autoPosition = true;
       }
-    );
-
-    canvas.appendChild(tile);
-  });
-
-  // Ajustement visuel des catégories repliées (hauteur d'onglet uniquement, sans espace vide ni modification de la base)
-  applyCollapsedVisualLayout = () => {
-    const collapsedSet = getCollapsedCategories();
-    const canCollapse = !state.editMode && window.innerWidth > 720;
-    // Synchronise la classe repliée (désactivée en édition, sur mobile, ou si le titre est masqué)
-    items.forEach((it) => {
-      if (it.kind !== "category" || !it.el) return;
-      const hidden = it.el.classList.contains("cat-hide-title");
-      it.el.classList.toggle("cat-collapsed", canCollapse && !hidden && collapsedSet.has(it.category.id));
+      subGrid.makeWidget(appEl, bOpts);
     });
-    const hasCollapsed = items.some((it) => it.kind === "category" && it.el?.classList.contains("cat-collapsed"));
-    if (!hasCollapsed || !canCollapse) {
-      canvas.style.gridTemplateRows = "";
-      items.forEach((it) => {
-        if (it.el && it.rect) applyCanvasTileRect(it.el, it.rect, CANVAS_COLS);
-      });
-      return;
-    }
 
-    const sorted = items
-      .filter((it) => it.el && it.rect)
-      .slice()
-      .sort((a, b) => a.rect.y - b.rect.y || a.rect.x - b.rect.x);
-
-    const visMap = new Map();
-    const horizOverlap = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x;
-
-    sorted.forEach((it) => {
-      const isCol = it.kind === "category" && it.el?.classList.contains("cat-collapsed");
-      const vh = isCol ? 1 : it.rect.h;
-      let vy = it.rect.y;
-
-      // Calculer la remontée possible si une catégorie repliée se trouve au-dessus dans les mêmes colonnes
-      let hasCollapsedAbove = false;
-      let maxVisBottomAbove = 0;
-      let minOrigGapAbove = Infinity;
-
-      sorted.forEach((prev) => {
-        if (prev === it) return;
-        const pv = visMap.get(prev.key);
-        if (!pv) return;
-        if (prev.rect.y + prev.rect.h <= it.rect.y && horizOverlap(prev.rect, it.rect)) {
-          const origGap = it.rect.y - (prev.rect.y + prev.rect.h);
-          if (origGap < minOrigGapAbove) minOrigGapAbove = origGap;
-          if (pv.y + pv.h > maxVisBottomAbove) maxVisBottomAbove = pv.y + pv.h;
-          if (prev.kind === "category" && prev.el?.classList.contains("cat-collapsed")) {
-            hasCollapsedAbove = true;
-          } else if (pv.y < prev.rect.y) {
-            hasCollapsedAbove = true;
+    // Quand une icône (libre ou d'une autre catégorie) est déposée dans cette catégorie
+    subGrid.on("added", async (_ev, nodes = []) => {
+      if (isInitializing) return;
+      for (const n of nodes) {
+        const bmId = n.el?.dataset?.bmId;
+        if (!bmId) continue;
+        const meta = bmMetaMap.get(bmId);
+        if (!meta) continue;
+        if (meta.item.category_id !== cat.id || layout[`b:${bmId}`]?.free) {
+          meta.item.category_id = cat.id;
+          meta.widget = widget;
+          if (layout[`b:${bmId}`]?.free) {
+            layout[`b:${bmId}`] = { ...layout[`b:${bmId}`], free: false };
+          }
+          try {
+            await api.updateBookmark(bmId, {
+              widget_id: widget.id,
+              category_id: cat.id,
+              name: meta.item.name,
+              url: meta.item.url,
+              icon_override: meta.item.icon_override || "",
+              ping_enabled: !!meta.item.ping_enabled,
+            });
+            toast(`"${meta.item.name}" placé dans ${cat.name}`);
+          } catch (err) {
+            toast(err.message || "Impossible de déplacer l'application");
           }
         }
-      });
-
-      if (hasCollapsedAbove && maxVisBottomAbove > 0) {
-        const preservedGap = Number.isFinite(minOrigGapAbove) ? minOrigGapAbove : 0;
-        const candidateY = Math.max(1, maxVisBottomAbove + preservedGap);
-        if (candidateY < vy) vy = candidateY;
       }
-
-      // Sécurité anti-chevauchement avec tout élément déjà placé
-      let safety = 0;
-      while (safety < 50) {
-        safety++;
-        const cand = { x: it.rect.x, y: vy, w: it.rect.w, h: vh };
-        const hit = Array.from(visMap.values()).find((pv) => canvasRectsOverlap(cand, pv));
-        if (!hit) break;
-        vy = hit.y + hit.h;
-      }
-
-      const finalVis = { x: it.rect.x, y: vy, w: it.rect.w, h: vh, isCollapsedCat: isCol };
-      visMap.set(it.key, finalVis);
-      applyCanvasTileRect(it.el, finalVis, CANVAS_COLS);
+      syncCatCounts();
+      scheduleSaveLayout();
     });
 
-    // Compresser à 30px toute ligne qui ne contient que des catégories repliées
-    let maxRow = 1;
-    visMap.forEach((v) => {
-      if (v.y + v.h - 1 > maxRow) maxRow = v.y + v.h - 1;
+    subGrid.on("change removed", () => {
+      if (isInitializing) return;
+      syncCatCounts();
+      scheduleSaveLayout();
     });
-    const rowTracks = [];
-    for (let r = 1; r <= maxRow; r++) {
-      let hasAny = false;
-      let allCollapsed = true;
-      visMap.forEach((v) => {
-        if (v.y <= r && v.y + v.h - 1 >= r) {
-          hasAny = true;
-          if (!v.isCollapsedCat) allCollapsed = false;
-        }
-      });
-      rowTracks.push(hasAny && allCollapsed ? "30px" : `${liveSquareSize}px`);
+  });
+
+  // Quand une icône est glissée hors d'une catégorie directement sur le plateau principal (libre en X/Y !)
+  mainGrid.on("added", async (_ev, nodes = []) => {
+    if (isInitializing) return;
+    for (const n of nodes) {
+      const bmId = n.el?.dataset?.bmId;
+      if (!bmId) continue;
+      const meta = bmMetaMap.get(bmId);
+      if (!meta) continue;
+      meta.item.category_id = "";
+      layout[`b:${bmId}`] = { ...(layout[`b:${bmId}`] || {}), free: true };
+      try {
+        await api.updateBookmark(bmId, {
+          widget_id: meta.widget.id,
+          category_id: "",
+          name: meta.item.name,
+          url: meta.item.url,
+          icon_override: meta.item.icon_override || "",
+          ping_enabled: !!meta.item.ping_enabled,
+        });
+        toast(`"${meta.item.name}" libéré sur le dashboard`);
+      } catch (err) {
+        toast(err.message || "Impossible de sortir l'application");
+      }
     }
-    canvas.style.gridTemplateRows = rowTracks.join(" ");
-  };
-  applyCollapsedVisualLayout();
+    syncCatCounts();
+    scheduleSaveLayout();
+  });
 
-  if (dirty) {
-    saveCanvasLayout(layout);
-  }
+  mainGrid.on("resizestop", (_ev, el) => {
+    if (isInitializing) return;
+    const catId = el?.dataset?.catId;
+    if (catId && subGrids.has(catId)) {
+      const node = el.gridstackNode;
+      if (node && node.w) {
+        subGrids.get(catId).subGrid.column(Math.max(1, Math.min(12, node.w)), "none");
+      }
+    }
+    scheduleSaveLayout();
+  });
+
+  mainGrid.on("change removed", () => {
+    if (isInitializing) return;
+    syncCatCounts();
+    scheduleSaveLayout();
+  });
+
+  isInitializing = false;
+
+  state.cleanups.set("__gridstack__", () => {
+    clearTimeout(saveTimer);
+    subGrids.forEach(({ subGrid }) => {
+      try { subGrid.destroy(false); } catch {}
+    });
+    try { mainGrid.destroy(false); } catch {}
+  });
 
   // Polling léger des pastilles de statut (/api/services/health)
   if (allDots.size > 0) {
