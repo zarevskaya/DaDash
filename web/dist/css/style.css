@@ -5904,9 +5904,8 @@ select option:checked, .select option:checked {
   container-name: widget-content;
 }
 
-/* Uniformisation automatique de hauteur pour toutes les cartes widgets (hors catégories d'apps et iframe) */
+/* Harmonisation adaptative pour toutes les cartes widgets (hors catégories d'apps et iframe) */
 .wb-card:not(.wb-cat-card):not(.wb-free-card):not([data-widget-type="iframe"]) {
-  height: 260px !important;
   padding: 14px 16px;
 }
 .wb-card:not(.wb-cat-card):not(.wb-free-card):not([data-widget-type="iframe"]) > .wb-header {
@@ -5915,9 +5914,11 @@ select option:checked, .select option:checked {
   flex-shrink: 0;
 }
 .wb-card:not(.wb-cat-card):not(.wb-free-card):not([data-widget-type="iframe"]) > .wb-body {
+  display: flex;
+  flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
-  max-height: none;
+  max-height: 215px;
   overflow-y: auto;
   overflow-x: hidden;
   padding-right: 2px;
@@ -5940,6 +5941,24 @@ select option:checked, .select option:checked {
 .wb-card:not(.wb-cat-card):not(.wb-free-card):hover > .wb-body::-webkit-scrollbar-thumb {
   background: color-mix(in srgb, var(--text-muted) 38%, transparent);
 }
+/* Remplissage intelligent quand un widget léger partage sa ligne avec un widget plus haut */
+.wb-body > .stat-grid:only-child {
+  flex: 1 1 auto;
+  align-content: stretch;
+}
+.wb-body > .stat-grid:only-child .stat-box {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 68px;
+}
+.wb-body > .w-sections:only-child {
+  margin-top: 0;
+}
+.wb-body > .sysinfo-widget:only-child {
+  flex: 1 1 auto;
+  justify-content: center;
+}
 .wb-card[data-widget-type="iframe"] > .wb-body {
   max-height: 460px;
   overflow: hidden;
@@ -5950,6 +5969,7 @@ select option:checked, .select option:checked {
   display: flex;
   flex-direction: column;
   justify-content: center;
+  max-height: none;
   overflow: hidden;
   padding-right: 0;
 }
@@ -5964,9 +5984,8 @@ select option:checked, .select option:checked {
   gap: 8px;
 }
 @media (max-width: 720px) {
-  .wb-card:not(.wb-cat-card):not(.wb-free-card):not([data-widget-type="iframe"]) {
-    height: auto !important;
-    max-height: 340px;
+  .wb-card:not(.wb-cat-card):not(.wb-free-card):not([data-widget-type="iframe"]) > .wb-body {
+    max-height: 300px;
   }
 }
 
@@ -6388,11 +6407,13 @@ select option:checked, .select option:checked {
 /* Hauteurs équilibrées pour les widgets visuels sans contenu liste */
 .wb-card[data-widget-type="clock"] {
   padding: 0;
+  min-height: 150px;
   overflow: hidden;
   container-type: size;
 }
 .wb-card[data-widget-type="weather"] {
   padding: 0;
+  min-height: 170px;
   overflow: hidden;
   container-type: size;
 }
