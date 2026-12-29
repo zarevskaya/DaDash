@@ -2112,6 +2112,205 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
   }
 }
 
+function normalizeBentoWidgetSpan(w) {
+  const s = Number(w.col_span || 0);
+  if (s >= 1 && s <= 4) return 4;
+  if (s >= 5 && s <= 8) return 6;
+  if (s >= 9) return 12;
+  if (["clock", "weather", "dns", "proxmox", "pbs", "uptime"].includes(w.type)) return 4;
+  if (w.type === "docker") return 12;
+  return 6;
+}
+
+function renderWidgetsBentoBoard(grid, widgets) {
+  grid.classList.remove("editing-grid");
+  state.widgetFitters = new Map();
+
+  // Barre d'outils épurée en mode Édition
+  if (state.editMode) {
+    const bar = document.createElement("div");
+    bar.className = "canvas-toolbar wb-toolbar";
+    bar.innerHTML = `
+      <button type="button" class="btn btn-primary btn-sm" id="wb-add-widget">${iconSVG("plus", 14)} Ajouter un widget</button>
+      <span class="muted" style="font-size:0.78rem;margin-left:auto;">Choisissez la largeur (1/3 · 1/2 · Large) · Glissez une carte sur une autre pour réorganiser</span>
+    `;
+    bar.querySelector("#wb-add-widget")?.addEventListener("click", openAddWidgetModal);
+    grid.appendChild(bar);
+  }
+
+  const ordered = [...widgets].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+  const board = document.createElement("div");
+  board.className = `wb-grid${state.editMode ? " wb-editing" : ""}`;
+  grid.appendChild(board);
+
+  let draggedId = null;
+
+  const persistOrder = async (nextOrdered) => {
+    const ids = nextOrdered.map((w) => w.id);
+    nextOrdered.forEach((w, idx) => { w.position = idx; });
+    try {
+      await api.reorderWidgets(ids);
+      renderGrid();
+    } catch (err) {
+      toast(err.message || "Impossible d'enregistrer l'ordre");
+    }
+  };
+
+  ordered.forEach((w, idx) => {
+    const meta = state.catalog.find((c) => c.type === w.type) || { icon: "layout-grid", name: w.type };
+    const span = normalizeBentoWidgetSpan(w);
+    const card = document.createElement("section");
+    card.className = `glass-card wb-card widget-card wb-span-${span}${state.editMode ? " wb-card-editing" : ""}`;
+    if (w.config?.hide_header) card.classList.add("hide-tile-header");
+    if (w.config?.hide_on_mobile) card.classList.add("hide-on-mobile");
+    if (w.config?.mobile_order !== undefined && w.config?.mobile_order !== null && w.config?.mobile_order !== "") {
+      card.dataset.mobileOrder = String(w.config.mobile_order);
+      card.style.setProperty("--mobile-order", String(Number(w.config.mobile_order)));
+    }
+    card.dataset.widgetId = w.id;
+    card.dataset.widgetType = w.type;
+    card.dataset.widgetTitle = w.title;
+
+    if (w.config?.card_opacity !== undefined && w.config?.card_opacity !== null && w.config?.card_opacity !== "") {
+      const wop = Math.max(0, Math.min(100, Number(w.config.card_opacity)));
+      card.style.setProperty("--card-opacity", String(wop / 100));
+      card.classList.toggle("tile-frameless", wop === 0);
+      card.classList.toggle("tile-has-frame", wop > 0);
+    }
+    if (w.config?.card_radius !== undefined && w.config?.card_radius !== null && w.config?.card_radius !== "") {
+      card.style.borderRadius = `${Number(w.config.card_radius)}px`;
+    }
+    if (w.config?.card_blur !== undefined && w.config?.card_blur !== null && w.config?.card_blur !== "") {
+      const b = Number(w.config.card_blur);
+      card.style.backdropFilter = b > 0 ? `blur(${b}px)` : "none";
+      card.style.webkitBackdropFilter = b > 0 ? `blur(${b}px)` : "none";
+    }
+
+    const linkedInt = w.integration_id ? state.integrations.find((i) => i.id === w.integration_id) : null;
+    const brandSlug = linkedInt?.type || (["jellyfin", "immich", "komga", "audiobookshelf", "radarr", "sonarr", "seerr", "docker", "proxmox", "pbs"].includes(w.type) ? w.type : "");
+    const iconInner = brandSlug
+      ? `<img class="wb-brand-img" src="${resolveAppIconURL(brandSlug)}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex'" /><span style="display:none;align-items:center;justify-content:center;">${iconSVG(meta.icon, 15)}</span>`
+      : iconSVG(meta.icon, 15);
+
+    const titleHref = !state.editMode && linkedInt?.base_url ? linkedInt.base_url : "";
+    const titleGroupHTML = titleHref
+      ? `<a class="widget-title-group widget-title-link" href="${escHTML(titleHref)}" target="_blank" rel="noopener noreferrer" title="Ouvrir ${escHTML(w.title)}">
+          <div class="widget-title-icon wb-title-icon">${iconInner}</div>
+          <h2 class="widget-title">${escHTML(w.title)}</h2>
+        </a>`
+      : `<div class="widget-title-group">
+          <div class="widget-title-icon wb-title-icon">${iconInner}</div>
+          <h2 class="widget-title">${escHTML(w.title)}</h2>
+        </div>`;
+
+    const sizeOptions = [
+      [4, "1/3"],
+      [6, "1/2"],
+      [12, "Large"],
+    ];
+
+    card.innerHTML = `
+      <div class="widget-header wb-header">
+        ${titleGroupHTML}
+        <div class="widget-controls">
+          ${state.editMode ? `
+            <div class="widget-size-pills" role="group" aria-label="Largeur du widget">
+              ${sizeOptions.map(([sp, lbl]) => `<button type="button" class="widget-size-pill${span === sp ? " active" : ""}" data-wb-span="${sp}">${lbl}</button>`).join("")}
+            </div>
+            <button type="button" class="widget-ctrl-btn" data-wb-move="-1" title="Déplacer avant" ${idx === 0 ? "disabled" : ""}>${iconSVG("chevron-left", 14)}</button>
+            <button type="button" class="widget-ctrl-btn" data-wb-move="1" title="Déplacer après" ${idx === ordered.length - 1 ? "disabled" : ""}>${iconSVG("chevron-right", 14)}</button>
+          ` : ""}
+          <button type="button" class="widget-ctrl-btn" data-action="refresh" title="Rafraîchir">${iconSVG("refresh", 13)}</button>
+          <button type="button" class="widget-ctrl-btn" data-action="edit" title="Configurer">${iconSVG("edit", 13)}</button>
+          ${state.editMode ? `<button type="button" class="widget-ctrl-btn danger" data-action="delete" title="Supprimer">${iconSVG("trash", 13)}</button>` : ""}
+        </div>
+      </div>
+      <div class="widget-body wb-body" data-body-for="${w.id}"><span class="muted">Chargement...</span></div>
+    `;
+
+    card.querySelector('[data-action="refresh"]')?.addEventListener("click", () => refreshWidget(w.id, true));
+    card.querySelector('[data-action="edit"]')?.addEventListener("click", () => openEditWidgetModal(w));
+    card.querySelector('[data-action="delete"]')?.addEventListener("click", async () => {
+      if (!confirm(`Supprimer le widget "${w.title}" ?`)) return;
+      await api.deleteWidget(w.id);
+      toast("Widget supprimé");
+      await loadDashboard();
+    });
+
+    if (state.editMode) {
+      card.querySelectorAll("[data-wb-span]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const nextSpan = Number(btn.dataset.wbSpan);
+          if (nextSpan === span) return;
+          try {
+            const updated = await api.updateWidget(w.id, { ...w, col_span: nextSpan });
+            w.col_span = updated?.col_span ?? nextSpan;
+            renderGrid();
+          } catch (err) {
+            toast(err.message || "Impossible de modifier la largeur");
+          }
+        });
+      });
+
+      card.querySelectorAll("[data-wb-move]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const delta = Number(btn.dataset.wbMove);
+          const swapIdx = idx + delta;
+          if (swapIdx < 0 || swapIdx >= ordered.length) return;
+          const next = [...ordered];
+          [next[idx], next[swapIdx]] = [next[swapIdx], next[idx]];
+          void persistOrder(next);
+        });
+      });
+
+      // Drag & drop simple entre cartes Bento
+      card.draggable = true;
+      card.addEventListener("dragstart", (e) => {
+        draggedId = w.id;
+        card.classList.add("dragging");
+        e.dataTransfer?.setData("text/plain", w.id);
+      });
+      card.addEventListener("dragend", () => {
+        draggedId = null;
+        card.classList.remove("dragging");
+        board.querySelectorAll(".wb-card.drag-over").forEach((el) => el.classList.remove("drag-over"));
+      });
+      card.addEventListener("dragover", (e) => {
+        if (!draggedId || draggedId === w.id) return;
+        e.preventDefault();
+        card.classList.add("drag-over");
+      });
+      card.addEventListener("dragleave", () => card.classList.remove("drag-over"));
+      card.addEventListener("drop", (e) => {
+        e.preventDefault();
+        card.classList.remove("drag-over");
+        if (!draggedId || draggedId === w.id) return;
+        const fromIdx = ordered.findIndex((x) => x.id === draggedId);
+        const toIdx = ordered.findIndex((x) => x.id === w.id);
+        if (fromIdx < 0 || toIdx < 0) return;
+        const next = [...ordered];
+        const [moved] = next.splice(fromIdx, 1);
+        next.splice(toIdx, 0, moved);
+        void persistOrder(next);
+      });
+    }
+
+    board.appendChild(card);
+
+    const bodyEl = card.querySelector(`[data-body-for="${w.id}"]`);
+    if (bodyEl) {
+      if (w.type === "clock") {
+        mountWidgetPayload(w, bodyEl, { status: "ok", data: { tz: w.config?.custom_tz || w.config?.tz || "Europe/Paris" } });
+      } else if (w.type === "notes") {
+        mountWidgetPayload(w, bodyEl, { status: "ok", data: { content: w.config?.content || "" } });
+      } else if (state.payloadObjects?.has(w.id)) {
+        mountWidgetPayload(w, bodyEl, state.payloadObjects.get(w.id));
+      }
+    }
+    refreshWidget(w.id, false);
+  });
+}
+
 async function renderCanvasGrid(grid, visibleWidgets) {
   grid.classList.remove("editing-grid");
 
@@ -2123,6 +2322,17 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       api.widgetData(w.id, false).then((p) => ({ w, p })).catch(() => ({ w, p: { data: { categories: [] } } }))
     )
   );
+
+  // Onglet dédié aux widgets (aucune catégorie ni icône d'app) -> tableau de bord Bento fluide à hauteur auto
+  const hasAnyAppsOrCats = bmPayloads.some(({ p }) => {
+    const cats = p?.data?.categories || [];
+    const free = (p?.data?.free_items || []).filter((item) => !String(item.url || "").startsWith("spacer://"));
+    return cats.length > 0 || free.length > 0;
+  });
+  if (otherWidgets.length > 0 && !hasAnyAppsOrCats) {
+    renderWidgetsBentoBoard(grid, otherWidgets);
+    return;
+  }
 
   const layout = getCanvasLayout();
 
