@@ -6760,11 +6760,86 @@ select option:checked, .select option:checked {
   align-items: center;
   justify-content: center;
   overflow: hidden !important;
+  container-type: size;
+  container-name: app-tile;
+}
+/* Sans cadre par défaut hors édition (style icône pure façon bureau) */
+.gs-app-tile:not(.wb-app-editing):not(.bm-has-frame) {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+.gs-app-tile:not(.wb-app-editing):not(.bm-has-frame):hover {
+  background: rgba(var(--surface-hover-rgb), 0.24);
+  border-color: color-mix(in srgb, var(--border-strong) 40%, transparent);
+  box-shadow: none;
+  transform: translateY(-2px);
+}
+.gs-app-tile.wb-app-editing {
+  background: rgba(var(--surface-rgb), 0.26);
+  border: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent) !important;
+  box-shadow: none;
 }
 .gs-app-tile > .wb-app-link {
   width: 100%;
   height: 100%;
   min-width: 0;
+}
+/* Supprime le carré gris interne derrière le logo + redimensionnement proportionnel au cadre */
+.gs-app-tile .wb-app-icon {
+  background: transparent;
+  border-radius: 16%;
+}
+.gs-app-tile .wb-app-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.24));
+}
+.gs-app-tile .wb-app-link.layout-icon-only {
+  padding: clamp(4px, 8cqmin, 16px);
+}
+.gs-app-tile .wb-app-link.layout-icon-only .wb-app-icon {
+  width: clamp(32px, 74cqmin, 164px);
+  height: clamp(32px, 74cqmin, 164px);
+}
+.gs-app-tile .wb-app-link.layout-square,
+.gs-app-tile .wb-app-link.layout-vertical,
+.gs-app-tile .wb-app-link.layout-stacked {
+  gap: clamp(4px, 6cqmin, 12px);
+  padding: clamp(4px, 7cqmin, 14px);
+}
+.gs-app-tile .wb-app-link.layout-square .wb-app-icon,
+.gs-app-tile .wb-app-link.layout-vertical .wb-app-icon,
+.gs-app-tile .wb-app-link.layout-stacked .wb-app-icon {
+  width: clamp(30px, 56cqmin, 140px);
+  height: clamp(30px, 56cqmin, 140px);
+}
+.gs-app-tile .wb-app-link.layout-square .wb-app-name,
+.gs-app-tile .wb-app-link.layout-vertical .wb-app-name,
+.gs-app-tile .wb-app-link.layout-stacked .wb-app-name {
+  font-size: clamp(0.74rem, 11cqmin, 1.15rem);
+}
+.gs-app-tile .wb-app-link.layout-square .wb-app-host,
+.gs-app-tile .wb-app-link.layout-vertical .wb-app-host,
+.gs-app-tile .wb-app-link.layout-stacked .wb-app-host {
+  font-size: clamp(0.64rem, 8.5cqmin, 0.9rem);
+}
+.gs-app-tile .wb-app-link.layout-horizontal {
+  gap: clamp(8px, 6cqw, 18px);
+  padding: clamp(6px, 10cqh, 16px) clamp(8px, 6cqw, 18px);
+}
+.gs-app-tile .wb-app-link.layout-horizontal .wb-app-icon {
+  width: clamp(30px, 60cqh, 112px);
+  height: clamp(30px, 60cqh, 112px);
+}
+.gs-app-tile .wb-app-link.layout-horizontal .wb-app-name {
+  font-size: clamp(0.8rem, 18cqh, 1.2rem);
+}
+.gs-app-tile .wb-app-link.layout-horizontal .wb-app-host {
+  font-size: clamp(0.68rem, 13cqh, 0.92rem);
 }
 .gs-app-item.search-hidden,
 .gs-cat-item.search-hidden,
