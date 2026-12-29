@@ -4,8 +4,10 @@ import (
 	"database/sql"
 	"embed"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	_ "modernc.org/sqlite"
 )
@@ -62,6 +64,15 @@ func (s *Store) migrate() error {
 		return err
 	}
 
+	if _, err := s.DB.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
+		version INTEGER PRIMARY KEY,
+		name TEXT NOT NULL,
+		applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	)`); err != nil {
+		return fmt.Errorf("create schema_migrations: %w", err)
+	}
+	_, _ = s.DB.Exec(`INSERT OR IGNORE INTO schema_migrations (version, name) VALUES (1, '001_init.sql')`)
+
 	// Migrations douces idempotentes (colonnes d'auth universelle + multi-onglets)
 	alterStmts := []string{
 		`ALTER TABLE integrations ADD COLUMN auth_type TEXT NOT NULL DEFAULT 'header'`,
@@ -80,8 +91,13 @@ func (s *Store) migrate() error {
 		`INSERT OR IGNORE INTO settings (key, value) VALUES ('tabs_enabled', 'false'), ('accent_color', 'indigo'), ('infobar_enabled', 'false'), ('infobar_config', '{"show_clock":true,"show_date":true,"clock_tz":"Europe/Paris","show_weather":true,"weather_city":"Paris","weather_unit":"celsius","show_sysinfo":false,"pinned_widgets":[]}')`,
 	}
 	for _, stmt := range alterStmts {
-		_, _ = s.DB.Exec(stmt)
+		if _, err := s.DB.Exec(stmt); err != nil {
+			if !strings.Contains(strings.ToLower(err.Error()), "duplicate column name") {
+				slog.Warn("migration statement warning", "stmt", stmt, "error", err)
+			}
+		}
 	}
+	_, _ = s.DB.Exec(`INSERT OR IGNORE INTO schema_migrations (version, name) VALUES (2, '002_soft_alters')`)
 
 	// Migration unique vers la grille fine 80px : convertit les anciens row_span=1 en hauteurs confortables
 	var migrated string

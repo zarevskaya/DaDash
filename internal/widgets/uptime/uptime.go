@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -38,10 +39,15 @@ func New(store *db.Store, mon *healthcheck.Monitor) *Provider {
 				MaxIdleConnsPerHost: 8,
 				IdleConnTimeout:     60 * time.Second,
 				TLSHandshakeTimeout: 3 * time.Second,
-				TLSClientConfig:     &tls.Config{InsecureSkipVerify: true}, //nolint:gosec
+				TLSClientConfig:     &tls.Config{InsecureSkipVerify: envInsecureTLS()}, //nolint:gosec
 			},
 		},
 	}
+}
+
+func envInsecureTLS() bool {
+	raw := strings.TrimSpace(os.Getenv("HEALTHCHECK_INSECURE_TLS"))
+	return raw == "" || strings.EqualFold(raw, "true") || raw == "1"
 }
 
 func (p *Provider) Type() string { return "uptime" }

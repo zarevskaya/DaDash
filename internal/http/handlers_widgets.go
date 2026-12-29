@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -336,8 +337,13 @@ var actionHTTPClient = &http.Client{
 		MaxIdleConns:        32,
 		MaxIdleConnsPerHost: 8,
 		IdleConnTimeout:     60 * time.Second,
-		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true}, //nolint:gosec
+		TLSClientConfig:     &tls.Config{InsecureSkipVerify: envInsecureTLS()}, //nolint:gosec
 	},
+}
+
+func envInsecureTLS() bool {
+	raw := strings.TrimSpace(os.Getenv("HEALTHCHECK_INSECURE_TLS"))
+	return raw == "" || strings.EqualFold(raw, "true") || raw == "1"
 }
 
 // handleExecuteAction déclenche une action HTTP webhook côté serveur (évite CORS et garde le payload privé).

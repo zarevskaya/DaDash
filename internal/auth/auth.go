@@ -88,8 +88,8 @@ func (m *Manager) IsEnabled() bool {
 
 // SetPassword active ou met à jour le mot de passe administrateur.
 func (m *Manager) SetPassword(password string) error {
-	if len(password) < 6 {
-		return errors.New("le mot de passe doit contenir au moins 6 caractères")
+	if len(password) < 8 {
+		return errors.New("le mot de passe doit contenir au moins 8 caractères")
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {

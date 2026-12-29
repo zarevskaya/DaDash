@@ -150,13 +150,22 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	if body.Subtitle != nil {
 		_ = s.store.SetSetting("subtitle", strings.TrimSpace(*body.Subtitle))
 	}
-	if body.Theme != nil && (*body.Theme == "dark" || *body.Theme == "light" || *body.Theme == "auto") {
-		_ = s.store.SetSetting("theme", *body.Theme)
+	if body.Theme != nil {
+		switch *body.Theme {
+		case "dark", "light", "auto":
+			_ = s.store.SetSetting("theme", *body.Theme)
+		default:
+			writeError(w, http.StatusBadRequest, "theme invalide")
+			return
+		}
 	}
 	if body.AccentColor != nil {
 		switch *body.AccentColor {
 		case "indigo", "cyan", "emerald", "amber", "rose", "violet":
 			_ = s.store.SetSetting("accent_color", *body.AccentColor)
+		default:
+			writeError(w, http.StatusBadRequest, "accent_color invalide")
+			return
 		}
 	}
 	if body.TabsEnabled != nil {
@@ -303,9 +312,13 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if body.AlertsProvider != nil {
-		switch strings.ToLower(strings.TrimSpace(*body.AlertsProvider)) {
+		p := strings.ToLower(strings.TrimSpace(*body.AlertsProvider))
+		switch p {
 		case "ntfy", "discord", "gotify", "telegram", "webhook":
-			_ = s.store.SetSetting("alerts_provider", strings.ToLower(strings.TrimSpace(*body.AlertsProvider)))
+			_ = s.store.SetSetting("alerts_provider", p)
+		default:
+			writeError(w, http.StatusBadRequest, "alerts_provider invalide")
+			return
 		}
 	}
 	if body.AlertsWebhookURL != nil {
@@ -336,8 +349,14 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	if body.AlertsThreshold != nil && *body.AlertsThreshold >= 1 && *body.AlertsThreshold <= 10 {
 		_ = s.store.SetSetting("alerts_threshold", strconv.Itoa(*body.AlertsThreshold))
 	}
-	if body.LayoutMode != nil && (*body.LayoutMode == "canvas" || *body.LayoutMode == "bento") {
-		_ = s.store.SetSetting("layout_mode", *body.LayoutMode)
+	if body.LayoutMode != nil {
+		switch *body.LayoutMode {
+		case "canvas", "bento":
+			_ = s.store.SetSetting("layout_mode", *body.LayoutMode)
+		default:
+			writeError(w, http.StatusBadRequest, "layout_mode invalide")
+			return
+		}
 	}
 	if body.BentoSizes != nil {
 		_ = s.store.SetSetting("bento_sizes", strings.TrimSpace(*body.BentoSizes))
@@ -607,6 +626,22 @@ func (s *Server) handleDownloadBackup(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", `attachment; filename="`+safeName+`"`)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
+}
+
+func (s *Server) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
+	name := chi.URLParam(r, "name")
+	safety, err := s.backups.Restore(name)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.cache.DeletePrefix("widget:")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"restored":      true,
+		"source":        filepath.Base(name),
+		"safety_backup": safety.Name,
+		"restart_hint":  "Redémarrez le conteneur DaDash pour recharger proprement la base restaurée.",
+	})
 }
 
 // handleImportConfig restaure les widgets, favoris et préférences depuis un JSON exporté.

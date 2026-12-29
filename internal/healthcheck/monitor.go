@@ -278,10 +278,15 @@ func (m *Monitor) History(hours, limit int) map[string][]HistoryPoint {
 	cutoff := time.Now().UTC().Add(-time.Duration(hours) * time.Hour).Format("2006-01-02 15:04:05")
 	rows, err := m.store.DB.Query(`
 		SELECT bookmark_id, status, latency_ms, http_code, checked_at
-		FROM health_history
-		WHERE checked_at >= ?
-		ORDER BY checked_at ASC
-	`, cutoff)
+		FROM (
+			SELECT bookmark_id, status, latency_ms, http_code, checked_at,
+			       ROW_NUMBER() OVER (PARTITION BY bookmark_id ORDER BY checked_at DESC) AS rn
+			FROM health_history
+			WHERE checked_at >= ?
+		)
+		WHERE rn <= ?
+		ORDER BY bookmark_id ASC, checked_at ASC
+	`, cutoff, limit)
 	if err != nil {
 		return out
 	}
@@ -366,7 +371,7 @@ func (m *Monitor) runScan(parentCtx context.Context) {
 		m.mu.Unlock()
 	}
 
-	rows, err := m.store.DB.QueryContext(parentCtx, `SELECT id, name, url FROM bookmarks WHERE ping_enabled = 1 ORDER BY name ASC LIMIT 200`)
+	rows, err := m.store.DB.QueryContext(parentCtx, `SELECT id, name, url FROM bookmarks WHERE ping_enabled = 1 ORDER BY name ASC LIMIT 1000`)
 	if err != nil {
 		slog.Warn("healthcheck query bookmarks failed", "error", err)
 		return
@@ -380,7 +385,13 @@ func (m *Monitor) runScan(parentCtx context.Context) {
 			activeIDs[t.id] = struct{}{}
 		}
 	}
+	if err := rows.Err(); err != nil {
+		slog.Warn("healthcheck rows iteration error", "error", err)
+	}
 	rows.Close()
+	if len(targets) >= 1000 {
+		slog.Warn("healthcheck target limit reached (1000); extra bookmarks are skipped")
+	}
 
 	m.mu.Lock()
 	for id := range m.statuses {

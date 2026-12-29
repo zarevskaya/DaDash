@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -66,6 +67,7 @@ func NewServer(
 	r.Use(trustedRealIP(cfg.TrustedProxies))
 	r.Use(middleware.Recoverer)
 	r.Use(securityHeaders)
+	r.Use(csrfOriginCheck(cfg.TrustedProxies))
 
 	// Endpoints publics
 	r.Get("/api/health", s.handleHealth)
@@ -87,6 +89,7 @@ func NewServer(
 		pr.Get("/api/system/backups", s.handleListBackups)
 		pr.Post("/api/system/backups", s.handleCreateBackup)
 		pr.Get("/api/system/backups/{name}", s.handleDownloadBackup)
+		pr.Post("/api/system/backups/{name}/restore", s.handleRestoreBackup)
 
 		pr.Get("/api/tabs", s.handleListTabs)
 		pr.Post("/api/tabs", s.handleCreateTab)
@@ -182,6 +185,34 @@ func securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		next.ServeHTTP(w, r)
 	})
+}
+
+func csrfOriginCheck(trusted []string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method {
+			case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+				if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+					u, err := url.Parse(origin)
+					if err != nil || u.Host == "" {
+						writeError(w, http.StatusForbidden, "origine invalide")
+						return
+					}
+					expectedHost := r.Host
+					if config.IsTrustedProxy(r.RemoteAddr, trusted) {
+						if fh := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); fh != "" {
+							expectedHost = strings.TrimSpace(strings.Split(fh, ",")[0])
+						}
+					}
+					if !strings.EqualFold(u.Host, expectedHost) {
+						writeError(w, http.StatusForbidden, "requête cross-origin refusée (CSRF)")
+						return
+					}
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

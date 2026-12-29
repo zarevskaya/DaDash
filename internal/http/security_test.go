@@ -160,3 +160,29 @@ func TestTestAllIntegrationsRunsInParallel(t *testing.T) {
 		t.Fatalf("test-all took %v, expected parallel execution (<550ms)", elapsed)
 	}
 }
+
+func TestCSRFOriginCheckAndInvalidSettingsEnum(t *testing.T) {
+	h := newTestHandler(t)
+
+	// Cross-origin mutating request must be blocked with 403.
+	req := httptest.NewRequest(http.MethodPut, "/api/settings", bytes.NewReader([]byte(`{"theme":"dark"}`)))
+	req.Host = "dash.local:8080"
+	req.Header.Set("Origin", "https://evil.example")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin PUT status = %d, want 403", rec.Code)
+	}
+
+	// Same-origin mutating request with invalid enum must return 400.
+	bad := httptest.NewRequest(http.MethodPut, "/api/settings", bytes.NewReader([]byte(`{"theme":"neon-rainbow"}`)))
+	bad.Host = "dash.local:8080"
+	bad.Header.Set("Origin", "http://dash.local:8080")
+	bad.Header.Set("Content-Type", "application/json")
+	badRec := httptest.NewRecorder()
+	h.ServeHTTP(badRec, bad)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid enum PUT status = %d, want 400", badRec.Code)
+	}
+}

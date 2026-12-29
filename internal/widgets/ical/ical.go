@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -27,10 +28,15 @@ func New() *Provider {
 		client: &http.Client{
 			Timeout: 8 * time.Second,
 			Transport: &http.Transport{
-				TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec
+				TLSClientConfig: &tls.Config{InsecureSkipVerify: envInsecureTLS()}, //nolint:gosec
 			},
 		},
 	}
+}
+
+func envInsecureTLS() bool {
+	raw := strings.TrimSpace(os.Getenv("HEALTHCHECK_INSECURE_TLS"))
+	return raw == "" || strings.EqualFold(raw, "true") || raw == "1"
 }
 
 func (p *Provider) Type() string { return "ical" }

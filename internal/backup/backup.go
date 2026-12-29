@@ -2,6 +2,7 @@ package backup
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"log/slog"
 	"os"
@@ -98,12 +99,20 @@ func (m *Manager) runIfDue() {
 
 // Create writes a consistent, WAL-safe timestamped snapshot of the SQLite database using VACUUM INTO.
 func (m *Manager) Create() (Info, error) {
+	return m.createWithPrefix("dashdash-")
+}
+
+func (m *Manager) createWithPrefix(prefix string) (Info, error) {
 	if err := os.MkdirAll(m.backupDir, 0o750); err != nil {
 		return Info{}, err
 	}
 	now := time.Now().UTC()
-	name := "dashdash-" + now.Format("20060102-150405") + ".db"
+	name := prefix + now.Format("20060102-150405") + ".db"
 	full := filepath.Join(m.backupDir, name)
+	if _, err := os.Stat(full); err == nil {
+		name = prefix + now.Format("20060102-150405.000000000") + ".db"
+		full = filepath.Join(m.backupDir, name)
+	}
 	tmp := full + ".tmp"
 	_ = os.Remove(tmp)
 
@@ -203,4 +212,63 @@ func (m *Manager) ResolvePath(name string) (string, bool) {
 		return "", false
 	}
 	return full, true
+}
+
+// Verify checks that a SQLite backup file exists and passes PRAGMA integrity_check.
+func Verify(path string) error {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("sauvegarde introuvable: %w", err)
+	}
+	if fi.IsDir() || fi.Size() == 0 {
+		return fmt.Errorf("fichier de sauvegarde invalide ou vide")
+	}
+	dsn := fmt.Sprintf("file:%s?mode=ro", path)
+	checkDB, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return fmt.Errorf("ouverture sauvegarde impossible: %w", err)
+	}
+	defer func() { _ = checkDB.Close() }()
+	var result string
+	if err := checkDB.QueryRow(`PRAGMA integrity_check`).Scan(&result); err != nil {
+		return fmt.Errorf("vérification intégrité impossible: %w", err)
+	}
+	if strings.ToLower(strings.TrimSpace(result)) != "ok" {
+		return fmt.Errorf("intégrité SQLite invalide: %s", result)
+	}
+	return nil
+}
+
+// Restore validates a backup archive, takes a pre-restore safety snapshot, and replaces the live DB file.
+// The server should be restarted after Restore so open connections reopen cleanly.
+func (m *Manager) Restore(name string) (Info, error) {
+	src, ok := m.ResolvePath(name)
+	if !ok {
+		return Info{}, fmt.Errorf("nom de sauvegarde invalide")
+	}
+	if err := Verify(src); err != nil {
+		return Info{}, err
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return Info{}, fmt.Errorf("lecture sauvegarde: %w", err)
+	}
+	safety, err := m.createWithPrefix("dashdash-pre-restore-")
+	if err != nil {
+		return Info{}, fmt.Errorf("sauvegarde de sécurité avant restauration impossible: %w", err)
+	}
+	if m.store != nil && m.store.DB != nil {
+		_, _ = m.store.DB.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
+	}
+	tmp := m.dbPath + ".restore.tmp"
+	if err := os.WriteFile(tmp, data, 0o640); err != nil {
+		return Info{}, err
+	}
+	if err := os.Rename(tmp, m.dbPath); err != nil {
+		_ = os.Remove(tmp)
+		return Info{}, err
+	}
+	_ = os.Remove(m.dbPath + "-wal")
+	_ = os.Remove(m.dbPath + "-shm")
+	return safety, nil
 }
