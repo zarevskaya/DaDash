@@ -1704,6 +1704,65 @@ function saveCollapsedCategories(set) {
   } catch {}
 }
 
+function installHorizontalPush(grid) {
+  const engine = grid?.engine;
+  if (!engine || engine._dashdashHorizPatched) return;
+  engine._dashdashHorizPatched = true;
+  const origFix = engine._fixCollisions.bind(engine);
+
+  const tryChainShift = (startNode, firstTargetX, dir, movingNode) => {
+    const moves = [];
+    const visited = new Set([movingNode._id]);
+    const queue = [{ node: startNode, x: firstTargetX }];
+
+    while (queue.length > 0) {
+      const { node, x } = queue.shift();
+      if (node.locked) return false;
+      if (x < 0 || x + node.w > engine.column) return false;
+      if (visited.has(node._id)) return false;
+      visited.add(node._id);
+      moves.push({ node, x });
+
+      const cand = { x, y: node.y, w: node.w, h: node.h };
+      const blockers = engine.nodes.filter((other) => {
+        if (visited.has(other._id)) return false;
+        return !(cand.x + cand.w <= other.x || other.x + other.w <= cand.x || cand.y + cand.h <= other.y || other.y + other.h <= cand.y);
+      });
+      for (const b of blockers) {
+        const nextX = dir > 0 ? x + node.w : x - b.w;
+        queue.push({ node: b, x: nextX });
+      }
+    }
+
+    for (let i = moves.length - 1; i >= 0; i--) {
+      const { node, x } = moves[i];
+      engine.moveNode(node, { ...node, x, skip: movingNode, nested: true, pack: false });
+    }
+    return true;
+  };
+
+  engine._fixCollisions = function (node, nn = node, collide, opt = {}) {
+    if (node._moving && !this._loading && !opt.nested) {
+      const blockers = this.collideAll(node, nn, opt.skip);
+      if (blockers.length === 1 && !blockers[0].locked) {
+        const c = blockers[0];
+        const dx = nn.x - node.x;
+        const rightX = nn.x + nn.w;
+        const leftX = nn.x - c.w;
+        const order = dx < 0
+          ? [[leftX, -1], [rightX, 1]]
+          : [[rightX, 1], [leftX, -1]];
+        for (const [tx, dir] of order) {
+          if (tryChainShift(c, tx, dir, node)) {
+            return true;
+          }
+        }
+      }
+    }
+    return origFix(node, nn, collide, opt);
+  };
+}
+
 function defaultGridStackSizeForWidget(w) {
   const type = w?.type || "";
   if (type === "clock") return { w: 4, h: 2, minW: 2, minH: 1 };
@@ -1890,6 +1949,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       breakpoints: [{ w: 720, c: 1 }],
     },
   }, mainEl);
+  installHorizontalPush(mainGrid);
 
   const snapshotAndSaveLayout = () => {
     const nextTabGS = { ...savedTabGS };
@@ -2300,6 +2360,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       },
       acceptWidgets: (el) => el && el.classList && el.classList.contains("gs-app-item"),
     }, subGridEl);
+    installHorizontalPush(subGrid);
 
     subGrids.set(cat.id, { subGrid, cat, widget, countEl });
 
