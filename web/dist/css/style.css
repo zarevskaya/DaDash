@@ -5993,15 +5993,38 @@ select option:checked, .select option:checked {
 
 .wb-app-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 152px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 108px), 1fr));
   gap: 10px;
   min-width: 0;
 }
+.wb-app-grid.wb-apps-square {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 108px), 1fr));
+}
+.wb-app-grid.wb-apps-horizontal {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 172px), 1fr));
+}
+.wb-app-grid.wb-apps-vertical,
 .wb-app-grid.wb-apps-stacked {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 104px), 1fr));
 }
 .wb-app-grid.wb-apps-icon-only {
-  grid-template-columns: repeat(auto-fill, minmax(68px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(74px, 1fr));
+}
+.wb-app-grid.wb-apps-horizontal.wb-apps-icon-only {
+  grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
+}
+
+.wb-app-tile.wb-app-square {
+  aspect-ratio: 1 / 1;
+}
+.wb-app-tile.wb-app-vertical {
+  aspect-ratio: 4 / 5;
+}
+.wb-app-tile.wb-app-horizontal {
+  min-height: 58px;
+}
+.wb-app-tile.wb-app-horizontal.wb-app-icon-only {
+  height: 58px;
 }
 
 .wb-app-tile {
@@ -6110,19 +6133,46 @@ select option:checked, .select option:checked {
   margin-top: 1px;
 }
 
+.wb-app-link.layout-square {
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  padding: 10px 8px;
+}
+.wb-app-link.layout-square .wb-app-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+}
+.wb-app-link.layout-square .wb-app-info {
+  width: 100%;
+  flex: 0 1 auto;
+}
+.wb-app-link.layout-square .wb-app-name {
+  font-size: 0.8rem;
+}
+.wb-app-link.layout-square .wb-app-host {
+  font-size: 0.66rem;
+}
+
+.wb-app-link.layout-vertical,
 .wb-app-link.layout-stacked {
   flex-direction: column;
   justify-content: center;
   align-items: center;
   text-align: center;
-  gap: 7px;
-  padding: 12px 8px;
+  gap: 9px;
+  padding: 14px 10px;
 }
+.wb-app-link.layout-vertical .wb-app-icon,
 .wb-app-link.layout-stacked .wb-app-icon {
-  width: 44px;
-  height: 44px;
+  width: 46px;
+  height: 46px;
   border-radius: 13px;
 }
+.wb-app-link.layout-vertical .wb-app-info,
 .wb-app-link.layout-stacked .wb-app-info {
   width: 100%;
   flex: 0 1 auto;
@@ -6134,9 +6184,125 @@ select option:checked, .select option:checked {
   padding: 10px;
 }
 .wb-app-link.layout-icon-only .wb-app-icon {
-  width: 46px;
-  height: 46px;
+  width: 44px;
+  height: 44px;
   border-radius: 13px;
+}
+
+/* Sélecteur visuel de forme des tuiles dans la modale Affichage */
+.tile-shape-picker {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.tile-shape-opt {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 10px 8px 9px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: rgba(var(--surface-rgb), 0.55);
+  cursor: pointer;
+  transition: border-color var(--transition), background var(--transition), box-shadow var(--transition), transform var(--transition);
+  user-select: none;
+}
+.tile-shape-opt input[type="radio"] {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.tile-shape-opt:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong));
+  background: rgba(var(--surface-hover-rgb), 0.72);
+}
+.tile-shape-opt.active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, rgba(var(--surface-rgb), 0.85));
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.tile-shape-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 80%, transparent);
+  background: rgba(var(--surface-hover-rgb), 0.7);
+  padding: 5px;
+  box-sizing: border-box;
+}
+.tile-shape-opt.active .tile-shape-preview {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.tile-shape-preview.shape-square {
+  width: 38px;
+  height: 38px;
+  flex-direction: column;
+  gap: 4px;
+}
+.tile-shape-preview.shape-horizontal {
+  width: 58px;
+  height: 30px;
+  margin: 4px 0;
+  flex-direction: row;
+  gap: 5px;
+  padding: 5px 6px;
+}
+.tile-shape-preview.shape-vertical {
+  width: 32px;
+  height: 40px;
+  flex-direction: column;
+  gap: 4px;
+}
+.tile-shape-preview .tsp-ico {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 65%, var(--text-muted));
+  flex-shrink: 0;
+}
+.tile-shape-preview.shape-horizontal .tsp-ico {
+  width: 13px;
+  height: 13px;
+}
+.tile-shape-preview .tsp-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  align-items: center;
+}
+.tile-shape-preview.shape-horizontal .tsp-lines {
+  align-items: flex-start;
+  flex: 1;
+}
+.tile-shape-preview .tsp-line {
+  display: block;
+  height: 3px;
+  width: 80%;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--text) 45%, transparent);
+}
+.tile-shape-preview .tsp-line.short {
+  width: 55%;
+  opacity: 0.6;
+}
+.tile-shape-label {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+@media (max-width: 640px) {
+  .wb-app-grid.wb-apps-square {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 92px), 1fr));
+  }
+  .wb-app-grid.wb-apps-horizontal {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
+  }
 }
 
 @container tile (max-width: 380px) {

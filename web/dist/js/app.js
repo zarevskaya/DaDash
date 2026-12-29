@@ -1378,6 +1378,12 @@ function computeCategoryInnerRowHeight(innerGridEl, catCols, outerRowH = 44, inn
   return Math.max(28, outerRowH - 2);
 }
 
+function normalizeTileShape(raw) {
+  if (raw === "horizontal") return "horizontal";
+  if (raw === "vertical" || raw === "stacked") return "vertical";
+  return "square";
+}
+
 function getEffectiveCategoryDisplay(catId, widget, layout) {
   const ov = layout[`cd:${catId}`];
   const base = widget?.config || {};
@@ -1391,7 +1397,7 @@ function getEffectiveCategoryDisplay(catId, widget, layout) {
       : null;
   return {
     display_mode: ov?.display_mode || base.display_mode || "icon_name_url",
-    card_layout: ov?.card_layout || base.card_layout || "auto",
+    card_layout: normalizeTileShape(ov?.card_layout || base.card_layout),
     show_ping: ov?.show_ping !== undefined ? ov.show_ping : base.show_ping !== false,
     hide_title: ov?.hide_title !== undefined ? !!ov.hide_title : !!base.hide_cat_title,
     hide_on_mobile: !!ov?.hide_on_mobile,
@@ -1464,12 +1470,33 @@ function openCategoryDisplayModal(cat, widget, layout) {
         </select>
       </div>
       <div class="field">
-        <label>Disposition icône / texte</label>
-        <select class="select" name="card_layout">
-          <option value="auto" ${cur.card_layout === "auto" ? "selected" : ""}>Automatique (adaptatif)</option>
-          <option value="stacked" ${cur.card_layout === "stacked" ? "selected" : ""}>Texte sous l'icône</option>
-          <option value="horizontal" ${cur.card_layout === "horizontal" ? "selected" : ""}>Texte à droite</option>
-        </select>
+        <label>Forme des tuiles</label>
+        <div class="tile-shape-picker" role="radiogroup" aria-label="Forme des tuiles">
+          <label class="tile-shape-opt${cur.card_layout === "square" ? " active" : ""}">
+            <input type="radio" name="card_layout" value="square" ${cur.card_layout === "square" ? "checked" : ""} />
+            <span class="tile-shape-preview shape-square" aria-hidden="true">
+              <span class="tsp-ico"></span>
+              <span class="tsp-line"></span>
+            </span>
+            <span class="tile-shape-label">Carré</span>
+          </label>
+          <label class="tile-shape-opt${cur.card_layout === "horizontal" ? " active" : ""}">
+            <input type="radio" name="card_layout" value="horizontal" ${cur.card_layout === "horizontal" ? "checked" : ""} />
+            <span class="tile-shape-preview shape-horizontal" aria-hidden="true">
+              <span class="tsp-ico"></span>
+              <span class="tsp-lines"><span class="tsp-line"></span><span class="tsp-line short"></span></span>
+            </span>
+            <span class="tile-shape-label">Rectangle</span>
+          </label>
+          <label class="tile-shape-opt${cur.card_layout === "vertical" ? " active" : ""}">
+            <input type="radio" name="card_layout" value="vertical" ${cur.card_layout === "vertical" ? "checked" : ""} />
+            <span class="tile-shape-preview shape-vertical" aria-hidden="true">
+              <span class="tsp-ico"></span>
+              <span class="tsp-lines"><span class="tsp-line"></span><span class="tsp-line short"></span></span>
+            </span>
+            <span class="tile-shape-label">Vertical</span>
+          </label>
+        </div>
       </div>
       <div class="field">
         <div class="range-head">
@@ -1513,6 +1540,13 @@ function openCategoryDisplayModal(cat, widget, layout) {
         <button type="submit" class="btn btn-primary">Enregistrer</button>
       </div>
   `;
+  form.querySelectorAll('.tile-shape-opt input[type="radio"]').forEach((radio) => {
+    radio.addEventListener("change", () => {
+      form.querySelectorAll(".tile-shape-opt").forEach((el) => {
+        el.classList.toggle("active", el.contains(radio));
+      });
+    });
+  });
   const panelSlider = form.querySelector('[name="panel_transparency"]');
   const panelLbl = form.querySelector("#lbl-cat-panel-transp");
   panelSlider?.addEventListener("input", () => {
@@ -1538,7 +1572,7 @@ function openCategoryDisplayModal(cat, widget, layout) {
     const fd = new FormData(form);
     const scope = fd.get("scope");
     const display_mode = fd.get("display_mode") || "icon_name_url";
-    const card_layout = fd.get("card_layout") || "auto";
+    const card_layout = normalizeTileShape(fd.get("card_layout"));
     const show_ping = form.querySelector('[name="show_ping"]').checked;
     const hide_title = form.querySelector('[name="hide_title"]')?.checked || false;
     const panelTouched = panelSlider?.dataset.touched === "1";
@@ -2431,16 +2465,15 @@ function renderUnifiedBentoBoard(grid, bmWidgets, otherWidgets, bmPayloads) {
     const showName = disp.display_mode === "icon_name_url" || disp.display_mode === "icon_name";
     const showURL = disp.display_mode === "icon_name_url" || disp.display_mode === "icon_url";
     const isIconOnly = disp.display_mode === "icon_only";
-    const layoutMode = isIconOnly
-      ? "icon-only"
-      : (disp.card_layout === "stacked" ? "stacked" : "horizontal");
+    const shape = normalizeTileShape(disp.card_layout);
+    const layoutMode = isIconOnly ? "icon-only" : shape;
 
     let host = item.url;
     try { host = new URL(item.url).host; } catch {}
     const iconURL = resolveAppIconURL(item.name, item.icon_override);
 
     const appTile = document.createElement("div");
-    appTile.className = `wb-app-tile bm-card wb-app-${layoutMode}${state.editMode ? " wb-app-editing" : ""}`;
+    appTile.className = `wb-app-tile bm-card wb-app-${shape}${isIconOnly ? " wb-app-icon-only" : ""}${state.editMode ? " wb-app-editing" : ""}`;
     applyAppTileOpacity(appTile, disp);
     appTile.dataset.bmId = item.id;
     appTile.dataset.bmName = (item.name || "").toLowerCase();
@@ -2804,9 +2837,8 @@ function renderUnifiedBentoBoard(grid, bmWidgets, otherWidgets, bmPayloads) {
       header.appendChild(controls);
       card.appendChild(header);
 
-      const layoutCls = disp.display_mode === "icon_only"
-        ? "wb-apps-icon-only"
-        : (disp.card_layout === "stacked" ? "wb-apps-stacked" : "wb-apps-horizontal");
+      const shape = normalizeTileShape(disp.card_layout);
+      const layoutCls = `wb-apps-${shape}${disp.display_mode === "icon_only" ? " wb-apps-icon-only" : ""}`;
       const appGrid = document.createElement("div");
       appGrid.className = `wb-app-grid ${layoutCls}`;
       appGrid.dataset.catId = cat.id;
@@ -2935,9 +2967,8 @@ function renderUnifiedBentoBoard(grid, bmWidgets, otherWidgets, bmPayloads) {
         });
       }
 
-      const layoutCls = disp.display_mode === "icon_only"
-        ? "wb-apps-icon-only"
-        : (disp.card_layout === "stacked" ? "wb-apps-stacked" : "wb-apps-horizontal");
+      const shape = normalizeTileShape(disp.card_layout);
+      const layoutCls = `wb-apps-${shape}${disp.display_mode === "icon_only" ? " wb-apps-icon-only" : ""}`;
       const appGrid = document.createElement("div");
       appGrid.className = `wb-app-grid ${layoutCls}`;
       block.entries.forEach((en) => {
