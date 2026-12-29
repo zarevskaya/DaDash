@@ -853,7 +853,7 @@ body.kiosk-mode .edit-banner {
   z-index: 1;
   max-width: 1440px;
   margin: 0 auto;
-  padding: 24px clamp(20px, 3vw, 40px) 96px;
+  padding: 24px clamp(20px, 3vw, 40px) max(200px, 24vh);
 }
 
 /* Topbar */

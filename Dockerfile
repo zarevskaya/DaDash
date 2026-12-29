@@ -1,5 +1,5 @@
-# Stage 1: Build static Go binary with embedded frontend assets
-FROM golang:1.24-alpine AS builder
+# Stage 1: Build static Go binary with embedded frontend assets (cross-compile natif, sans QEMU)
+FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS builder
 
 WORKDIR /src
 COPY go.mod go.sum* ./
@@ -7,7 +7,9 @@ RUN go mod download
 
 COPY . .
 ARG VERSION=dev
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X dashdash/internal/http.Version=${VERSION}" -o /out/dashdash ./cmd/server
+ARG TARGETOS=linux
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w -X dashdash/internal/http.Version=${VERSION}" -o /out/dashdash ./cmd/server
 
 # Stage 2: Minimal non-root runtime (< 30 MB)
 FROM alpine:3.21
