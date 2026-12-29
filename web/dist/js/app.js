@@ -1684,7 +1684,7 @@ function createEdgeAutoScroller(onTick, getMaxScrollY = null) {
 
 function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, onLiveResize, opts = {}) {
   if (!state.editMode) return;
-  const { getMinHeight, getSiblings, edgeHandles, appDrag } = opts;
+  const { getMinHeight, minWidth, getSiblings, edgeHandles, appDrag } = opts;
 
   const snapshotSiblings = () => {
     if (!getSiblings) return [];
@@ -1957,6 +1957,7 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       const startScrollY = window.scrollY;
       const cw = Math.max(1, Math.min(cols, it.rect.w));
       const orig = { ...it.rect, x: Math.max(1, Math.min(cols + 1 - cw, it.rect.x)), w: cw };
+      const minW = Math.max(1, Math.min(cols, Number(minWidth || 1)));
       const minH = getMinHeight ? Math.max(1, getMinHeight()) : 1;
       const snap = snapshotSiblings();
       let target = { ...orig };
@@ -1974,10 +1975,11 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
       const updateResize = () => {
         const dx = axisX ? lastClientX - startX : 0;
         const dy = axisY ? (lastClientY + window.scrollY) - (startY + startScrollY) : 0;
-        const nw = axisX ? Math.max(1, Math.min(cols + 1 - orig.x, Math.round(orig.w + dx / stepX))) : orig.w;
+        const nw = axisX ? Math.max(minW, Math.min(cols, Math.round(orig.w + dx / stepX))) : orig.w;
+        const nx = axisX ? Math.max(1, Math.min(orig.x, cols + 1 - nw)) : orig.x;
         const nh = axisY ? Math.max(minH, Math.min(CANVAS_MAX_ROWS, Math.round(orig.h + dy / stepY))) : orig.h;
-        if (nw !== target.w || nh !== target.h) {
-          target = { x: orig.x, y: orig.y, w: nw, h: nh };
+        if (nx !== target.x || nw !== target.w || nh !== target.h) {
+          target = { x: nx, y: orig.y, w: nw, h: nh };
           applyCanvasTileRect(tile, target, cols);
           badge.textContent = `${formatGridSpan(target.w)}×${formatGridSpan(target.h)}`;
           lastPushed = applyPushedPreview(target, snap, cols);
@@ -1985,7 +1987,7 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
         }
       };
 
-      const scroller = createEdgeAutoScroller(() => updateResize());
+      const scroller = axisY ? createEdgeAutoScroller(() => updateResize()) : { update() {}, stop() {} };
       const onMove = (ev) => {
         lastClientX = ev.clientX;
         lastClientY = ev.clientY;
@@ -2000,7 +2002,7 @@ function attachFreeformInteractions(containerEl, tile, it, getMetrics, onSave, o
         window.removeEventListener("pointercancel", onUp);
         tile.classList.remove("canvas-resizing", "canvas-resize-blocked");
         badge.remove();
-        if (target.w !== orig.w || target.h !== orig.h) {
+        if (target.x !== orig.x || target.w !== orig.w || target.h !== orig.h) {
           const pushed = lastPushed || applyPushedPreview(target, snap, cols);
           const changedSiblings = commitPushed(pushed, snap, cols);
           it.rect = { ...it.rect, ...target };
@@ -2364,11 +2366,22 @@ async function renderCanvasGrid(grid, visibleWidgets) {
           </div>`;
 
       const isAutoHeightWidget = !["clock", "weather", "iframe", "notes"].includes(w.type);
+      const quickSizes = [
+        ["S", 6, "¼ largeur (3 unités)"],
+        ["M", 8, "⅓ largeur (4 unités)"],
+        ["L", 12, "½ largeur (6 unités)"],
+        ["XL", 24, "Pleine largeur (12 unités)"],
+      ];
 
       tile.innerHTML = `
         <div class="widget-header">
           ${titleGroupHTML}
           <div class="widget-controls">
+            ${state.editMode ? `
+              <div class="widget-size-pills" role="group" aria-label="Largeur rapide">
+                ${quickSizes.map(([lbl, subW, tip]) => `<button type="button" class="widget-size-pill${it.rect.w === subW ? " active" : ""}" data-quick-w="${subW}" title="${tip}">${lbl}</button>`).join("")}
+              </div>
+            ` : ""}
             ${state.editMode && isAutoHeightWidget ? `<button class="widget-ctrl-btn" data-action="autofit" title="Ajuster la hauteur au contenu">${iconSVG("maximize", 13)}</button>` : ""}
             <button class="widget-ctrl-btn" data-action="refresh" title="Rafraîchir">${iconSVG("refresh", 13)}</button>
             <button class="widget-ctrl-btn" data-action="edit" title="Configurer">${iconSVG("edit", 13)}</button>
@@ -2426,6 +2439,24 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         state.widgetFitters.set(w.id, fitWidgetHeight);
       }
 
+      tile.querySelectorAll("[data-quick-w]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const nextW = Number(btn.dataset.quickW);
+          const nextX = Math.max(1, Math.min(it.rect.x, CANVAS_COLS + 1 - nextW));
+          it.rect = { ...it.rect, x: nextX, w: nextW };
+          delete it.rect.manualH;
+          applyCanvasTileRect(tile, it.rect, CANVAS_COLS);
+          layout[it.key] = it.rect;
+          pushDownOverlappingOuterItems(it.key, it.rect, items, layout);
+          tile.querySelectorAll("[data-quick-w]").forEach((b) => b.classList.toggle("active", Number(b.dataset.quickW) === nextW));
+          saveCanvasLayout(layout);
+          if (isAutoHeightWidget) {
+            requestAnimationFrame(() => fitWidgetHeight(true));
+          }
+        });
+      });
+
       tile.querySelector('[data-action="autofit"]')?.addEventListener("click", () => {
         fitWidgetHeight(true);
         toast("Hauteur ajustée au contenu");
@@ -2454,6 +2485,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
           prevHBeforeResize.val = rect.h;
           layout[it.key] = rect;
           pushed.forEach((s) => { layout[s.key] = s.rect; });
+          tile.querySelectorAll("[data-quick-w]").forEach((b) => b.classList.toggle("active", Number(b.dataset.quickW) === rect.w));
           saveCanvasLayout(layout);
           if (!heightChanged && isAutoHeightWidget && !it.rect.manualH) {
             requestAnimationFrame(() => fitWidgetHeight(false));
@@ -2461,6 +2493,7 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         },
         null,
         {
+          minWidth: ["clock", "weather"].includes(w.type) ? 2 : 4,
           getSiblings: () => items,
           edgeHandles: true,
         }
