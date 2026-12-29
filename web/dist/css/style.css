@@ -6015,6 +6015,44 @@ select option:checked, .select option:checked {
   border-color: transparent;
   box-shadow: none;
 }
+.wb-free-dropzone {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 11px 16px;
+  border-radius: var(--radius-lg);
+  border: 1.5px dashed color-mix(in srgb, var(--border-strong) 85%, transparent);
+  background: color-mix(in srgb, var(--surface) 45%, transparent);
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 500;
+  transition: border-color var(--transition), background var(--transition), color var(--transition), box-shadow var(--transition);
+}
+.wb-free-dropzone-icon {
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.8;
+}
+.wb-grid.wb-dragging-cat-app .wb-free-dropzone,
+.wb-grid.wb-dragging-cat-app .wb-free-card {
+  border-color: color-mix(in srgb, var(--accent) 70%, var(--border)) !important;
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface)) !important;
+  color: var(--text);
+}
+.wb-free-dropzone.wb-cat-drop-target {
+  border-color: var(--accent) !important;
+  border-style: solid !important;
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface)) !important;
+  color: var(--text);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.wb-grid.wb-board-drop-target {
+  outline: 2px dashed color-mix(in srgb, var(--accent) 65%, transparent);
+  outline-offset: 6px;
+  border-radius: var(--radius-lg);
+}
 [data-card-frameless="1"] .wb-cat-card:not(.cat-panel-has-frame),
 .wb-cat-card.cat-panel-frameless,
 [data-card-frameless="1"] .wb-card:not(.wb-cat-card):not(.wb-free-card):not(.tile-has-frame),
@@ -6169,6 +6207,20 @@ select option:checked, .select option:checked {
 }
 .wb-app-tile.wb-app-editing:active {
   cursor: grabbing;
+}
+.wb-app-tile .canvas-tile-actions {
+  top: 4px;
+  right: 4px;
+  gap: 1px;
+  padding: 2px;
+}
+.wb-app-tile .canvas-tile-actions .widget-ctrl-btn {
+  width: 22px;
+  height: 22px;
+}
+.wb-app-tile .canvas-tile-actions .widget-ctrl-btn svg {
+  width: 12px;
+  height: 12px;
 }
 .wb-app-tile.bento-dragging {
   opacity: 0.4;
