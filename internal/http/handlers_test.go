@@ -144,3 +144,43 @@ func TestHealthVersionAndThemeAutoSetting(t *testing.T) {
 		t.Fatalf("updated anti_coil_whine = %q, want %q", updated["anti_coil_whine"], "true")
 	}
 }
+
+func TestThemePresetsAndAccentAutoSetting(t *testing.T) {
+	h := newTestHandler(t)
+
+	// New presets and accent_color="auto" / new accents are accepted
+	for _, tc := range []struct {
+		preset string
+		accent string
+	}{
+		{"espresso", "auto"},
+		{"gruvbox", "coral"},
+		{"forest", "blue"},
+		{"catppuccin", "indigo"},
+	} {
+		payload := []byte(`{"theme_preset":"` + tc.preset + `","accent_color":"` + tc.accent + `"}`)
+		req := httptest.NewRequest(http.MethodPut, "/api/settings", bytes.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("preset=%s accent=%s: status=%d body=%s", tc.preset, tc.accent, rec.Code, rec.Body.String())
+		}
+		var updated map[string]string
+		if err := json.Unmarshal(rec.Body.Bytes(), &updated); err != nil {
+			t.Fatal(err)
+		}
+		if updated["theme_preset"] != tc.preset || updated["accent_color"] != tc.accent {
+			t.Fatalf("got preset=%q accent=%q, want %q / %q", updated["theme_preset"], updated["accent_color"], tc.preset, tc.accent)
+		}
+	}
+
+	// Invalid accent_color returns 400
+	badReq := httptest.NewRequest(http.MethodPut, "/api/settings", bytes.NewReader([]byte(`{"accent_color":"invalid-color"}`)))
+	badReq.Header.Set("Content-Type", "application/json")
+	badRec := httptest.NewRecorder()
+	h.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid accent status = %d, want 400", badRec.Code)
+	}
+}

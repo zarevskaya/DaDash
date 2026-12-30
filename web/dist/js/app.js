@@ -66,7 +66,7 @@ function saveThemeCache(partial = {}) {
     const next = {
       theme: partial.theme ?? prev.theme ?? currentThemePref ?? "dark",
       theme_preset: partial.theme_preset ?? prev.theme_preset ?? (document.documentElement.getAttribute("data-theme-preset") || "default"),
-      accent: partial.accent ?? prev.accent ?? (document.documentElement.getAttribute("data-accent") || "indigo"),
+      accent: partial.accent ?? prev.accent ?? (document.documentElement.getAttribute("data-accent") || "auto"),
       anti_coil_whine: partial.anti_coil_whine ?? prev.anti_coil_whine ?? (document.documentElement.getAttribute("data-anti-coil-whine") === "on"),
     };
     localStorage.setItem(THEME_CACHE_KEY, JSON.stringify(next));
@@ -99,10 +99,34 @@ themeMediaQuery?.addEventListener?.("change", () => {
   }
 });
 
+const THEME_PRESETS = [
+  { id: "default", name: "Par défaut", dark: ["#090c14", "#141b2d", "#6366f1"], light: ["#f1f5f9", "#ffffff", "#4f46e5"] },
+  { id: "oled", name: "OLED Noir pur", dark: ["#000000", "#0a0a0e", "#6366f1"], light: ["#ffffff", "#fafafa", "#4f46e5"] },
+  { id: "espresso", name: "Espresso Café", dark: ["#17120f", "#2a211c", "#d4915e"], light: ["#f6f0e9", "#fffbf6", "#a46234"] },
+  { id: "catppuccin", name: "Catppuccin", dark: ["#1e1e2e", "#313244", "#cba6f7"], light: ["#eff1f5", "#ffffff", "#8839ef"] },
+  { id: "gruvbox", name: "Gruvbox", dark: ["#1d2021", "#32302f", "#fabd2f"], light: ["#fbf1c7", "#fdf6d7", "#b57614"] },
+  { id: "nord", name: "Nord", dark: ["#2e3440", "#3b4252", "#88c0d0"], light: ["#eceff4", "#f8fafc", "#5e81ac"] },
+  { id: "tokyo", name: "Tokyo Night", dark: ["#1a1b26", "#24283b", "#7aa2f7"], light: ["#e1e2e7", "#f4f5f9", "#2e7de9"] },
+  { id: "dracula", name: "Dracula", dark: ["#282a36", "#343746", "#bd93f9"], light: ["#f6f5fa", "#ffffff", "#7c3aed"] },
+  { id: "rose-pine", name: "Rosé Pine", dark: ["#191724", "#1f1d2e", "#ebbcba"], light: ["#faf4ed", "#fffaf3", "#d7827e"] },
+  { id: "forest", name: "Everforest", dark: ["#1e2326", "#2e383c", "#a7c080"], light: ["#fdf6e3", "#fffbf0", "#6e9438"] },
+];
+
+const ACCENT_PALETTE = [
+  ["indigo", "#6366f1", "Indigo"],
+  ["blue", "#3b82f6", "Bleu"],
+  ["cyan", "#06b6d4", "Cyan"],
+  ["emerald", "#10b981", "Émeraude"],
+  ["amber", "#f59e0b", "Ambre"],
+  ["coral", "#f97316", "Corail"],
+  ["rose", "#f43f5e", "Rose"],
+  ["violet", "#8b5cf6", "Violet"],
+];
+
 function applyAccent(color) {
-  const allowed = ["indigo", "cyan", "emerald", "amber", "rose", "violet"];
-  const c = allowed.includes(color) ? color : "indigo";
-  if (c === "indigo") {
+  const allowed = ["auto", ...ACCENT_PALETTE.map(([k]) => k)];
+  const c = allowed.includes(color) ? color : "auto";
+  if (c === "auto") {
     document.documentElement.removeAttribute("data-accent");
   } else {
     document.documentElement.setAttribute("data-accent", c);
@@ -111,7 +135,7 @@ function applyAccent(color) {
 }
 
 function applyThemePreset(preset) {
-  const allowed = ["default", "oled", "catppuccin", "nord", "tokyo", "dracula", "rose-pine"];
+  const allowed = THEME_PRESETS.map((p) => p.id);
   const p = allowed.includes(preset) ? preset : "default";
   if (p === "default") {
     document.documentElement.removeAttribute("data-theme-preset");
@@ -929,7 +953,7 @@ function closeSettingsPanel(revertPreview = false) {
   $("btn-settings")?.classList.remove("active");
   if (revertPreview && state.settings) {
     applyTheme(state.settings.theme || "dark");
-    applyAccent(state.settings.accent_color || "indigo");
+    applyAccent(state.settings.accent_color || "auto");
     applyBackground(state.settings);
     applyAppearance(state.settings);
   }
@@ -1045,13 +1069,13 @@ async function loadDashboard() {
   $("app-subtitle").textContent = settings.subtitle || "";
   document.title = `${settings.title || "DaDash"} — Homelab`;
   applyTheme(settings.theme || "dark");
-  applyAccent(settings.accent_color || "indigo");
+  applyAccent(settings.accent_color || "auto");
   applyBackground(settings);
   applyAppearance(settings);
   saveThemeCache({
     theme: settings.theme || "dark",
     theme_preset: settings.theme_preset || "default",
-    accent: settings.accent_color || "indigo",
+    accent: settings.accent_color || "auto",
     anti_coil_whine: settings.anti_coil_whine === "true",
   });
 
@@ -2166,10 +2190,29 @@ async function renderCanvasGrid(grid, visibleWidgets, myToken = renderGridToken)
   };
 
   let interactionCount = 0;
+  let activeQuickMoveMenu = null;
+
+  const closeQuickMoveMenu = () => {
+    if (activeQuickMoveMenu) {
+      activeQuickMoveMenu.remove();
+      activeQuickMoveMenu = null;
+    }
+  };
+  const onDocClickCloseQuickMove = (ev) => {
+    if (activeQuickMoveMenu && !activeQuickMoveMenu.contains(ev.target) && !ev.target.closest?.("[data-app-move]")) {
+      closeQuickMoveMenu();
+    }
+  };
+  document.addEventListener("pointerdown", onDocClickCloseQuickMove, true);
+
   const isInteracting = () =>
     interactionCount > 0 || Boolean(mainEl.querySelector(".ui-resizable-resizing, .ui-draggable-dragging"));
+
   const bindInteractionLock = (g) => {
-    g.on("dragstart resizestart", () => { interactionCount++; });
+    g.on("dragstart resizestart", () => {
+      interactionCount++;
+      closeQuickMoveMenu();
+    });
     g.on("dragstop resizestop", () => { interactionCount = Math.max(0, interactionCount - 1); });
   };
   bindInteractionLock(mainGrid);
@@ -2265,8 +2308,71 @@ async function renderCanvasGrid(grid, visibleWidgets, myToken = renderGridToken)
     }, 180);
   };
 
-  const buildAppGridItem = (item, disp, categories, widget) => {
-    bmMetaMap.set(item.id, { item, widget });
+  const openQuickMovePopover = (anchorBtn, item, categories, widget) => {
+    closeQuickMoveMenu();
+    const latest = bmMetaMap.get(item.id);
+    const curItem = latest?.item || item;
+    const curWidget = latest?.widget || widget;
+    const curCatId = layout[`b:${curItem.id}`]?.free ? "" : (curItem.category_id || "");
+    const catList = Array.isArray(categories) && categories.length > 0 ? categories : allTabCategories;
+
+    const menu = document.createElement("div");
+    menu.className = "quick-move-menu";
+    menu.innerHTML = `<div class="quick-move-title">Déplacer vers…</div>`;
+
+    const targets = [
+      { id: "", name: "Libre (hors catégorie)", widget_id: curWidget?.id || "" },
+      ...catList.map((c) => ({ id: c.id, name: c.name || "Catégorie", widget_id: c.widget_id || curWidget?.id || "" })),
+    ];
+
+    targets.forEach((t) => {
+      const isCurrent = t.id === curCatId;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `quick-move-item${isCurrent ? " current" : ""}`;
+      btn.disabled = isCurrent;
+      btn.innerHTML = `<span>${escHTML(t.name)}</span>${isCurrent ? '<span class="quick-move-badge">Actuel</span>' : ""}`;
+      btn.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        closeQuickMoveMenu();
+        try {
+          await api.updateBookmark(curItem.id, {
+            widget_id: t.widget_id || curWidget?.id || "",
+            category_id: t.id,
+            name: curItem.name,
+            url: curItem.url,
+            icon_override: curItem.icon_override || "",
+            ping_enabled: !!curItem.ping_enabled,
+          });
+          const lmap = getCanvasLayout();
+          lmap[`b:${curItem.id}`] = { ...(lmap[`b:${curItem.id}`] || {}), free: !t.id };
+          if (lmap.__gs?.[tabKey]?.[`b:${curItem.id}`]) {
+            delete lmap.__gs[tabKey][`b:${curItem.id}`];
+          }
+          await saveCanvasLayout(lmap);
+          toast(t.id ? `"${curItem.name}" déplacé dans ${t.name}` : `"${curItem.name}" libéré sur le dashboard`);
+          renderGrid();
+        } catch (err) {
+          toast(err.message || "Impossible de déplacer l'application");
+        }
+      });
+      menu.appendChild(btn);
+    });
+
+    document.body.appendChild(menu);
+    activeQuickMoveMenu = menu;
+    const rect = anchorBtn.getBoundingClientRect();
+    const mw = menu.offsetWidth || 210;
+    const mh = menu.offsetHeight || 180;
+    const left = Math.max(8, Math.min(window.innerWidth - mw - 8, rect.right - mw));
+    const top = rect.bottom + mh + 8 <= window.innerHeight
+      ? rect.bottom + 4
+      : Math.max(8, rect.top - mh - 4);
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+  };
+
+  const syncAppTileContent = (itemEl, item, disp, categories, widget) => {
     const showName = disp.display_mode === "icon_name_url" || disp.display_mode === "icon_name";
     const showURL = disp.display_mode === "icon_name_url" || disp.display_mode === "icon_url";
     const isIconOnly = disp.display_mode === "icon_only";
@@ -2276,17 +2382,15 @@ async function renderCanvasGrid(grid, visibleWidgets, myToken = renderGridToken)
     let host = item.url;
     try { host = new URL(item.url).host; } catch {}
     const iconURL = resolveAppIconURL(item.name, item.icon_override);
+    const initials = appInitials(item.name || host || "?");
 
-    const itemEl = document.createElement("div");
-    itemEl.className = "grid-stack-item gs-app-item";
-    itemEl.dataset.gsId = `b:${item.id}`;
-    itemEl.dataset.bmId = item.id;
-    itemEl.dataset.bmName = (item.name || "").toLowerCase();
-    itemEl.dataset.bmUrl = (item.url || "").toLowerCase();
-    itemEl.dataset.bmHref = item.url || "";
-
-    const content = document.createElement("div");
+    let content = itemEl.querySelector(":scope > .gs-app-tile");
+    if (!content) {
+      content = document.createElement("div");
+      itemEl.appendChild(content);
+    }
     content.className = `grid-stack-item-content wb-app-tile gs-app-tile wb-app-${shape}${isIconOnly ? " wb-app-icon-only" : ""}${state.editMode ? " wb-app-editing" : ""}`;
+    content.innerHTML = "";
     applyAppTileOpacity(content, disp);
 
     const link = document.createElement(state.editMode ? "div" : "a");
@@ -2300,7 +2404,15 @@ async function renderCanvasGrid(grid, visibleWidgets, myToken = renderGridToken)
     const infoHTML = isIconOnly
       ? ""
       : `<div class="wb-app-info">${showName ? `<div class="wb-app-name">${escHTML(item.name)}</div>` : ""}${showURL ? `<div class="wb-app-host">${escHTML(host)}</div>` : ""}</div>`;
-    link.innerHTML = `<div class="wb-app-icon"><img src="${escHTML(iconURL)}" alt="${escHTML(item.name)}" loading="lazy" draggable="false" /></div>${infoHTML}`;
+    link.innerHTML = `<div class="wb-app-icon"><img src="${escHTML(iconURL)}" alt="${escHTML(item.name)}" loading="lazy" draggable="false" /><span class="wb-app-initials hidden">${escHTML(initials)}</span></div>${infoHTML}`;
+    const imgEl = link.querySelector(".wb-app-icon img");
+    const initEl = link.querySelector(".wb-app-initials");
+    if (imgEl && initEl) {
+      imgEl.addEventListener("error", () => {
+        imgEl.classList.add("hidden");
+        initEl.classList.remove("hidden");
+      });
+    }
     content.appendChild(link);
 
     if (disp.show_ping && item.ping_enabled && !state.editMode) {
@@ -2316,23 +2428,43 @@ async function renderCanvasGrid(grid, visibleWidgets, myToken = renderGridToken)
       const actions = document.createElement("div");
       actions.className = "canvas-tile-actions";
       actions.innerHTML = `
+        <button type="button" class="widget-ctrl-btn" data-app-move title="Déplacer vers…">${iconSVG("folder-input", 12)}</button>
         <button type="button" class="widget-ctrl-btn" data-app-edit title="Modifier">${iconSVG("edit", 12)}</button>
         <button type="button" class="widget-ctrl-btn danger" data-app-del title="Supprimer">${iconSVG("trash", 12)}</button>
       `;
+      actions.querySelector("[data-app-move]").addEventListener("click", (e) => {
+        e.stopPropagation();
+        const latest = bmMetaMap.get(item.id);
+        openQuickMovePopover(e.currentTarget, latest?.item || item, categories, latest?.widget || widget);
+      });
       actions.querySelector("[data-app-edit]").addEventListener("click", (e) => {
         e.stopPropagation();
+        closeQuickMoveMenu();
         const latest = bmMetaMap.get(item.id);
         openBookmarkModal(latest?.widget?.id || widget.id, categories, latest?.item || item);
       });
       actions.querySelector("[data-app-del]").addEventListener("click", async (e) => {
         e.stopPropagation();
+        closeQuickMoveMenu();
         await api.deleteBookmark(item.id);
         renderGrid();
       });
       content.appendChild(actions);
     }
+  };
 
-    itemEl.appendChild(content);
+  const buildAppGridItem = (item, disp, categories, widget) => {
+    bmMetaMap.set(item.id, { item, widget, categories });
+
+    const itemEl = document.createElement("div");
+    itemEl.className = "grid-stack-item gs-app-item";
+    itemEl.dataset.gsId = `b:${item.id}`;
+    itemEl.dataset.bmId = item.id;
+    itemEl.dataset.bmName = (item.name || "").toLowerCase();
+    itemEl.dataset.bmUrl = (item.url || "").toLowerCase();
+    itemEl.dataset.bmHref = item.url || "";
+
+    syncAppTileContent(itemEl, item, disp, categories, widget);
     return itemEl;
   };
 
@@ -2761,7 +2893,7 @@ async function renderCanvasGrid(grid, visibleWidgets, myToken = renderGridToken)
       staticGrid: !effectiveEditMode,
       disableDrag: !effectiveEditMode,
       disableResize: !effectiveEditMode,
-      minRow: 1,
+      minRow: effectiveEditMode && appItems.length === 0 ? GS_ROW_SUBDIV : 1,
       resizable: { handles: "e, se, s, sw, w" },
       draggable: {
         cancel: "button, a, input, select, textarea, .canvas-tile-actions, .widget-controls",
@@ -2772,44 +2904,16 @@ async function renderCanvasGrid(grid, visibleWidgets, myToken = renderGridToken)
     installHorizontalPush(subGrid);
     bindInteractionLock(subGrid);
 
+    // Empêcher la sous-grille de s'étirer indéfiniment vers le bas pendant un drag (sinon impossible de sortir par le bas)
+    const origUpdateSubH = subGrid._updateContainerHeight.bind(subGrid);
+    subGrid._updateContainerHeight = function () {
+      this._extraDragRow = 0;
+      return origUpdateSubH();
+    };
+
     let desiredDesktopCols = desktopSubCols;
-    let dragExpandActive = false;
 
-    const expandSubGridForDrop = () => {
-      if (!effectiveEditMode || dragExpandActive) return;
-      dragExpandActive = true;
-      const curRows = Math.max(GS_ROW_SUBDIV, subGrid.getRow() || 0);
-      const neededSubRows = curRows + GS_ROW_SUBDIV;
-      subGrid.opts.minRow = neededSubRows;
-      try { subGrid._updateStyles(false, neededSubRows); } catch {}
-      subGridEl.classList.add("gs-subgrid-drop-expand");
-      const catNode = itemEl.gridstackNode;
-      const mainCellH = mainGrid.getCellHeight() || 0;
-      const subCellH = subGrid.getCellHeight() || 0;
-      if (catNode && mainCellH > 0 && subCellH > 0) {
-        const extraMainRows = Math.ceil((GS_ROW_SUBDIV * subCellH) / mainCellH);
-        withSyncGuard(() => {
-          try { mainGrid.update(itemEl, { h: catNode.h + extraMainRows }); } catch {}
-          syncMainGridMinRow();
-        });
-      }
-    };
-
-    const collapseSubGridAfterDrop = () => {
-      if (!dragExpandActive) return false;
-      dragExpandActive = false;
-      subGrid.opts.minRow = 1;
-      try { subGrid._updateStyles(false, Math.max(1, subGrid.getRow() || 1)); } catch {}
-      subGridEl.classList.remove("gs-subgrid-drop-expand");
-      requestAnimationFrame(() => {
-        syncCategoryFitHeight(true);
-        syncMainGridMinRow();
-        scheduleSaveLayout();
-      });
-      return true;
-    };
-
-    subGrid.on("dragstart", expandSubGridForDrop);
+    const collapseSubGridAfterDrop = () => false;
 
     const setSubGridDesktopCols = (nextCols) => {
       if (isMobileMode) return;
@@ -2838,7 +2942,7 @@ async function renderCanvasGrid(grid, visibleWidgets, myToken = renderGridToken)
     };
 
     const syncCategoryFitHeight = (allowShrink = true) => {
-      if (isInteracting() || dragExpandActive) return;
+      if (isInteracting()) return;
       const catNode = itemEl.gridstackNode;
       if (!catNode) return;
       const mainCellH = mainGrid.getCellHeight() || 0;
@@ -2861,9 +2965,12 @@ async function renderCanvasGrid(grid, visibleWidgets, myToken = renderGridToken)
         }
         return;
       }
+      const isEmptySub = subGrid.engine.nodes.length === 0;
       const rows = Math.max(1, subGrid.getRow());
       const subCellH = subGrid.getCellHeight() || 0;
-      const subGridH = Math.max(subCellH > 0 ? rows * subCellH : 76, subGridEl.scrollHeight || 0);
+      const subGridH = isEmptySub
+        ? Math.max(76, subCellH > 0 ? rows * subCellH : 76)
+        : (subCellH > 0 ? rows * subCellH : Math.max(76, subGridEl.scrollHeight || 0));
       const headerCS = getComputedStyle(header);
       const headerInFlow = headerCS.display !== "none" && headerCS.position !== "absolute";
       const headerH = headerInFlow ? (header.offsetHeight + (parseFloat(headerCS.marginBottom) || 10)) : 0;
@@ -3004,6 +3111,17 @@ async function renderCanvasGrid(grid, visibleWidgets, myToken = renderGridToken)
         if (!bmId) continue;
         const meta = bmMetaMap.get(bmId);
         if (!meta) continue;
+        // Adapter immédiatement l'apparence et la taille de la tuile au style de la catégorie cible
+        const targetDisp = getEffectiveCategoryDisplay(cat, widget, layout);
+        const targetDef = defaultGridStackSizeForApp(targetDisp);
+        if (n.el) {
+          syncAppTileContent(n.el, meta.item, targetDisp, categories, widget);
+          const cols = Math.max(1, subGrid.getColumn() || 1);
+          const nextW = Math.min(cols, targetDef.w);
+          if (n.w !== nextW || n.h !== targetDef.h) {
+            try { subGrid.update(n.el, { w: nextW, h: targetDef.h }); } catch {}
+          }
+        }
         if (meta.item.category_id !== cat.id || layout[`b:${bmId}`]?.free) {
           try {
             await api.updateBookmark(bmId, {
@@ -3029,8 +3147,8 @@ async function renderCanvasGrid(grid, visibleWidgets, myToken = renderGridToken)
       requestAnimationFrame(() => {
         syncCategoryFitHeight(true);
         syncMainGridMinRow();
+        scheduleSaveLayout();
       });
-      scheduleSaveLayout();
     });
 
     subGrid.on("removed dragstop resizestop", () => {
@@ -3075,6 +3193,15 @@ async function renderCanvasGrid(grid, visibleWidgets, myToken = renderGridToken)
       if (!bmId) continue;
       const meta = bmMetaMap.get(bmId);
       if (!meta) continue;
+      // Adapter immédiatement l'apparence et la taille de la tuile au style libre du dashboard
+      const freeDisp = getEffectiveCategoryDisplay(null, meta.widget, layout);
+      const freeDef = defaultGridStackSizeForApp(freeDisp);
+      if (n.el) {
+        syncAppTileContent(n.el, meta.item, freeDisp, meta.categories || allTabCategories, meta.widget);
+        if (n.w !== freeDef.w || n.h !== freeDef.h) {
+          try { mainGrid.update(n.el, { w: freeDef.w, h: freeDef.h }); } catch {}
+        }
+      }
       try {
         await api.updateBookmark(bmId, {
           widget_id: meta.widget.id,
@@ -3162,6 +3289,8 @@ async function renderCanvasGrid(grid, visibleWidgets, myToken = renderGridToken)
       try { snapshotAndSaveLayout(); } catch {}
     }
     clearTimeout(lateSyncTimer);
+    closeQuickMoveMenu();
+    document.removeEventListener("pointerdown", onDocClickCloseQuickMove, true);
     mobileMQ.removeEventListener?.("change", onViewportBreakpointChange);
     window.removeEventListener("pointerup", onGlobalPointerRelease);
     window.removeEventListener("mouseup", onGlobalPointerRelease);
@@ -3686,6 +3815,14 @@ async function refreshWidget(widgetId, force = false) {
   const body = document.querySelector(`[data-body-for="${widgetId}"]`);
   if (!widget || !body) return;
 
+  const card = body.closest(".widget-card, .canvas-widget-tile");
+  const refreshBtn = card?.querySelector('[data-action="refresh"]');
+  const startedAt = Date.now();
+  if (force && refreshBtn) {
+    refreshBtn.disabled = true;
+    refreshBtn.classList.add("is-refreshing");
+  }
+
   const seq = (widgetRefreshSeq.get(widgetId) || 0) + 1;
   widgetRefreshSeq.set(widgetId, seq);
 
@@ -3707,10 +3844,39 @@ async function refreshWidget(widgetId, force = false) {
 
     body.dataset.rendered = "1";
     mountWidgetPayload(widget, body, payload);
+    if (payload?.status === "degraded" && !payload?.data) {
+      const badge = card?.querySelector(".widget-header-status");
+      if (badge) {
+        badge.className = "widget-header-status offline";
+        badge.title = `Hors ligne${payload?.error ? " · " + payload.error : ""}`;
+        badge.innerHTML = `<span class="status-dot"></span><span>Hors ligne</span>`;
+      }
+    }
+    if (force && payload?.status === "degraded") {
+      toast(`${widget.title} : ${payload.error || "service indisponible"}`);
+    }
   } catch (err) {
     if (widgetRefreshSeq.get(widgetId) !== seq || !body.isConnected) return;
+    const badge = card?.querySelector(".widget-header-status");
+    if (badge) {
+      badge.className = "widget-header-status offline";
+      badge.title = `Hors ligne${err?.message ? " · " + err.message : ""}`;
+      badge.innerHTML = `<span class="status-dot"></span><span>Hors ligne</span>`;
+    }
+    if (force) {
+      toast(`${widget.title} : ${err.message || "erreur de rafraîchissement"}`);
+    }
     if (!state.payloadObjects?.has(widgetId)) {
       body.innerHTML = `<div class="degraded-box"><span class="status-pill offline"><span class="status-dot"></span>Erreur</span><div class="muted">${escHTML(err.message || "Erreur de chargement")}</div></div>`;
+    }
+  } finally {
+    if (force && refreshBtn) {
+      const elapsed = Date.now() - startedAt;
+      const wait = Math.max(0, 350 - elapsed);
+      setTimeout(() => {
+        refreshBtn.classList.remove("is-refreshing");
+        refreshBtn.disabled = false;
+      }, wait);
     }
   }
 }
@@ -5684,21 +5850,22 @@ function openSettingsModal() {
   const infobarOn = state.settings.infobar_enabled === "true";
   const infobarCfg = getInfobarConfig();
   const pinnableWidgets = state.widgets.filter((w) => ["jellyfin", "immich", "komga", "audiobookshelf", "radarr", "sonarr", "seerr", "downloads", "dns", "pbs", "proxmox", "sysinfo", "customapi"].includes(w.type));
-  let selectedAccent = state.settings.accent_color || "indigo";
+  let selectedAccent = state.settings.accent_color || "auto";
   let selectedThemeMode = ["dark", "light", "auto"].includes(state.settings.theme) ? state.settings.theme : "dark";
+  let selectedThemePreset = THEME_PRESETS.some((p) => p.id === state.settings.theme_preset) ? state.settings.theme_preset : "default";
   const antiCoilOn = state.settings.anti_coil_whine === "true";
   const currentEngine = state.settings.search_engine || "duckduckgo";
   const customURL = state.settings.search_custom_url || "";
   let prefixes = getSearchPrefixes().map((p) => ({ ...p }));
 
-  const accents = [
-    ["indigo", "#6366f1"],
-    ["cyan", "#06b6d4"],
-    ["emerald", "#10b981"],
-    ["amber", "#f59e0b"],
-    ["rose", "#f43f5e"],
-    ["violet", "#8b5cf6"],
-  ];
+  const getResolvedMode = () => {
+    if (selectedThemeMode === "light") return "light";
+    if (selectedThemeMode === "dark") return "dark";
+    return themeMediaQuery?.matches ? "light" : "dark";
+  };
+  const getPresetObj = (id) => THEME_PRESETS.find((p) => p.id === id) || THEME_PRESETS[0];
+  const initialMode = getResolvedMode();
+  const initialPresetAccent = getPresetObj(selectedThemePreset)[initialMode][2];
 
   form.innerHTML = `
     <div class="settings-shell">
@@ -5737,25 +5904,32 @@ function openSettingsModal() {
           <button type="button" class="theme-mode-btn ${selectedThemeMode === "auto" ? "active" : ""}" data-theme-mode="auto">${iconSVG("monitor", 14)}<span>Auto</span></button>
         </div>
       </div>
-      <div class="form-row">
-        <div class="field" style="flex:1;">
-          <label>Thème prêt à l'emploi</label>
-          <select class="select" name="theme_preset" id="set-theme-preset">
-            <option value="default" ${(state.settings.theme_preset || "default") === "default" ? "selected" : ""}>Par défaut</option>
-            <option value="oled" ${state.settings.theme_preset === "oled" ? "selected" : ""}>OLED Noir pur</option>
-            <option value="catppuccin" ${state.settings.theme_preset === "catppuccin" ? "selected" : ""}>Catppuccin Mocha</option>
-            <option value="nord" ${state.settings.theme_preset === "nord" ? "selected" : ""}>Nord</option>
-            <option value="tokyo" ${state.settings.theme_preset === "tokyo" ? "selected" : ""}>Tokyo Night</option>
-            <option value="dracula" ${state.settings.theme_preset === "dracula" ? "selected" : ""}>Dracula</option>
-            <option value="rose-pine" ${state.settings.theme_preset === "rose-pine" ? "selected" : ""}>Rosé Pine</option>
-          </select>
+      <div class="field">
+        <label>Thème visuel</label>
+        <input type="hidden" name="theme_preset" id="set-theme-preset" value="${escHTML(selectedThemePreset)}" />
+        <div class="theme-preset-grid" id="theme-preset-grid" role="radiogroup" aria-label="Thème visuel">
+          ${THEME_PRESETS.map((p) => {
+            const [bg, surf, acc] = p[initialMode];
+            return `<button type="button" class="theme-preset-card ${selectedThemePreset === p.id ? "active" : ""}" data-preset-pick="${p.id}" role="radio" aria-checked="${selectedThemePreset === p.id ? "true" : "false"}">
+              <div class="theme-preset-preview" style="background:${bg};">
+                <span class="theme-preset-bar" style="background:${surf};"></span>
+                <span class="theme-preset-dot" style="background:${acc};"></span>
+              </div>
+              <span class="theme-preset-name">${escHTML(p.name)}</span>
+            </button>`;
+          }).join("")}
         </div>
-        <div class="field" style="flex:1;">
-          <label>Couleur d'accentuation</label>
-          <div class="accent-swatches" id="accent-swatches">
-            ${accents.map(([key, hex]) => `<button type="button" class="accent-swatch ${selectedAccent === key ? "active" : ""}" data-accent-pick="${key}" style="background:${hex};" title="${key}"></button>`).join("")}
-          </div>
+      </div>
+      <div class="field">
+        <label>Couleur d'accentuation</label>
+        <div class="accent-swatches" id="accent-swatches">
+          <button type="button" class="accent-swatch accent-swatch-auto ${selectedAccent === "auto" ? "active" : ""}" data-accent-pick="auto" title="Utiliser la couleur d'accentuation du thème">
+            <span class="accent-auto-dot" id="accent-auto-dot" style="background:${initialPresetAccent};"></span>
+            <span>Du thème</span>
+          </button>
+          ${ACCENT_PALETTE.map(([key, hex, label]) => `<button type="button" class="accent-swatch ${selectedAccent === key ? "active" : ""}" data-accent-pick="${key}" style="background:${hex};" title="${label}" aria-label="${label}"></button>`).join("")}
         </div>
+        <div class="accent-hint" id="accent-hint"></div>
       </div>
       <div class="form-row">
         <div class="field" style="flex:1;">
@@ -5805,6 +5979,7 @@ function openSettingsModal() {
             <option value="lift" ${(state.settings.card_hover_effect || "lift") === "lift" ? "selected" : ""}>Élévation douce (défaut)</option>
             <option value="glow" ${state.settings.card_hover_effect === "glow" ? "selected" : ""}>Halo lumineux d'accentuation</option>
             <option value="border" ${state.settings.card_hover_effect === "border" ? "selected" : ""}>Bordure lumineuse</option>
+            <option value="orbit" ${state.settings.card_hover_effect === "orbit" ? "selected" : ""}>Traînée lumineuse (contour animé)</option>
             <option value="none" ${state.settings.card_hover_effect === "none" ? "selected" : ""}>Aucun</option>
           </select>
         </div>
@@ -6186,24 +6361,71 @@ function openSettingsModal() {
   });
   form.querySelector("#btn-cancel-settings")?.addEventListener("click", () => closeSettingsPanel(true));
 
+  const syncThemeControlsUI = () => {
+    const mode = getResolvedMode();
+    const presetObj = getPresetObj(selectedThemePreset);
+    const nativeAccent = presetObj[mode][2];
+    const autoDot = form.querySelector("#accent-auto-dot");
+    if (autoDot) autoDot.style.background = nativeAccent;
+    form.querySelectorAll("[data-preset-pick]").forEach((card) => {
+      const p = getPresetObj(card.dataset.presetPick);
+      const [bg, surf, acc] = p[mode];
+      const isAct = p.id === selectedThemePreset;
+      card.classList.toggle("active", isAct);
+      card.setAttribute("aria-checked", isAct ? "true" : "false");
+      const prev = card.querySelector(".theme-preset-preview");
+      const bar = card.querySelector(".theme-preset-bar");
+      const dot = card.querySelector(".theme-preset-dot");
+      if (prev) prev.style.background = bg;
+      if (bar) bar.style.background = surf;
+      if (dot) dot.style.background = acc;
+    });
+    form.querySelectorAll("[data-accent-pick]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.accentPick === selectedAccent);
+    });
+    const presetInput = form.querySelector("#set-theme-preset");
+    if (presetInput) presetInput.value = selectedThemePreset;
+    const hint = form.querySelector("#accent-hint");
+    if (hint) {
+      if (selectedAccent === "auto") {
+        hint.textContent = `Couleur signature du thème « ${presetObj.name} » active.`;
+      } else if (selectedThemePreset === "default" || selectedThemePreset === "oled") {
+        const lbl = ACCENT_PALETTE.find(([k]) => k === selectedAccent)?.[2] || selectedAccent;
+        hint.textContent = `Accent personnalisé « ${lbl} » actif.`;
+      } else {
+        const lbl = ACCENT_PALETTE.find(([k]) => k === selectedAccent)?.[2] || selectedAccent;
+        hint.textContent = `Accent « ${lbl} » appliqué sur les éléments interactifs ; l'ambiance de fond reste fidèle à « ${presetObj.name} ».`;
+      }
+    }
+  };
+  syncThemeControlsUI();
+
   form.querySelectorAll("[data-theme-mode]").forEach((btn) => {
     btn.addEventListener("click", () => {
       selectedThemeMode = btn.dataset.themeMode;
       applyTheme(selectedThemeMode);
       form.querySelectorAll("[data-theme-mode]").forEach((b) => b.classList.toggle("active", b === btn));
+      syncThemeControlsUI();
     });
   });
   form.querySelector("#chk-anti-coil-whine")?.addEventListener("change", (e) => {
     applyAntiCoilWhine(e.target.checked);
   });
-  form.querySelector("#set-theme-preset")?.addEventListener("change", (e) => {
-    applyThemePreset(e.target.value);
+  form.querySelectorAll("[data-preset-pick]").forEach((card) => {
+    card.addEventListener("click", () => {
+      const nextPreset = card.dataset.presetPick;
+      selectedThemePreset = nextPreset;
+      selectedAccent = "auto";
+      applyThemePreset(selectedThemePreset);
+      applyAccent("auto");
+      syncThemeControlsUI();
+    });
   });
   form.querySelectorAll("[data-accent-pick]").forEach((btn) => {
     btn.addEventListener("click", () => {
       selectedAccent = btn.dataset.accentPick;
       applyAccent(selectedAccent);
-      form.querySelectorAll("[data-accent-pick]").forEach((b) => b.classList.toggle("active", b === btn));
+      syncThemeControlsUI();
     });
   });
 
@@ -6684,13 +6906,13 @@ function openSettingsModal() {
       $("app-subtitle").textContent = updated.subtitle;
       document.title = `${updated.title || "DaDash"} — Homelab`;
       applyTheme(updated.theme || "dark");
-      applyAccent(updated.accent_color || "indigo");
+      applyAccent(updated.accent_color || "auto");
       applyBackground(updated);
       applyAppearance(updated);
       saveThemeCache({
         theme: updated.theme || state.settings.theme || "dark",
         theme_preset: updated.theme_preset || "default",
-        accent: updated.accent_color || "indigo",
+        accent: updated.accent_color || "auto",
         anti_coil_whine: updated.anti_coil_whine === "true",
       });
       $("btn-logout").classList.toggle("hidden", updated.auth_enabled !== "true");

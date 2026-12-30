@@ -32,7 +32,7 @@
 - **Grille libre 2D en demi-unités (`0.5×0.5`, `1×1`, `1.5×1`, …)** redimensionnable et réorganisable par glisser-déposer, avec **grille mobile 4 colonnes** et option **« Masquer sur mobile » + ordre mobile** par widget et par catégorie.
 - **Widgets fluides & auto-adaptatifs** : en-tête unifié avec pastille de statut, hauteur auto-ajustée au contenu sur PC et mobile, et 3 modes automatiques (*Compact*, *Standard*, *Large 2 colonnes*) selon la taille réelle de la tuile.
 - **Panneau Intégrations moderne** : vue 2 onglets (*Mes services* en cartes 2 colonnes avec santé/latence en direct + bouton *+ Widget*, et *Ajouter une app* avec catalogue filtrable par catégorie + connexion côte à côte) et **ajout en 1 étape** depuis `+ Widget` sans champs techniques `endpoint`/`metric`.
-- **Thèmes prêts à l'emploi** : Par défaut, OLED Noir pur, Catppuccin Mocha, Nord, Tokyo Night, Dracula, Rosé Pine + couleurs d'accentuation.
+- **Thèmes visuels sombres & clairs** : Par défaut, OLED Noir pur, Espresso Café, Catppuccin (Mocha/Latte), Gruvbox, Nord, Tokyo Night, Dracula, Rosé Pine, Everforest + couleur d'accentuation *Du thème (auto)* ou personnalisée.
 - **Vrai glassmorphism** : opacité du fond des cartes (`0 %` à `100 %`) et flou configurables globalement **et par tuile**.
 - **Onglets contextuels** (glisser-déposer pour réordonner ou déplacer un widget entre onglets) et **Mode Kiosque** (`Alt+K`).
 - **PWA installable**

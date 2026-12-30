@@ -9,7 +9,7 @@ function fmtNum(n) {
   return new Intl.NumberFormat("fr-FR").format(Number(n || 0));
 }
 
-function renderDegraded(error, widgetId, onRefresh) {
+function renderDegraded(error, widgetId, onRefresh, container = null) {
   const wrap = document.createElement("div");
   wrap.className = "degraded-box";
   wrap.innerHTML = `
@@ -20,6 +20,9 @@ function renderDegraded(error, widgetId, onRefresh) {
     <div class="muted">${esc(error || "Impossible de joindre le service.")}</div>
   `;
   wrap.querySelector("[data-retry]")?.addEventListener("click", () => onRefresh(widgetId, true));
+  if (container) {
+    setWidgetHeaderStatus(container, { status: "offline", error }, "Hors ligne", false);
+  }
   return wrap;
 }
 
@@ -176,9 +179,23 @@ function setWidgetHeaderStatus(container, payload, text = "En ligne", isLive = f
     badge.className = "widget-header-status";
     controls.prepend(badge);
   }
+  const isOffline = payload?.status === "offline";
   const isDegraded = payload?.status === "degraded";
-  badge.className = `widget-header-status${isDegraded ? " degraded" : (isLive ? " live" : "")}`;
-  const label = isDegraded ? "Cache" : text;
+  badge.className = `widget-header-status${isOffline ? " offline" : (isDegraded ? " degraded" : (isLive ? " live" : ""))}`;
+  const label = isOffline ? "Hors ligne" : (isDegraded ? "Cache" : text);
+  let timeStr = "";
+  if (payload?.cached_at) {
+    try {
+      timeStr = new Date(payload.cached_at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    } catch {}
+  }
+  if (isOffline) {
+    badge.title = `Hors ligne${payload?.error ? " · " + payload.error : ""}`;
+  } else if (isDegraded) {
+    badge.title = `Données en cache${timeStr ? " (" + timeStr + ")" : ""}${payload?.error ? " · " + payload.error : ""}`;
+  } else {
+    badge.title = `${label}${timeStr ? " · mis à jour à " + timeStr : ""}`;
+  }
   badge.innerHTML = `<span class="status-dot"></span><span>${esc(label)}</span>`;
 }
 

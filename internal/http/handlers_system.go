@@ -163,7 +163,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.AccentColor != nil {
 		switch *body.AccentColor {
-		case "indigo", "cyan", "emerald", "amber", "rose", "violet":
+		case "auto", "indigo", "blue", "cyan", "emerald", "amber", "coral", "rose", "violet":
 			_ = s.store.SetSetting("accent_color", *body.AccentColor)
 		default:
 			writeError(w, http.StatusBadRequest, "accent_color invalide")
@@ -194,7 +194,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.CardHoverEffect != nil {
 		switch *body.CardHoverEffect {
-		case "lift", "glow", "border", "none":
+		case "lift", "glow", "border", "orbit", "none":
 			_ = s.store.SetSetting("card_hover_effect", *body.CardHoverEffect)
 		}
 	}
@@ -269,7 +269,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.ThemePreset != nil {
 		switch *body.ThemePreset {
-		case "default", "oled", "catppuccin", "nord", "tokyo", "dracula", "rose-pine":
+		case "default", "oled", "catppuccin", "espresso", "gruvbox", "nord", "tokyo", "dracula", "rose-pine", "forest":
 			_ = s.store.SetSetting("theme_preset", *body.ThemePreset)
 		}
 	}

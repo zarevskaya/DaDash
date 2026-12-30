@@ -88,7 +88,7 @@ func (s *Store) migrate() error {
 		`ALTER TABLE widgets ADD COLUMN grid_x INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE widgets ADD COLUMN grid_y INTEGER NOT NULL DEFAULT 0`,
 		`INSERT OR IGNORE INTO tabs (id, name, icon, position) VALUES ('tab-default', 'Accueil', 'layout-grid', 0)`,
-		`INSERT OR IGNORE INTO settings (key, value) VALUES ('tabs_enabled', 'false'), ('accent_color', 'indigo'), ('infobar_enabled', 'false'), ('infobar_config', '{"show_clock":true,"show_date":true,"clock_tz":"Europe/Paris","show_weather":true,"weather_city":"Paris","weather_unit":"celsius","show_sysinfo":false,"pinned_widgets":[]}')`,
+		`INSERT OR IGNORE INTO settings (key, value) VALUES ('tabs_enabled', 'false'), ('accent_color', 'auto'), ('infobar_enabled', 'false'), ('infobar_config', '{"show_clock":true,"show_date":true,"clock_tz":"Europe/Paris","show_weather":true,"weather_city":"Paris","weather_unit":"celsius","show_sysinfo":false,"pinned_widgets":[]}')`,
 	}
 	for _, stmt := range alterStmts {
 		if _, err := s.DB.Exec(stmt); err != nil {
@@ -127,6 +127,14 @@ func (s *Store) migrate() error {
 		if err := s.migrateIndependentBookmarks(); err != nil {
 			return fmt.Errorf("migrate independent bookmarks: %w", err)
 		}
+	}
+
+	// Migration unique : l'ancien défaut 'indigo' servait à hériter de l'accent du thème -> bascule vers 'auto'
+	var accentAutoMigrated string
+	_ = s.DB.QueryRow(`SELECT value FROM settings WHERE key = 'accent_auto_v1'`).Scan(&accentAutoMigrated)
+	if accentAutoMigrated != "true" {
+		_, _ = s.DB.Exec(`UPDATE settings SET value = 'auto' WHERE key = 'accent_color' AND value = 'indigo'`)
+		_, _ = s.DB.Exec(`INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('accent_auto_v1', 'true', CURRENT_TIMESTAMP)`)
 	}
 
 	return nil
