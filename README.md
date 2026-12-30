@@ -18,6 +18,14 @@
 
 ---
 
+## Aperçu
+
+<p align="center">
+  <img src="screenshots/preview.png" alt="Aperçu du tableau de bord DaDash" width="100%" />
+</p>
+
+---
+
 ## Fonctionnalités
 
 ### Interface & Ergonomie
