@@ -115,6 +115,8 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		CardOpacity     *int    `json:"card_opacity"`
 		IconBgOpacity   *int    `json:"icon_bg_opacity"`
 		AppTileOpacity  *int    `json:"app_tile_opacity"`
+		GridGap         *int    `json:"grid_gap"`
+		IconGap         *int    `json:"icon_gap"`
 		ThemePreset           *string `json:"theme_preset"`
 		ReadonlyMode          *bool   `json:"readonly_mode"`
 		ForwardAuthEnabled    *bool   `json:"forward_auth_enabled"`
@@ -258,6 +260,12 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.AppTileOpacity != nil && *body.AppTileOpacity >= 0 && *body.AppTileOpacity <= 100 {
 		_ = s.store.SetSetting("app_tile_opacity", strconv.Itoa(*body.AppTileOpacity))
+	}
+	if body.GridGap != nil && *body.GridGap >= 0 && *body.GridGap <= 24 {
+		_ = s.store.SetSetting("grid_gap", strconv.Itoa(*body.GridGap))
+	}
+	if body.IconGap != nil && *body.IconGap >= 0 && *body.IconGap <= 24 {
+		_ = s.store.SetSetting("icon_gap", strconv.Itoa(*body.IconGap))
 	}
 	if body.ThemePreset != nil {
 		switch *body.ThemePreset {
@@ -664,7 +672,7 @@ func (s *Server) handleImportConfig(w http.ResponseWriter, r *http.Request) {
 		"bg_mode": true, "bg_image_url": true, "bg_blur": true, "bg_dim": true, "glass_blur": true,
 		"infobar_enabled": true, "infobar_config": true,
 		"search_engine": true, "search_custom_url": true, "search_prefixes": true,
-		"custom_css": true, "card_radius": true, "card_opacity": true, "icon_bg_opacity": true, "app_tile_opacity": true, "theme_preset": true, "readonly_mode": true,
+		"custom_css": true, "card_radius": true, "card_opacity": true, "icon_bg_opacity": true, "app_tile_opacity": true, "grid_gap": true, "icon_gap": true, "theme_preset": true, "readonly_mode": true,
 		"bg_effect": true, "bg_anim_speed": true, "card_hover_effect": true,
 		"layout_mode": true, "bento_sizes": true, "canvas_layout": true,
 	}

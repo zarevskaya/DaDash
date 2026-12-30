@@ -121,6 +121,39 @@ function applyThemePreset(preset) {
   updateThemeColorMeta();
 }
 
+let activeGridStack = { mainGrid: null, subGrids: [], onGapChange: null };
+let renderGridToken = 0;
+
+function getGapSettings(settings = {}) {
+  const rawGrid = Number(settings.grid_gap);
+  const gridGap = (!Number.isNaN(rawGrid) && settings.grid_gap !== undefined && settings.grid_gap !== "")
+    ? Math.max(0, Math.min(24, rawGrid))
+    : 10;
+  const rawIcon = Number(settings.icon_gap);
+  const iconGap = (!Number.isNaN(rawIcon) && settings.icon_gap !== undefined && settings.icon_gap !== "")
+    ? Math.max(0, Math.min(24, rawIcon))
+    : 8;
+  return { gridGap, iconGap };
+}
+
+function applyGridGaps(gridGap, iconGap) {
+  const g = Math.max(0, Math.min(24, Number(gridGap) || 0));
+  const ic = Math.max(0, Math.min(24, Number(iconGap) || 0));
+  document.documentElement.style.setProperty("--grid-gap", `${g}px`);
+  document.documentElement.style.setProperty("--icon-gap", `${ic}px`);
+  if (activeGridStack.mainGrid) {
+    try { activeGridStack.mainGrid.margin(g / 2); } catch {}
+  }
+  if (activeGridStack.subGrids?.length) {
+    activeGridStack.subGrids.forEach((sg) => {
+      try { sg.margin(ic / 2); } catch {}
+    });
+  }
+  if (typeof activeGridStack.onGapChange === "function") {
+    try { activeGridStack.onGapChange(g, ic); } catch {}
+  }
+}
+
 function applyAppearance(settings = {}) {
   applyThemePreset(settings.theme_preset || "default");
   const radius = Number(settings.card_radius);
@@ -130,7 +163,8 @@ function applyAppearance(settings = {}) {
     document.documentElement.style.removeProperty("--radius-lg");
   }
   const opacity = Number(settings.card_opacity);
-  if (!Number.isNaN(opacity) && settings.card_opacity !== undefined && settings.card_opacity !== "" && opacity >= 0 && opacity <= 100) {
+  const hasCardOp = !Number.isNaN(opacity) && settings.card_opacity !== undefined && settings.card_opacity !== "" && opacity >= 0 && opacity <= 100;
+  if (hasCardOp) {
     document.documentElement.style.setProperty("--card-opacity", String(opacity / 100));
     document.documentElement.dataset.cardFrameless = opacity === 0 ? "1" : "0";
   } else {
@@ -149,8 +183,14 @@ function applyAppearance(settings = {}) {
     document.documentElement.dataset.appFrameless = appTileOp === 0 ? "1" : "0";
   } else {
     document.documentElement.style.removeProperty("--app-tile-opacity");
-    delete document.documentElement.dataset.appFrameless;
+    if (hasCardOp && opacity === 0) {
+      document.documentElement.dataset.appFrameless = "1";
+    } else {
+      delete document.documentElement.dataset.appFrameless;
+    }
   }
+  const { gridGap, iconGap } = getGapSettings(settings);
+  applyGridGaps(gridGap, iconGap);
   let styleEl = document.getElementById("dashdash-custom-css");
   const css = (settings.custom_css || "").trim();
   if (css) {
@@ -1124,7 +1164,7 @@ function mountWidgetPayload(widget, body, payload) {
   }
   const renderer = widgetRenderers[widget.type];
   if (!renderer) {
-    body.innerHTML = `<p class="muted">Type de widget non pris en charge : ${widget.type}</p>`;
+    body.innerHTML = `<p class="muted">Type de widget non pris en charge : ${escHTML(widget.type)}</p>`;
     return;
   }
   const cleanup = renderer(body, widget, payload, {
@@ -1599,6 +1639,24 @@ function openCategoryDisplayModal(cat, widget, layout) {
         if (panel_opacity !== null) entry.panel_opacity = panel_opacity;
         if (tile_opacity !== null) entry.tile_opacity = tile_opacity;
         layout[`cd:${cat.id}`] = entry;
+        const tabKey = isTabsEnabled() ? (state.activeTabId || "tab-default") : "__all__";
+        const gsTab = layout.__gs?.[tabKey];
+        if (gsTab && typeof gsTab === "object") {
+          Object.entries(gsTab).forEach(([k, v]) => {
+            if (!k.startsWith("b:") || !v || v.catId !== cat.id) return;
+            if (card_layout === "square") {
+              const s = Math.max(1, Math.min(v.w || 1, Math.round((v.h || GS_ROW_SUBDIV) / GS_ROW_SUBDIV)));
+              v.w = s;
+              v.h = s * GS_ROW_SUBDIV;
+            } else if (card_layout === "horizontal") {
+              v.w = Math.max(2, v.w || 2);
+              v.h = GS_ROW_SUBDIV;
+            } else if (card_layout === "vertical") {
+              v.w = 1;
+              v.h = Math.max(2 * GS_ROW_SUBDIV, v.h || 2 * GS_ROW_SUBDIV);
+            }
+          });
+        }
         await saveCanvasLayout(layout);
       } else if (widget) {
         const nextCfg = { ...(widget.config || {}), display_mode, card_layout, show_ping, hide_cat_title: hide_title };
@@ -1612,6 +1670,33 @@ function openCategoryDisplayModal(cat, widget, layout) {
           config: nextCfg,
         });
         widget.config = nextCfg;
+        let layoutChanged = false;
+        Object.entries(layout).forEach(([k, v]) => {
+          if (!k.startsWith("cd:") || !v || typeof v !== "object") return;
+          if (v.card_layout !== card_layout || v.display_mode !== display_mode) {
+            v.card_layout = card_layout;
+            v.display_mode = display_mode;
+            layoutChanged = true;
+          }
+        });
+        const tabKey = isTabsEnabled() ? (state.activeTabId || "tab-default") : "__all__";
+        const gsTab = layout.__gs?.[tabKey];
+        if (gsTab && typeof gsTab === "object") {
+          Object.entries(gsTab).forEach(([k, v]) => {
+            if (!k.startsWith("b:") || !v) return;
+            if (card_layout === "square") {
+              const s = Math.max(1, Math.min(v.w || 1, Math.round((v.h || GS_ROW_SUBDIV) / GS_ROW_SUBDIV)));
+              if (v.w !== s || v.h !== s * GS_ROW_SUBDIV) { v.w = s; v.h = s * GS_ROW_SUBDIV; layoutChanged = true; }
+            } else if (card_layout === "horizontal") {
+              const nw = Math.max(2, v.w || 2);
+              if (v.w !== nw || v.h !== GS_ROW_SUBDIV) { v.w = nw; v.h = GS_ROW_SUBDIV; layoutChanged = true; }
+            } else if (card_layout === "vertical") {
+              const nh = Math.max(2 * GS_ROW_SUBDIV, v.h || 2 * GS_ROW_SUBDIV);
+              if (v.w !== 1 || v.h !== nh) { v.w = 1; v.h = nh; layoutChanged = true; }
+            }
+          });
+        }
+        if (layoutChanged) await saveCanvasLayout(layout);
         const globalPatch = {};
         if (panel_opacity !== null) globalPatch.card_opacity = panel_opacity;
         if (tile_opacity !== null) globalPatch.app_tile_opacity = tile_opacity;
@@ -1736,7 +1821,7 @@ function installHorizontalPush(grid) {
 
     for (let i = moves.length - 1; i >= 0; i--) {
       const { node, x } = moves[i];
-      engine.moveNode(node, { ...node, x, skip: movingNode, nested: true, pack: false });
+      engine.moveNode(node, { x, y: node.y, w: node.w, h: node.h, skip: movingNode, nested: true, pack: false });
     }
     return true;
   };
@@ -1747,11 +1832,13 @@ function installHorizontalPush(grid) {
       if (blockers.length === 1 && !blockers[0].locked) {
         const c = blockers[0];
         const dx = nn.x - node.x;
+        const sameRow = Math.abs(node.y - c.y) < GS_ROW_SUBDIV && Math.abs(nn.y - c.y) < GS_ROW_SUBDIV;
         const rightX = nn.x + nn.w;
         const leftX = nn.x - c.w;
-        const order = dx < 0
-          ? [[leftX, -1], [rightX, 1]]
-          : [[rightX, 1], [leftX, -1]];
+        // Sur la même ligne (tolérance d'une demi-tuile) : privilégier le switch direct dans les 2 sens
+        const order = sameRow && dx !== 0
+          ? (dx > 0 ? [[leftX, -1], [rightX, 1]] : [[rightX, 1], [leftX, -1]])
+          : (dx < 0 ? [[leftX, -1], [rightX, 1]] : [[rightX, 1], [leftX, -1]]);
         for (const [tx, dir] of order) {
           if (tryChainShift(c, tx, dir, node)) {
             return true;
@@ -1763,25 +1850,27 @@ function installHorizontalPush(grid) {
   };
 }
 
+const GS_ROW_SUBDIV = 8;
+
 function defaultGridStackSizeForWidget(w) {
   const type = w?.type || "";
-  if (type === "clock") return { w: 4, h: 2, minW: 2, minH: 1 };
-  if (type === "weather") return { w: 4, h: 2, minW: 3, minH: 2 };
-  if (["dns", "proxmox", "pbs", "uptime"].includes(type)) return { w: 4, h: 2, minW: 3, minH: 2 };
-  if (type === "docker") return { w: 12, h: 3, minW: 4, minH: 2 };
-  if (type === "iframe") return { w: 6, h: 4, minW: 3, minH: 2 };
-  if (type === "notes") return { w: 4, h: 2, minW: 2, minH: 2 };
-  return { w: 6, h: 2, minW: 3, minH: 2 };
+  if (type === "clock") return { w: 4, h: 16, minW: 2, minH: 6 };
+  if (type === "weather") return { w: 4, h: 16, minW: 3, minH: 6 };
+  if (["dns", "proxmox", "pbs", "uptime"].includes(type)) return { w: 4, h: 16, minW: 3, minH: 10 };
+  if (type === "docker") return { w: 12, h: 24, minW: 4, minH: 10 };
+  if (type === "iframe") return { w: 6, h: 32, minW: 3, minH: 14 };
+  if (type === "notes") return { w: 4, h: 16, minW: 2, minH: 8 };
+  return { w: 6, h: 16, minW: 3, minH: 10 };
 }
 
 function defaultGridStackSizeForApp(disp) {
   const shape = normalizeTileShape(disp?.card_layout);
-  if (disp?.display_mode === "icon_only") return { w: 1, h: 1 };
-  if (shape === "horizontal") return { w: 2, h: 1 };
-  return { w: 1, h: 1 };
+  if (shape === "horizontal") return { w: 2, h: GS_ROW_SUBDIV };
+  if (shape === "vertical") return { w: 1, h: 2 * GS_ROW_SUBDIV };
+  return { w: 1, h: GS_ROW_SUBDIV };
 }
 
-async function renderCanvasGrid(grid, visibleWidgets) {
+async function renderCanvasGrid(grid, visibleWidgets, myToken = renderGridToken) {
   grid.classList.remove("editing-grid");
   state.widgetFitters = new Map();
 
@@ -1793,10 +1882,47 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       api.widgetData(w.id, false).then((p) => ({ w, p })).catch(() => ({ w, p: { data: { categories: [], free_items: [] } } }))
     )
   );
+  if (myToken !== renderGridToken || !grid.isConnected) return;
 
   const layout = getCanvasLayout();
   const tabKey = isTabsEnabled() ? (state.activeTabId || "tab-default") : "__all__";
   const gsTabsMap = (layout.__gs && typeof layout.__gs === "object") ? { ...layout.__gs } : {};
+  let gsMigrated = false;
+  if (!layout.__gs_fine_row) {
+    const mult = layout.__gs_half_row ? (GS_ROW_SUBDIV / 2) : GS_ROW_SUBDIV;
+    Object.keys(gsTabsMap).forEach((tk) => {
+      const entries = gsTabsMap[tk];
+      if (!entries || typeof entries !== "object") return;
+      Object.entries(entries).forEach(([k, v]) => {
+        if (!v || typeof v !== "object") return;
+        if (k.startsWith("b:") && v.catId) return;
+        if (Number.isFinite(v.y)) v.y = Math.round(v.y * mult);
+        if (Number.isFinite(v.h)) v.h = Math.max(4, Math.round(v.h * mult));
+      });
+    });
+    layout.__gs_half_row = true;
+    layout.__gs_fine_row = true;
+    gsMigrated = true;
+  }
+  if (!layout.__gs_unified_scale) {
+    Object.keys(gsTabsMap).forEach((tk) => {
+      const entries = gsTabsMap[tk];
+      if (!entries || typeof entries !== "object") return;
+      Object.entries(entries).forEach(([k, v]) => {
+        if (!v || typeof v !== "object") return;
+        if (k.startsWith("b:") && v.catId) {
+          if (Number.isFinite(v.y)) v.y = Math.round(v.y * GS_ROW_SUBDIV);
+          if (Number.isFinite(v.h)) v.h = Math.max(4, Math.round(v.h * GS_ROW_SUBDIV));
+        }
+      });
+    });
+    layout.__gs_unified_scale = true;
+    gsMigrated = true;
+  }
+  if (gsMigrated) {
+    layout.__gs = gsTabsMap;
+    saveCanvasLayout(layout).catch(() => {});
+  }
   const savedTabGS = (gsTabsMap[tabKey] && typeof gsTabsMap[tabKey] === "object") ? { ...gsTabsMap[tabKey] } : {};
 
   const ensureBookmarksWidget = async () => {
@@ -1916,8 +2042,10 @@ async function renderCanvasGrid(grid, visibleWidgets) {
 
   const allDots = new Map();
   const bmMetaMap = new Map(); // bmId -> { item, widget }
+  const widgetMetaMap = new Map(); // widgetId -> widget
   const subGrids = new Map(); // catId -> { subGrid, cat, widget, countEl }
   let isInitializing = true;
+  let isSyncingLayout = false;
   let saveTimer = 0;
 
   const syncCatCounts = () => {
@@ -1925,49 +2053,202 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       if (!countEl) return;
       const n = subGrid.engine.nodes.length;
       countEl.textContent = String(n);
-      countEl.title = `${n} application(s)`;
+      countEl.title = `${n} élément(s)`;
     });
   };
 
+  const acceptAppOrWidget = (el) =>
+    Boolean(el && el.classList && (el.classList.contains("gs-app-item") || el.classList.contains("gs-widget-item")));
+
+  const isMobileMode = window.innerWidth <= 720;
+  const effectiveEditMode = state.editMode && !isMobileMode;
+  const mainCols = isMobileMode ? 4 : 12;
+  let { gridGap, iconGap } = getGapSettings(state.settings);
+  const initMainCellH = mainEl.clientWidth > 0
+    ? (mainEl.clientWidth / mainCols) / GS_ROW_SUBDIV
+    : 12;
   const mainGrid = GS.init({
-    column: 12,
-    float: true,
-    cellHeight: "auto",
-    margin: 10,
-    animate: true,
-    staticGrid: !state.editMode,
-    disableDrag: !state.editMode,
-    disableResize: !state.editMode,
-    minRow: state.editMode ? 9 : 1,
+    column: mainCols,
+    float: !isMobileMode,
+    cellHeight: initMainCellH,
+    margin: gridGap / 2,
+    animate: false,
+    staticGrid: !effectiveEditMode,
+    disableDrag: !effectiveEditMode,
+    disableResize: !effectiveEditMode,
+    minRow: effectiveEditMode ? 9 * GS_ROW_SUBDIV : 1,
     resizable: { handles: "e, se, s, sw, w" },
     draggable: {
       cancel: ".gs-subgrid .grid-stack-item, button, a, input, select, textarea, .canvas-tile-actions, .widget-controls",
     },
-    acceptWidgets: (el) => el && el.classList && el.classList.contains("gs-app-item"),
-    columnOpts: {
-      breakpointForWindow: true,
-      breakpoints: [{ w: 720, c: 1 }],
-    },
+    acceptWidgets: acceptAppOrWidget,
   }, mainEl);
+  if (isMobileMode) mainEl.classList.add("gs-mobile-mode");
+  activeGridStack = {
+    mainGrid,
+    subGrids: [],
+    onGapChange: (nextGridGap, nextIconGap) => {
+      gridGap = nextGridGap;
+      iconGap = nextIconGap;
+      requestAnimationFrame(() => {
+        if (isInteracting()) return;
+        withSyncGuard(() => {
+          subGrids.forEach((entry) => {
+            entry.syncSubGridSquareCells?.();
+            entry.syncCategoryFitHeight?.(true);
+          });
+          syncMainGridMinRow();
+        });
+      });
+    },
+  };
   installHorizontalPush(mainGrid);
 
+  const mobileMQ = window.matchMedia("(max-width: 720px)");
+  const onViewportBreakpointChange = (ev) => {
+    if (Boolean(ev.matches) !== isMobileMode) {
+      renderGrid();
+    }
+  };
+  mobileMQ.addEventListener?.("change", onViewportBreakpointChange);
+
+  const withSyncGuard = (fn) => {
+    isSyncingLayout = true;
+    try {
+      return fn();
+    } finally {
+      isSyncingLayout = false;
+    }
+  };
+
+  const pullUpAttachedNodes = (catNode, oldBottom, delta) => {
+    if (!catNode || delta <= 0 || isMobileMode) return;
+    const moved = new Set([catNode._id]);
+    let frontier = [{ x: catNode.x, w: catNode.w, oldBottom }];
+    while (frontier.length > 0) {
+      const nextFrontier = [];
+      for (const seg of frontier) {
+        const candidates = mainGrid.engine.nodes.filter((n) => {
+          if (moved.has(n._id)) return false;
+          const horizOverlap = n.x < seg.x + seg.w && n.x + n.w > seg.x;
+          return horizOverlap && n.y === seg.oldBottom;
+        });
+        for (const n of candidates) {
+          const nextY = Math.max(0, n.y - delta);
+          const blocked = mainGrid.engine.nodes.some((o) => {
+            if (o._id === n._id || moved.has(o._id)) return false;
+            return o.x < n.x + n.w && o.x + o.w > n.x && o.y < nextY + n.h && o.y + o.h > nextY;
+          });
+          if (!blocked && n.el) {
+            const prevBot = n.y + n.h;
+            moved.add(n._id);
+            try { mainGrid.update(n.el, { y: nextY }); } catch {}
+            nextFrontier.push({ x: n.x, w: n.w, oldBottom: prevBot });
+          }
+        }
+      }
+      frontier = nextFrontier;
+    }
+  };
+
+  const syncMainGridMinRow = () => {
+    if (!effectiveEditMode) return;
+    const curMax = mainGrid.getRow() || 0;
+    const needed = Math.max(9 * GS_ROW_SUBDIV, curMax + 24);
+    if (mainGrid.opts.minRow !== needed) {
+      mainGrid.opts.minRow = needed;
+      try {
+        mainGrid._updateStyles(false, needed);
+      } catch {
+        try { mainGrid._updateContainerHeight(); } catch {}
+      }
+    }
+  };
+
+  let interactionCount = 0;
+  const isInteracting = () =>
+    interactionCount > 0 || Boolean(mainEl.querySelector(".ui-resizable-resizing, .ui-draggable-dragging"));
+  const bindInteractionLock = (g) => {
+    g.on("dragstart resizestart", () => { interactionCount++; });
+    g.on("dragstop resizestop", () => { interactionCount = Math.max(0, interactionCount - 1); });
+  };
+  bindInteractionLock(mainGrid);
+  const onGlobalPointerRelease = () => {
+    setTimeout(() => {
+      if (!mainEl.querySelector(".ui-resizable-resizing, .ui-draggable-dragging")) {
+        interactionCount = 0;
+        let hadExpand = false;
+        subGrids.forEach((entry) => {
+          if (entry.collapseSubGridAfterDrop?.()) hadExpand = true;
+        });
+        if (hadExpand) {
+          requestAnimationFrame(() => {
+            subGrids.forEach((entry) => entry.syncCategoryFitHeight?.(true));
+            syncMainGridMinRow();
+            scheduleSaveLayout();
+          });
+        }
+      }
+    }, 60);
+  };
+  window.addEventListener("pointerup", onGlobalPointerRelease, { passive: true });
+  window.addEventListener("mouseup", onGlobalPointerRelease, { passive: true });
+
+  const syncMainGridFineCell = () => {
+    if (isInteracting() || !mainEl.isConnected || mainEl.clientWidth <= 0) return;
+    const cols = Math.max(1, mainGrid.getColumn() || mainCols);
+    const targetH = (mainEl.clientWidth / cols) / GS_ROW_SUBDIV;
+    const curH = mainGrid.getCellHeight() || 0;
+    if (Math.abs(targetH - curH) >= 0.25) {
+      try { mainGrid.cellHeight(targetH); } catch {}
+    }
+  };
+  let lastMainW = mainEl.clientWidth;
+  let mainResizeObs = null;
+  if (typeof ResizeObserver !== "undefined") {
+    mainResizeObs = new ResizeObserver(() => {
+      const w = mainEl.clientWidth;
+      if (w <= 0 || Math.abs(w - lastMainW) < 1 || isInteracting()) return;
+      lastMainW = w;
+      withSyncGuard(() => {
+        syncMainGridFineCell();
+      });
+      requestAnimationFrame(() => {
+        if (isInteracting()) return;
+        withSyncGuard(() => {
+          subGrids.forEach((entry) => {
+            entry.syncSubGridSquareCells?.();
+            entry.syncCategoryFitHeight?.(true);
+          });
+        });
+      });
+    });
+    mainResizeObs.observe(mainEl);
+  }
+
   const snapshotAndSaveLayout = () => {
-    const nextTabGS = { ...savedTabGS };
-    const seen = new Set();
+    // Ne jamais écraser le layout desktop 12 colonnes quand GridStack est en mode mobile
+    if (isMobileMode || (mainGrid.getColumn() || 12) < 12) return;
+    const nextTabGS = {};
     mainGrid.engine.nodes.forEach((n) => {
       const id = n.id || n.el?.dataset?.gsId;
       if (!id) return;
-      seen.add(id);
-      nextTabGS[id] = { x: n.x, y: n.y, w: n.w, h: n.h };
+      const isCollapsedCat = Boolean(n.el?.classList?.contains("cat-collapsed"));
+      const expandedH = Number(n.el?.dataset?.expandedH);
+      const savedH = isCollapsedCat && Number.isFinite(expandedH) && expandedH >= 4 ? expandedH : n.h;
+      if (!isCollapsedCat && n.el?.classList?.contains("gs-cat-item")) {
+        n.el.dataset.expandedH = String(n.h);
+      }
+      nextTabGS[id] = { x: n.x, y: n.y, w: n.w, h: savedH };
     });
     subGrids.forEach(({ subGrid, cat }) => {
       subGrid.engine.nodes.forEach((n) => {
         const id = n.id || n.el?.dataset?.gsId;
         if (!id) return;
-        seen.add(id);
         nextTabGS[id] = { x: n.x, y: n.y, w: n.w, h: n.h, catId: cat.id };
       });
     });
+    Object.keys(savedTabGS).forEach((k) => delete savedTabGS[k]);
     Object.assign(savedTabGS, nextTabGS);
     gsTabsMap[tabKey] = savedTabGS;
     layout.__gs = gsTabsMap;
@@ -1975,9 +2256,13 @@ async function renderCanvasGrid(grid, visibleWidgets) {
   };
 
   const scheduleSaveLayout = () => {
-    if (isInitializing) return;
+    if (isInitializing || isSyncingLayout) return;
+    if ((mainGrid.getColumn() || 12) < 12) return;
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(snapshotAndSaveLayout, 180);
+    saveTimer = setTimeout(() => {
+      saveTimer = 0;
+      snapshotAndSaveLayout();
+    }, 180);
   };
 
   const buildAppGridItem = (item, disp, categories, widget) => {
@@ -2051,40 +2336,64 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     return itemEl;
   };
 
+  // Sur mobile (4 colonnes compactes), on trie tous les éléments par ordre de lecture desktop (y, x)
+  const mobilePlacements = [];
+  const enqueueMainPlacement = (y, x, mountFn) => {
+    if (isMobileMode) {
+      mobilePlacements.push({ y: Number.isFinite(y) ? y : 9999, x: Number.isFinite(x) ? x : 0, mountFn });
+    } else {
+      mountFn();
+    }
+  };
+
   // 1. Ajouter les icônes libres sur la grille principale
   freeAppEntries.forEach(({ item, widget, categories }) => {
     const key = `b:${item.id}`;
     const disp = getEffectiveCategoryDisplay(null, widget, layout);
     const def = defaultGridStackSizeForApp(disp);
     const saved = savedTabGS[key] && !savedTabGS[key].catId ? savedTabGS[key] : null;
-    const itemEl = buildAppGridItem(item, disp, categories, widget);
-    mainEl.appendChild(itemEl);
-    const opts = {
-      id: key,
-      w: saved?.w || def.w,
-      h: saved?.h || def.h,
-      minW: 1,
-      minH: 1,
-    };
-    if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
-      opts.x = saved.x;
-      opts.y = saved.y;
-    } else {
-      opts.autoPosition = true;
-    }
-    mainGrid.makeWidget(itemEl, opts);
+    enqueueMainPlacement(saved?.y, saved?.x, () => {
+      const itemEl = buildAppGridItem(item, disp, categories, widget);
+      mainEl.appendChild(itemEl);
+      const opts = isMobileMode
+        ? {
+            id: key,
+            w: Math.min(4, def.w),
+            h: def.h,
+            minW: 1,
+            minH: 4,
+            autoPosition: true,
+          }
+        : {
+            id: key,
+            w: saved?.w || def.w,
+            h: saved?.h || def.h,
+            minW: 1,
+            minH: 4,
+          };
+      if (!isMobileMode) {
+        if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+          opts.x = saved.x;
+          opts.y = saved.y;
+        } else {
+          opts.autoPosition = true;
+        }
+      }
+      mainGrid.makeWidget(itemEl, opts);
+    });
   });
 
   // 2. Ajouter les widgets sur la grille principale
-  otherWidgets.forEach((w) => {
+  // Helper pour construire un widget (plaçable sur mainGrid ou dans une catégorie)
+  const buildWidgetGridItem = (w) => {
+    widgetMetaMap.set(w.id, w);
     const key = `w:${w.id}`;
     const meta = state.catalog.find((c) => c.type === w.type) || { icon: "layout-grid", name: w.type };
-    const def = defaultGridStackSizeForWidget(w);
-    const saved = savedTabGS[key];
 
     const itemEl = document.createElement("div");
     itemEl.className = "grid-stack-item gs-widget-item";
     itemEl.dataset.gsId = key;
+    itemEl.dataset.widgetId = w.id;
     if (w.config?.hide_on_mobile) itemEl.classList.add("hide-on-mobile");
 
     const card = document.createElement("section");
@@ -2126,11 +2435,12 @@ async function renderCanvasGrid(grid, visibleWidgets) {
           <h2 class="widget-title">${escHTML(w.title)}</h2>
         </div>`;
 
+    const isLocalOnlyWidget = ["clock", "notes", "wol", "actions"].includes(w.type);
     card.innerHTML = `
       <div class="widget-header wb-header">
         ${titleGroupHTML}
         <div class="widget-controls">
-          <button type="button" class="widget-ctrl-btn" data-action="refresh" title="Rafraîchir">${iconSVG("refresh", 13)}</button>
+          ${isLocalOnlyWidget ? "" : `<button type="button" class="widget-ctrl-btn" data-action="refresh" title="Rafraîchir">${iconSVG("refresh", 13)}</button>`}
           <button type="button" class="widget-ctrl-btn" data-action="edit" title="Configurer">${iconSVG("edit", 13)}</button>
           ${state.editMode ? `<button type="button" class="widget-ctrl-btn danger" data-action="delete" title="Supprimer">${iconSVG("trash", 13)}</button>` : ""}
         </div>
@@ -2148,56 +2458,111 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     });
 
     itemEl.appendChild(card);
-    mainEl.appendChild(itemEl);
+    return { itemEl, card };
+  };
 
-    const opts = {
-      id: key,
-      w: saved?.w || def.w,
-      h: saved?.h || def.h,
-      minW: def.minW,
-      minH: def.minH,
-    };
-    if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
-      opts.x = saved.x;
-      opts.y = saved.y;
-    } else {
-      opts.autoPosition = true;
-    }
-    mainGrid.makeWidget(itemEl, opts);
-
+  const hydrateWidgetCard = (w, card) => {
     const bodyEl = card.querySelector(`[data-body-for="${w.id}"]`);
     if (bodyEl) {
       if (w.type === "clock") {
         mountWidgetPayload(w, bodyEl, { status: "ok", data: { tz: w.config?.custom_tz || w.config?.tz || "Europe/Paris" } });
-      } else if (w.type === "notes") {
+        return;
+      }
+      if (w.type === "notes") {
         mountWidgetPayload(w, bodyEl, { status: "ok", data: { content: w.config?.content || "" } });
-      } else if (state.payloadObjects?.has(w.id)) {
+        return;
+      }
+      if (state.payloadObjects?.has(w.id)) {
         mountWidgetPayload(w, bodyEl, state.payloadObjects.get(w.id));
       }
     }
     refreshWidget(w.id, false);
+    if (!["wol", "actions", "iframe"].includes(w.type)) {
+      const meta = state.catalog.find((c) => c.type === w.type);
+      const baseSec = ["sysinfo", "downloads", "docker"].includes(w.type)
+        ? 15
+        : Math.max(30, Math.min(300, Number(meta?.default_cache_ttl_sec || 60)));
+      const t = setInterval(() => {
+        if (!document.hidden && card.isConnected) {
+          refreshWidget(w.id, false);
+        }
+      }, baseSec * 1000);
+      state.refreshTimers.set(w.id, t);
+    }
+  };
+
+  const validCatIds = new Set(categoryEntries.map((e) => e.category.id));
+  const widgetsByCat = new Map();
+
+  // 2. Ajouter les widgets libres sur la grille principale (et préparer ceux placés dans une catégorie)
+  otherWidgets.forEach((w) => {
+    const key = `w:${w.id}`;
+    const def = defaultGridStackSizeForWidget(w);
+    const saved = savedTabGS[key];
+    if (isMobileMode && w.config?.hide_on_mobile) return;
+    if (saved?.catId && validCatIds.has(saved.catId)) {
+      if (!widgetsByCat.has(saved.catId)) widgetsByCat.set(saved.catId, []);
+      widgetsByCat.get(saved.catId).push(w);
+      return;
+    }
+
+    enqueueMainPlacement(saved?.y, saved?.x, () => {
+      const { itemEl, card } = buildWidgetGridItem(w);
+      mainEl.appendChild(itemEl);
+
+      const opts = isMobileMode
+        ? {
+            id: key,
+            w: 4,
+            h: Math.max(def.minH, Math.min(saved?.h || def.h, w.type === "iframe" ? 24 : 18)),
+            minW: 1,
+            minH: def.minH,
+            autoPosition: true,
+          }
+        : {
+            id: key,
+            w: saved?.w || def.w,
+            h: saved?.h || def.h,
+            minW: def.minW,
+            minH: def.minH,
+          };
+      if (!isMobileMode) {
+        if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+          opts.x = saved.x;
+          opts.y = saved.y;
+        } else {
+          opts.autoPosition = true;
+        }
+      }
+      mainGrid.makeWidget(itemEl, opts);
+      hydrateWidgetCard(w, card);
+    });
   });
 
   // 3. Ajouter les catégories (avec sous-grille GridStack imbriquée pour le drag libre hors/dans catégorie)
   categoryEntries.forEach(({ category: cat, widget, categories, appItems }) => {
     const key = `c:${cat.id}`;
     const disp = getEffectiveCategoryDisplay(cat.id, widget, layout);
-    const collapsedSet = getCollapsedCategories();
-    const canCollapseNow = !state.editMode && !disp.hide_title;
-    const isCollapsed = canCollapseNow && collapsedSet.has(cat.id);
+    if (isMobileMode && disp.hide_on_mobile) return;
     const saved = savedTabGS[key];
+    enqueueMainPlacement(saved?.y, saved?.x, () => {
+    const collapsedSet = getCollapsedCategories();
+    const canCollapseNow = !effectiveEditMode && !disp.hide_title;
+    const isCollapsed = canCollapseNow && collapsedSet.has(cat.id);
     const appDef = defaultGridStackSizeForApp(disp);
     const defaultCatW = appItems.length > 0 && appItems.length <= 4 ? 6 : 12;
-    const catW = saved?.w || defaultCatW;
+    const catW = isMobileMode ? 4 : (saved?.w || defaultCatW);
     const perRow = Math.max(1, Math.floor(catW / appDef.w));
     const neededRows = Math.max(1, Math.ceil(appItems.length / perRow));
-    const expandedH = saved?.h || Math.max(2, neededRows + 1);
+    const expandedH = saved?.h || Math.max(8, neededRows * GS_ROW_SUBDIV + 4);
 
     const itemEl = document.createElement("div");
     itemEl.className = `grid-stack-item gs-cat-item bm-cat-section${isCollapsed ? " cat-collapsed" : ""}${disp.hide_title ? " cat-hide-title" : ""}`;
     itemEl.dataset.gsId = key;
     itemEl.dataset.catId = cat.id;
     itemEl.dataset.catName = (cat.name || "").toLowerCase();
+    itemEl.dataset.expandedH = String(expandedH);
+    itemEl.setAttribute("gs-resize-handles", "e,w");
     if (disp.hide_on_mobile) itemEl.classList.add("hide-on-mobile");
 
     const card = document.createElement("section");
@@ -2223,13 +2588,32 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       e.stopPropagation();
       const next = getCollapsedCategories();
       const willCollapse = !next.has(cat.id);
-      if (willCollapse) next.add(cat.id);
-      else next.delete(cat.id);
+      if (willCollapse) {
+        const curH = itemEl.gridstackNode?.h;
+        if (Number.isFinite(curH) && curH >= 4) itemEl.dataset.expandedH = String(curH);
+        next.add(cat.id);
+      } else {
+        next.delete(cat.id);
+      }
       saveCollapsedCategories(next);
       itemEl.classList.toggle("cat-collapsed", willCollapse);
       titleBtn.setAttribute("aria-expanded", willCollapse ? "false" : "true");
       titleBtn.title = willCollapse ? "Déplier la catégorie" : "Replier la catégorie";
-      mainGrid.update(itemEl, { h: willCollapse ? 1 : expandedH });
+      const entry = subGrids.get(cat.id);
+      withSyncGuard(() => {
+        if (willCollapse) {
+          entry?.syncCategoryFitHeight?.(true);
+        } else {
+          const targetExpanded = Number(itemEl.dataset.expandedH) || expandedH;
+          try { mainGrid.update(itemEl, { h: Math.max(4, targetExpanded) }); } catch {}
+          requestAnimationFrame(() => {
+            withSyncGuard(() => {
+              entry?.syncSubGridSquareCells?.();
+              entry?.syncCategoryFitHeight?.(!state.editMode);
+            });
+          });
+        }
+      });
     });
     header.appendChild(titleBtn);
 
@@ -2280,15 +2664,23 @@ async function renderCanvasGrid(grid, visibleWidgets) {
       });
       controls.querySelector("[data-cat-del]")?.addEventListener("click", async (e) => {
         e.stopPropagation();
-        const insideCount = subGridEl.querySelectorAll(".gs-app-item").length;
+        const insideApps = subGridEl.querySelectorAll(".gs-app-item").length;
+        const insideWidgets = subGridEl.querySelectorAll(".gs-widget-item").length;
+        const insideCount = insideApps + insideWidgets;
         const msg = insideCount > 0
-          ? `Supprimer la catégorie "${cat.name}" ? Les ${insideCount} application(s) à l'intérieur resteront sur le dashboard en accès libre.`
+          ? `Supprimer la catégorie "${cat.name}" ? Les ${insideCount} élément(s) à l'intérieur resteront sur le dashboard en accès libre.`
           : `Supprimer la catégorie vide "${cat.name}" ?`;
         if (!confirm(msg)) return;
         try {
           Array.from(subGridEl.querySelectorAll(".gs-app-item")).forEach((el) => {
             const bmId = el.dataset.bmId;
             if (bmId) layout[`b:${bmId}`] = { ...(layout[`b:${bmId}`] || {}), free: true };
+          });
+          Array.from(subGridEl.querySelectorAll(".gs-widget-item")).forEach((el) => {
+            const wId = el.dataset.widgetId;
+            if (wId && savedTabGS[`w:${wId}`]) {
+              delete savedTabGS[`w:${wId}`].catId;
+            }
           });
           delete savedTabGS[key];
           gsTabsMap[tabKey] = savedTabGS;
@@ -2328,77 +2720,291 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     itemEl.appendChild(card);
     mainEl.appendChild(itemEl);
 
-    const catOpts = {
-      id: key,
-      w: catW,
-      h: isCollapsed ? 1 : expandedH,
-      minW: 3,
-      minH: isCollapsed ? 1 : 2,
-    };
-    if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
-      catOpts.x = saved.x;
-      catOpts.y = saved.y;
-    } else {
-      catOpts.autoPosition = true;
+    const catOpts = isMobileMode
+      ? {
+          id: key,
+          w: 4,
+          h: isCollapsed ? 4 : expandedH,
+          minW: 4,
+          minH: 4,
+          autoPosition: true,
+        }
+      : {
+          id: key,
+          w: catW,
+          h: isCollapsed ? 4 : expandedH,
+          minW: 3,
+          minH: 4,
+        };
+    if (!isMobileMode) {
+      if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+        catOpts.x = saved.x;
+        catOpts.y = saved.y;
+      } else {
+        catOpts.autoPosition = true;
+      }
     }
     mainGrid.makeWidget(itemEl, catOpts);
 
-    // Initialiser la sous-grille GridStack imbriquée
+    // Initialiser la sous-grille GridStack imbriquée (même échelle verticale GS_ROW_SUBDIV que mainGrid !)
+    const desktopSubCols = Math.max(1, Math.min(12, catW));
+    const subCols = isMobileMode ? 4 : desktopSubCols;
+    const initSubCellH = subGridEl.clientWidth > 0
+      ? (subGridEl.clientWidth / subCols) / GS_ROW_SUBDIV
+      : initMainCellH;
     const subGrid = GS.init({
-      column: Math.max(1, Math.min(12, catW)),
-      float: true,
-      cellHeight: "auto",
-      margin: 10,
-      animate: true,
-      staticGrid: !state.editMode,
-      disableDrag: !state.editMode,
-      disableResize: !state.editMode,
+      column: subCols,
+      float: !isMobileMode,
+      cellHeight: initSubCellH,
+      margin: iconGap / 2,
+      animate: false,
+      staticGrid: !effectiveEditMode,
+      disableDrag: !effectiveEditMode,
+      disableResize: !effectiveEditMode,
       minRow: 1,
-      resizable: { handles: "e, se, s" },
+      resizable: { handles: "e, se, s, sw, w" },
       draggable: {
-        cancel: "button, a, input, select, textarea, .canvas-tile-actions",
+        cancel: "button, a, input, select, textarea, .canvas-tile-actions, .widget-controls",
       },
-      acceptWidgets: (el) => el && el.classList && el.classList.contains("gs-app-item"),
+      acceptWidgets: acceptAppOrWidget,
     }, subGridEl);
+    activeGridStack.subGrids.push(subGrid);
     installHorizontalPush(subGrid);
+    bindInteractionLock(subGrid);
 
-    subGrids.set(cat.id, { subGrid, cat, widget, countEl });
+    let desiredDesktopCols = desktopSubCols;
+    let dragExpandActive = false;
+
+    const expandSubGridForDrop = () => {
+      if (!effectiveEditMode || dragExpandActive) return;
+      dragExpandActive = true;
+      const curRows = Math.max(GS_ROW_SUBDIV, subGrid.getRow() || 0);
+      const neededSubRows = curRows + GS_ROW_SUBDIV;
+      subGrid.opts.minRow = neededSubRows;
+      try { subGrid._updateStyles(false, neededSubRows); } catch {}
+      subGridEl.classList.add("gs-subgrid-drop-expand");
+      const catNode = itemEl.gridstackNode;
+      const mainCellH = mainGrid.getCellHeight() || 0;
+      const subCellH = subGrid.getCellHeight() || 0;
+      if (catNode && mainCellH > 0 && subCellH > 0) {
+        const extraMainRows = Math.ceil((GS_ROW_SUBDIV * subCellH) / mainCellH);
+        withSyncGuard(() => {
+          try { mainGrid.update(itemEl, { h: catNode.h + extraMainRows }); } catch {}
+          syncMainGridMinRow();
+        });
+      }
+    };
+
+    const collapseSubGridAfterDrop = () => {
+      if (!dragExpandActive) return false;
+      dragExpandActive = false;
+      subGrid.opts.minRow = 1;
+      try { subGrid._updateStyles(false, Math.max(1, subGrid.getRow() || 1)); } catch {}
+      subGridEl.classList.remove("gs-subgrid-drop-expand");
+      requestAnimationFrame(() => {
+        syncCategoryFitHeight(true);
+        syncMainGridMinRow();
+        scheduleSaveLayout();
+      });
+      return true;
+    };
+
+    subGrid.on("dragstart", expandSubGridForDrop);
+
+    const setSubGridDesktopCols = (nextCols) => {
+      if (isMobileMode) return;
+      desiredDesktopCols = Math.max(1, Math.min(12, nextCols));
+      const targetCols = desiredDesktopCols;
+      subGrid.engine.nodes.forEach((n) => {
+        const wId = n.el?.dataset?.widgetId;
+        if (wId) {
+          const wDef = defaultGridStackSizeForWidget(widgetMetaMap.get(wId));
+          n.minW = Math.min(targetCols, wDef.minW);
+        }
+      });
+      if (subGrid.getColumn() !== targetCols) {
+        try { subGrid.column(targetCols, "move"); } catch {}
+      }
+    };
+
+    const syncSubGridSquareCells = () => {
+      if (isInteracting() || !subGridEl.isConnected || subGridEl.clientWidth <= 0) return;
+      const cols = Math.max(1, subGrid.getColumn() || 1);
+      const targetH = (subGridEl.clientWidth / cols) / GS_ROW_SUBDIV;
+      const curH = subGrid.getCellHeight() || 0;
+      if (Math.abs(targetH - curH) >= 0.25) {
+        try { subGrid.cellHeight(targetH); } catch {}
+      }
+    };
+
+    const syncCategoryFitHeight = (allowShrink = true) => {
+      if (isInteracting() || dragExpandActive) return;
+      const catNode = itemEl.gridstackNode;
+      if (!catNode) return;
+      const mainCellH = mainGrid.getCellHeight() || 0;
+      if (mainCellH <= 0) return;
+      if (itemEl.classList.contains("cat-collapsed")) {
+        const headerH = header.offsetHeight || 28;
+        const cardCS = getComputedStyle(card);
+        const chromeY =
+          (parseFloat(cardCS.paddingTop) || 10) +
+          (parseFloat(cardCS.paddingBottom) || 10) +
+          (parseFloat(cardCS.borderTopWidth) || 1) +
+          (parseFloat(cardCS.borderBottomWidth) || 1);
+        const collapsedPx = Math.max(headerH + chromeY, 44) + gridGap;
+        const targetH = Math.max(3, Math.ceil(collapsedPx / mainCellH));
+        if (catNode.h !== targetH) {
+          const prevH = catNode.h;
+          const oldBottom = catNode.y + prevH;
+          try { mainGrid.update(itemEl, { h: targetH }); } catch {}
+          if (targetH < prevH) pullUpAttachedNodes(catNode, oldBottom, prevH - targetH);
+        }
+        return;
+      }
+      const rows = Math.max(1, subGrid.getRow());
+      const subCellH = subGrid.getCellHeight() || 0;
+      const subGridH = Math.max(subCellH > 0 ? rows * subCellH : 76, subGridEl.scrollHeight || 0);
+      const headerCS = getComputedStyle(header);
+      const headerInFlow = headerCS.display !== "none" && headerCS.position !== "absolute";
+      const headerH = headerInFlow ? (header.offsetHeight + (parseFloat(headerCS.marginBottom) || 10)) : 0;
+      const cardCS = getComputedStyle(card);
+      const cardChromeY =
+        (parseFloat(cardCS.paddingTop) || 10) +
+        (parseFloat(cardCS.paddingBottom) || 10) +
+        (parseFloat(cardCS.borderTopWidth) || 1) +
+        (parseFloat(cardCS.borderBottomWidth) || 1);
+      const mathCardH = headerH + cardChromeY + subGridH;
+      const targetCatH = Math.max(4, Math.ceil((mathCardH + gridGap) / mainCellH));
+      if (allowShrink ? (catNode.h !== targetCatH) : (catNode.h < targetCatH)) {
+        const prevH = catNode.h;
+        const oldBottom = catNode.y + prevH;
+        try { mainGrid.update(itemEl, { h: targetCatH }); } catch {}
+        itemEl.dataset.expandedH = String(targetCatH);
+        if (targetCatH < prevH) {
+          pullUpAttachedNodes(catNode, oldBottom, prevH - targetCatH);
+        }
+      }
+    };
+
+    let lastSubW = subGridEl.clientWidth;
+    let subResizeObs = null;
+    if (typeof ResizeObserver !== "undefined") {
+      subResizeObs = new ResizeObserver(() => {
+        const w = subGridEl.clientWidth;
+        if (w <= 0 || Math.abs(w - lastSubW) < 1 || isInteracting()) return;
+        lastSubW = w;
+        withSyncGuard(() => {
+          syncSubGridSquareCells();
+        });
+      });
+      subResizeObs.observe(subGridEl);
+    }
+
+    subGrids.set(cat.id, {
+      subGrid,
+      cat,
+      widget,
+      countEl,
+      syncSubGridSquareCells,
+      syncCategoryFitHeight,
+      setSubGridDesktopCols,
+      collapseSubGridAfterDrop,
+      subResizeObs,
+    });
 
     appItems.forEach((bm) => {
       const bKey = `b:${bm.id}`;
       const bSaved = savedTabGS[bKey] && savedTabGS[bKey].catId === cat.id ? savedTabGS[bKey] : null;
       const appEl = buildAppGridItem(bm, disp, categories, widget);
       subGridEl.appendChild(appEl);
-      const bOpts = {
-        id: bKey,
-        w: bSaved?.w || appDef.w,
-        h: bSaved?.h || appDef.h,
-        minW: 1,
-        minH: 1,
-      };
-      if (bSaved && Number.isFinite(bSaved.x) && Number.isFinite(bSaved.y)) {
-        bOpts.x = bSaved.x;
-        bOpts.y = bSaved.y;
-      } else {
-        bOpts.autoPosition = true;
+      const bOpts = isMobileMode
+        ? {
+            id: bKey,
+            w: Math.min(4, appDef.w),
+            h: appDef.h,
+            minW: 1,
+            minH: 4,
+            autoPosition: true,
+          }
+        : {
+            id: bKey,
+            w: bSaved?.w || appDef.w,
+            h: bSaved?.h || appDef.h,
+            minW: 1,
+            minH: 4,
+          };
+      if (!isMobileMode) {
+        if (bSaved && Number.isFinite(bSaved.x) && Number.isFinite(bSaved.y)) {
+          bOpts.x = bSaved.x;
+          bOpts.y = bSaved.y;
+        } else {
+          bOpts.autoPosition = true;
+        }
       }
       subGrid.makeWidget(appEl, bOpts);
     });
 
-    // Quand une icône (libre ou d'une autre catégorie) est déposée dans cette catégorie
+    (widgetsByCat.get(cat.id) || []).forEach((w) => {
+      const wKey = `w:${w.id}`;
+      const wSaved = savedTabGS[wKey];
+      const wDef = defaultGridStackSizeForWidget(w);
+      const { itemEl: wEl, card: wCard } = buildWidgetGridItem(w);
+      subGridEl.appendChild(wEl);
+      const clampedW = Math.min(subCols, wSaved?.w || wDef.w);
+      const wOpts = isMobileMode
+        ? {
+            id: wKey,
+            w: 4,
+            h: Math.max(wDef.minH, Math.min(wSaved?.h || wDef.h, 18)),
+            minW: 1,
+            minH: wDef.minH,
+            autoPosition: true,
+          }
+        : {
+            id: wKey,
+            w: Math.max(1, clampedW),
+            h: wSaved?.h || wDef.h,
+            minW: Math.min(subCols, wDef.minW),
+            minH: wDef.minH,
+          };
+      if (!isMobileMode) {
+        if (wSaved && Number.isFinite(wSaved.x) && Number.isFinite(wSaved.y)) {
+          wOpts.x = Math.min(Math.max(0, subCols - wOpts.w), wSaved.x);
+          wOpts.y = wSaved.y;
+        } else {
+          wOpts.autoPosition = true;
+        }
+      }
+      subGrid.makeWidget(wEl, wOpts);
+      hydrateWidgetCard(w, wCard);
+    });
+
+    // Quand une icône ou un widget est déposé dans cette catégorie
     subGrid.on("added", async (_ev, nodes = []) => {
       if (isInitializing) return;
       for (const n of nodes) {
+        const wId = n.el?.dataset?.widgetId;
+        if (wId) {
+          const wObj = widgetMetaMap.get(wId);
+          const wDef = defaultGridStackSizeForWidget(wObj);
+          const cols = Math.max(1, subGrid.getColumn() || 1);
+          const nextMinW = Math.min(cols, wDef.minW);
+          if (n.el) {
+            try {
+              subGrid.update(n.el, {
+                minW: nextMinW,
+                w: Math.min(cols, Math.max(nextMinW, n.w || wDef.w)),
+              });
+            } catch {}
+          }
+          if (wObj) toast(`"${wObj.title}" placé dans ${cat.name}`);
+          continue;
+        }
         const bmId = n.el?.dataset?.bmId;
         if (!bmId) continue;
         const meta = bmMetaMap.get(bmId);
         if (!meta) continue;
         if (meta.item.category_id !== cat.id || layout[`b:${bmId}`]?.free) {
-          meta.item.category_id = cat.id;
-          meta.widget = widget;
-          if (layout[`b:${bmId}`]?.free) {
-            layout[`b:${bmId}`] = { ...layout[`b:${bmId}`], free: false };
-          }
           try {
             await api.updateBookmark(bmId, {
               widget_id: widget.id,
@@ -2408,6 +3014,11 @@ async function renderCanvasGrid(grid, visibleWidgets) {
               icon_override: meta.item.icon_override || "",
               ping_enabled: !!meta.item.ping_enabled,
             });
+            meta.item.category_id = cat.id;
+            meta.widget = widget;
+            if (layout[`b:${bmId}`]?.free) {
+              layout[`b:${bmId}`] = { ...layout[`b:${bmId}`], free: false };
+            }
             toast(`"${meta.item.name}" placé dans ${cat.name}`);
           } catch (err) {
             toast(err.message || "Impossible de déplacer l'application");
@@ -2415,26 +3026,55 @@ async function renderCanvasGrid(grid, visibleWidgets) {
         }
       }
       syncCatCounts();
+      requestAnimationFrame(() => {
+        syncCategoryFitHeight(true);
+        syncMainGridMinRow();
+      });
       scheduleSaveLayout();
     });
 
-    subGrid.on("change removed", () => {
+    subGrid.on("removed dragstop resizestop", () => {
+      if (isInitializing) return;
+      collapseSubGridAfterDrop();
+      syncCatCounts();
+      requestAnimationFrame(() => {
+        syncCategoryFitHeight(true);
+        syncMainGridMinRow();
+      });
+      scheduleSaveLayout();
+    });
+
+    subGrid.on("change", () => {
       if (isInitializing) return;
       syncCatCounts();
       scheduleSaveLayout();
     });
+    });
   });
 
-  // Quand une icône est glissée hors d'une catégorie directement sur le plateau principal (libre en X/Y !)
+  if (isMobileMode && mobilePlacements.length > 0) {
+    mobilePlacements.sort((a, b) => (a.y - b.y) || (a.x - b.x));
+    mobilePlacements.forEach((p) => p.mountFn());
+  }
+
+  // Quand une icône ou un widget est glissé hors d'une catégorie directement sur le plateau principal (libre en X/Y !)
   mainGrid.on("added", async (_ev, nodes = []) => {
     if (isInitializing) return;
     for (const n of nodes) {
+      const wId = n.el?.dataset?.widgetId;
+      if (wId) {
+        const wObj = widgetMetaMap.get(wId);
+        if (wObj && n.el) {
+          const wDef = defaultGridStackSizeForWidget(wObj);
+          try { mainGrid.update(n.el, { minW: wDef.minW }); } catch {}
+        }
+        if (wObj) toast(`"${wObj.title}" sorti sur le dashboard`);
+        continue;
+      }
       const bmId = n.el?.dataset?.bmId;
       if (!bmId) continue;
       const meta = bmMetaMap.get(bmId);
       if (!meta) continue;
-      meta.item.category_id = "";
-      layout[`b:${bmId}`] = { ...(layout[`b:${bmId}`] || {}), free: true };
       try {
         await api.updateBookmark(bmId, {
           widget_id: meta.widget.id,
@@ -2444,12 +3084,15 @@ async function renderCanvasGrid(grid, visibleWidgets) {
           icon_override: meta.item.icon_override || "",
           ping_enabled: !!meta.item.ping_enabled,
         });
+        meta.item.category_id = "";
+        layout[`b:${bmId}`] = { ...(layout[`b:${bmId}`] || {}), free: true };
         toast(`"${meta.item.name}" libéré sur le dashboard`);
       } catch (err) {
         toast(err.message || "Impossible de sortir l'application");
       }
     }
     syncCatCounts();
+    syncMainGridMinRow();
     scheduleSaveLayout();
   });
 
@@ -2459,26 +3102,76 @@ async function renderCanvasGrid(grid, visibleWidgets) {
     if (catId && subGrids.has(catId)) {
       const node = el.gridstackNode;
       if (node && node.w) {
-        subGrids.get(catId).subGrid.column(Math.max(1, Math.min(12, node.w)), "none");
+        const entry = subGrids.get(catId);
+        entry.setSubGridDesktopCols?.(node.w);
+        if (!el.classList.contains("cat-collapsed") && Number.isFinite(node.h)) {
+          el.dataset.expandedH = String(node.h);
+        }
+        requestAnimationFrame(() => {
+          entry.syncSubGridSquareCells?.();
+          entry.syncCategoryFitHeight?.(true);
+          syncMainGridMinRow();
+        });
+        setTimeout(() => {
+          entry.syncSubGridSquareCells?.();
+          entry.syncCategoryFitHeight?.(true);
+          syncMainGridMinRow();
+        }, 320);
       }
     }
+    syncMainGridMinRow();
     scheduleSaveLayout();
   });
 
-  mainGrid.on("change removed", () => {
+  mainGrid.on("change removed dragstop", () => {
     if (isInitializing) return;
     syncCatCounts();
+    syncMainGridMinRow();
     scheduleSaveLayout();
   });
 
   isInitializing = false;
 
+  const syncAllLayoutSizes = (enableAnimAfter = false) => {
+    if (isInteracting()) return;
+    withSyncGuard(() => {
+      syncMainGridFineCell();
+      subGrids.forEach((entry) => {
+        entry.syncSubGridSquareCells?.();
+        entry.syncCategoryFitHeight?.(true);
+      });
+      syncMainGridMinRow();
+    });
+    if (enableAnimAfter && !isMobileMode) {
+      requestAnimationFrame(() => {
+        if (!mainEl.isConnected) return;
+        try { mainGrid.setAnimation(true); } catch {}
+        subGrids.forEach(({ subGrid }) => {
+          try { subGrid.setAnimation(true); } catch {}
+        });
+      });
+    }
+  };
+  requestAnimationFrame(() => syncAllLayoutSizes(true));
+  const lateSyncTimer = setTimeout(() => syncAllLayoutSizes(false), 180);
+
   state.cleanups.set("__gridstack__", () => {
-    clearTimeout(saveTimer);
-    subGrids.forEach(({ subGrid }) => {
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = 0;
+      try { snapshotAndSaveLayout(); } catch {}
+    }
+    clearTimeout(lateSyncTimer);
+    mobileMQ.removeEventListener?.("change", onViewportBreakpointChange);
+    window.removeEventListener("pointerup", onGlobalPointerRelease);
+    window.removeEventListener("mouseup", onGlobalPointerRelease);
+    try { mainResizeObs?.disconnect(); } catch {}
+    subGrids.forEach(({ subGrid, subResizeObs }) => {
+      try { subResizeObs?.disconnect(); } catch {}
       try { subGrid.destroy(false); } catch {}
     });
     try { mainGrid.destroy(false); } catch {}
+    activeGridStack = { mainGrid: null, subGrids: [], onGapChange: null };
   });
 
   // Polling léger des pastilles de statut (/api/services/health)
@@ -2846,6 +3539,7 @@ async function renderBentoGrid(grid, visibleWidgets) {
 }
 
 function renderGrid() {
+  const myToken = ++renderGridToken;
   state.cleanups.forEach((fn) => fn());
   state.cleanups.clear();
   state.refreshTimers.forEach((t) => clearInterval(t));
@@ -2863,7 +3557,7 @@ function renderGrid() {
     ? state.widgets.filter((w) => (w.tab_id || "tab-default") === state.activeTabId)
     : state.widgets;
 
-  renderCanvasGrid(grid, visibleWidgets);
+  renderCanvasGrid(grid, visibleWidgets, myToken);
   return;
 
   if (visibleWidgets.length === 0) {
@@ -2985,14 +3679,24 @@ function renderGrid() {
   });
 }
 
+const widgetRefreshSeq = new Map();
+
 async function refreshWidget(widgetId, force = false) {
   const widget = state.widgets.find((w) => w.id === widgetId);
   const body = document.querySelector(`[data-body-for="${widgetId}"]`);
   if (!widget || !body) return;
 
+  const seq = (widgetRefreshSeq.get(widgetId) || 0) + 1;
+  widgetRefreshSeq.set(widgetId, seq);
+
   try {
     const payload = await api.widgetData(widgetId, force);
-    const serialized = JSON.stringify(payload?.data ?? payload);
+    if (widgetRefreshSeq.get(widgetId) !== seq || !body.isConnected) return;
+    const serialized = JSON.stringify({
+      status: payload?.status || "ok",
+      error: payload?.error || "",
+      data: payload?.data ?? null,
+    });
     if (!force && widget.type !== "clock" && state.lastPayloads.get(widgetId) === serialized && body.dataset.rendered === "1") {
       return;
     }
@@ -3004,8 +3708,9 @@ async function refreshWidget(widgetId, force = false) {
     body.dataset.rendered = "1";
     mountWidgetPayload(widget, body, payload);
   } catch (err) {
+    if (widgetRefreshSeq.get(widgetId) !== seq || !body.isConnected) return;
     if (!state.payloadObjects?.has(widgetId)) {
-      body.innerHTML = `<div class="degraded-box"><span class="status-pill offline"><span class="status-dot"></span>Erreur</span><div class="muted">${err.message}</div></div>`;
+      body.innerHTML = `<div class="degraded-box"><span class="status-pill offline"><span class="status-dot"></span>Erreur</span><div class="muted">${escHTML(err.message || "Erreur de chargement")}</div></div>`;
     }
   }
 }
@@ -3356,8 +4061,13 @@ function openQuickConnectWidgetModal({ title, presetId, widgetType, defaultColSp
     }
   });
 
+  let qcSubmitting = false;
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (qcSubmitting) return;
+    qcSubmitting = true;
+    const submitBtn = form.querySelector('button[type="submit"]');
+    if (submitBtn) submitBtn.disabled = true;
     const fd = new FormData(form);
     const chosenType = fd.get("service_variant") || effType;
     const chosenPreset = state.presets.find((p) => p.id === chosenType) || preset;
@@ -3404,6 +4114,8 @@ function openQuickConnectWidgetModal({ title, presetId, widgetType, defaultColSp
       await loadDashboard();
     } catch (err) {
       toast(err.message || "Erreur lors de la connexion");
+      qcSubmitting = false;
+      if (submitBtn) submitBtn.disabled = false;
     }
   });
 
@@ -3419,10 +4131,14 @@ function openAddWidgetModal() {
     return "utils";
   };
 
-  // 1. Intégrations déjà connectées (ajout en 1 clic)
+  // 1. Intégrations déjà connectées (ajout en 1 clic, sans doublon avec le catalogue/presets)
+  const connectedNativeTypes = new Set();
+  const connectedPresetIds = new Set();
   const integrationEntries = (state.integrations || []).map((integ) => {
     const p = state.presets.find((pr) => pr.id === integ.type) || null;
     const nativeType = NATIVE_WIDGET_FOR_TYPE[integ.type] || null;
+    if (nativeType) connectedNativeTypes.add(nativeType);
+    if (integ.type) connectedPresetIds.add(integ.type);
     const catMeta = nativeType ? state.catalog.find((c) => c.type === nativeType) : null;
     return {
       _isIntegration: true,
@@ -3439,10 +4155,17 @@ function openAddWidgetModal() {
     };
   });
 
-  // 2. Presets d'apps non encore connectés (ajout + connexion en 1 étape sans passer par Intégrations)
+  // 2. Catalogue natif dédupliqué (exclut "bookmarks" géré par la grille et les widgets natifs déjà présents en "Connectés")
+  const catalogEntries = (state.catalog || []).filter((c) => {
+    if (c.type === "bookmarks") return false;
+    if (connectedNativeTypes.has(c.type)) return false;
+    return true;
+  });
+
+  // 3. Presets d'apps non encore connectés (exclut les natifs, "custom" qui fait doublon avec customapi, et ceux déjà connectés)
   const nativePresetIds = new Set(Object.keys(NATIVE_WIDGET_FOR_TYPE));
   const presetEntries = (state.presets || [])
-    .filter((p) => !nativePresetIds.has(p.id))
+    .filter((p) => p.id !== "custom" && !nativePresetIds.has(p.id) && !connectedPresetIds.has(p.id))
     .map((p) => ({
       _isPreset: true,
       _preset: p,
@@ -3454,7 +4177,7 @@ function openAddWidgetModal() {
       default_col_span: 4,
     }));
 
-  const allEntries = [...integrationEntries, ...state.catalog, ...presetEntries];
+  const allEntries = [...integrationEntries, ...catalogEntries, ...presetEntries];
 
   const wrap = document.createElement("div");
   wrap.innerHTML = `
@@ -3492,7 +4215,7 @@ function openAddWidgetModal() {
     });
 
     if (!filtered.length) {
-      grid.innerHTML = `<p class="muted" style="grid-column:1/-1;text-align:center;padding:24px 0;">Aucun widget ne correspond à « ${q} ».</p>`;
+      grid.innerHTML = `<p class="muted" style="grid-column:1/-1;text-align:center;padding:24px 0;">Aucun widget ne correspond à « ${escHTML(q)} ».</p>`;
       return;
     }
 
@@ -4329,6 +5052,8 @@ function openIntegrationsModal() {
     const curTestPath = preset?.endpoints?.[0]?.path || "/";
     const isNative = Boolean(NATIVE_WIDGET_FOR_TYPE[curType]);
 
+    const existingSameType = !editing ? state.integrations.filter((i) => i.type === curType) : [];
+
     return `
       <div class="int-form-pane">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
@@ -4349,6 +5074,13 @@ function openIntegrationsModal() {
             <button type="button" id="mode-advanced" class="${advancedMode ? "active" : ""}">Avancé</button>
           </div>
         </div>
+
+        ${existingSameType.length > 0 ? `
+          <div class="preset-hint" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <span>Déjà connecté (${escHTML(existingSameType[0].base_url)}). Vous pouvez le modifier ou ajouter une autre instance avec une URL différente.</span>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-edit-existing-int" data-existing-id="${escHTML(existingSameType[0].id)}">Modifier l'existant</button>
+          </div>
+        ` : ""}
 
         ${preset?.auth_hint && !advancedMode ? `<div class="preset-hint">${escHTML(preset.auth_hint)}</div>` : ""}
 
@@ -4622,7 +5354,8 @@ function openIntegrationsModal() {
       try {
         const results = await api.testAllIntegrations();
         (results || []).forEach((r) => {
-          const match = state.integrations.find((i) => i.id === r.id || (i.name === r.name && i.type === r.type));
+          const match = state.integrations.find((i) => i.id === r.id)
+            || state.integrations.find((i) => i.name === r.name && i.type === r.type);
           if (match) healthMap.set(match.id, r);
         });
       } catch (err) {
@@ -4674,6 +5407,15 @@ function openIntegrationsModal() {
     wrap.querySelector("#mode-simple")?.addEventListener("click", () => { advancedMode = false; render(); });
     wrap.querySelector("#mode-advanced")?.addEventListener("click", () => { advancedMode = true; render(); });
     wrap.querySelector("#btn-cancel-edit-int")?.addEventListener("click", () => { editing = null; render(); });
+    wrap.querySelector("#btn-edit-existing-int")?.addEventListener("click", (e) => {
+      const targetId = e.currentTarget.dataset.existingId;
+      const found = state.integrations.find((i) => i.id === targetId);
+      if (found) {
+        editing = found;
+        advancedMode = false;
+        render();
+      }
+    });
 
     wrap.querySelector("#btn-toggle-secret")?.addEventListener("click", (e) => {
       const inp = wrap.querySelector("#int-secret-input");
@@ -4716,8 +5458,13 @@ function openIntegrationsModal() {
       }
     });
 
+    let intSubmitting = false;
     formEl.addEventListener("submit", async (e) => {
       e.preventDefault();
+      if (intSubmitting) return;
+      intSubmitting = true;
+      const submitBtn = formEl.querySelector('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = true;
       const fd = new FormData(formEl);
       const payload = {
         type: fd.get("type") || curType,
@@ -4762,6 +5509,8 @@ function openIntegrationsModal() {
         }
       } catch (err) {
         toast(err.message);
+        intSubmitting = false;
+        if (submitBtn) submitBtn.disabled = false;
       }
     });
   };
@@ -5128,6 +5877,24 @@ function openSettingsModal() {
           <div class="range-scale"><span>Opaque</span><span>Sans cadre</span></div>
         </div>
       </div>
+      <div class="form-row">
+        <div class="field" style="flex:1;">
+          <div class="range-head">
+            <label>Écart — Widgets &amp; catégories</label>
+            <span class="range-val" id="lbl-grid-gap">${getGapSettings(state.settings).gridGap} px</span>
+          </div>
+          <input class="range-slider" type="range" name="grid_gap" min="0" max="24" step="2" value="${getGapSettings(state.settings).gridGap}" />
+          <div class="range-scale"><span>Collés (0 px)</span><span>Aérés (24 px)</span></div>
+        </div>
+        <div class="field" style="flex:1;">
+          <div class="range-head">
+            <label>Écart — Icônes d'applications</label>
+            <span class="range-val" id="lbl-icon-gap">${getGapSettings(state.settings).iconGap} px</span>
+          </div>
+          <input class="range-slider" type="range" name="icon_gap" min="0" max="24" step="2" value="${getGapSettings(state.settings).iconGap}" />
+          <div class="range-scale"><span>Collées (0 px)</span><span>Aérées (24 px)</span></div>
+        </div>
+      </div>
       <label class="checkbox-row">
         <input type="checkbox" name="anti_coil_whine" id="chk-anti-coil-whine" ${antiCoilOn ? "checked" : ""} />
         <span>Mode Anti Coil Whine — désactive les animations de fond et le flou GPU (backdrop-filter)</span>
@@ -5474,7 +6241,7 @@ function openSettingsModal() {
   ['[name="glass_blur"]', '[name="bg_blur"]', '[name="bg_dim"]', '[name="bg_image_url"]', '[name="bg_anim_speed"]'].forEach((sel) => {
     form.querySelector(sel)?.addEventListener("input", previewBg);
   });
-  ['[name="card_radius"]', '[name="card_transparency"]', '[name="icon_bg_transparency"]', '[name="app_tile_transparency"]'].forEach((sel) => {
+  ['[name="card_radius"]', '[name="card_transparency"]', '[name="icon_bg_transparency"]', '[name="app_tile_transparency"]', '[name="grid_gap"]', '[name="icon_gap"]'].forEach((sel) => {
     form.querySelector(sel)?.addEventListener("input", () => {
       const r = form.querySelector('[name="card_radius"]').value;
       const tr = Number(form.querySelector('[name="card_transparency"]').value);
@@ -5483,18 +6250,25 @@ function openSettingsModal() {
       const iop = Math.max(0, Math.min(100, 100 - itr));
       const atr = Number(form.querySelector('[name="app_tile_transparency"]')?.value ?? tr);
       const aop = Math.max(0, Math.min(100, 100 - atr));
+      const gg = Number(form.querySelector('[name="grid_gap"]')?.value ?? 10);
+      const ig = Number(form.querySelector('[name="icon_gap"]')?.value ?? 8);
       form.querySelector("#lbl-card-radius").textContent = `${r} px`;
       form.querySelector("#lbl-card-transparency").textContent = `${tr}%`;
       const ilbl = form.querySelector("#lbl-icon-bg-transparency");
       if (ilbl) ilbl.textContent = `${itr}%`;
       const albl = form.querySelector("#lbl-app-tile-transparency");
       if (albl) albl.textContent = `${atr}%`;
+      const gglbl = form.querySelector("#lbl-grid-gap");
+      if (gglbl) gglbl.textContent = `${gg} px`;
+      const iglbl = form.querySelector("#lbl-icon-gap");
+      if (iglbl) iglbl.textContent = `${ig} px`;
       document.documentElement.style.setProperty("--radius-lg", `${r}px`);
       document.documentElement.style.setProperty("--card-opacity", String(op / 100));
       document.documentElement.dataset.cardFrameless = op === 0 ? "1" : "0";
       document.documentElement.style.setProperty("--icon-bg-opacity", String(iop / 100));
       document.documentElement.style.setProperty("--app-tile-opacity", String(aop / 100));
       document.documentElement.dataset.appFrameless = aop === 0 ? "1" : "0";
+      applyGridGaps(gg, ig);
     });
   });
   form.querySelector('[name="backup_interval_hours"]')?.addEventListener("input", (e) => {
@@ -5900,6 +6674,8 @@ function openSettingsModal() {
         card_opacity: Math.max(0, Math.min(100, 100 - Number(fd.get("card_transparency") ?? 10))),
         icon_bg_opacity: Math.max(0, Math.min(100, 100 - Number(fd.get("icon_bg_transparency") ?? 50))),
         app_tile_opacity: Math.max(0, Math.min(100, 100 - Number(fd.get("app_tile_transparency") ?? 10))),
+        grid_gap: Math.max(0, Math.min(24, Number(fd.get("grid_gap") ?? 10))),
+        icon_gap: Math.max(0, Math.min(24, Number(fd.get("icon_gap") ?? 8))),
         custom_css: fd.get("custom_css") || "",
         new_password: fd.get("new_password") || undefined,
       });
@@ -5918,10 +6694,10 @@ function openSettingsModal() {
         anti_coil_whine: updated.anti_coil_whine === "true",
       });
       $("btn-logout").classList.toggle("hidden", updated.auth_enabled !== "true");
+      closeSettingsPanel(false);
       renderTabsBar();
       renderInfobar();
       renderGrid();
-      closeSettingsPanel(false);
       toast("Paramètres enregistrés");
     } catch (err) {
       toast(err.message);

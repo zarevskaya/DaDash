@@ -80,7 +80,7 @@ func (s *Server) handleCreateIntegration(w http.ResponseWriter, r *http.Request)
 	}
 	body.Type = strings.ToLower(strings.TrimSpace(body.Type))
 	body.Name = strings.TrimSpace(body.Name)
-	body.BaseURL = strings.TrimSpace(body.BaseURL)
+	body.BaseURL = strings.TrimRight(strings.TrimSpace(body.BaseURL), "/")
 	body.AuthType = normalizeAuthType(body.AuthType)
 	body.AuthHeader = strings.TrimSpace(body.AuthHeader)
 
@@ -90,6 +90,24 @@ func (s *Server) handleCreateIntegration(w http.ResponseWriter, r *http.Request)
 	}
 	if body.CacheTTLSec < 5 {
 		body.CacheTTLSec = 300
+	}
+
+	// Anti-doublon : même type + même URL normalisée (et même nom si type == "custom")
+	var dupCount int
+	if body.Type == "custom" {
+		_ = s.store.DB.QueryRow(`
+			SELECT COUNT(*) FROM integrations
+			WHERE LOWER(type) = ? AND LOWER(RTRIM(base_url, '/')) = LOWER(?) AND LOWER(name) = LOWER(?)
+		`, body.Type, body.BaseURL, body.Name).Scan(&dupCount)
+	} else {
+		_ = s.store.DB.QueryRow(`
+			SELECT COUNT(*) FROM integrations
+			WHERE LOWER(type) = ? AND LOWER(RTRIM(base_url, '/')) = LOWER(?)
+		`, body.Type, body.BaseURL).Scan(&dupCount)
+	}
+	if dupCount > 0 {
+		writeError(w, http.StatusConflict, "une intégration identique existe déjà pour ce service et cette URL")
+		return
 	}
 
 	encSecret, err := s.cipher.Encrypt(strings.TrimSpace(body.Secret))

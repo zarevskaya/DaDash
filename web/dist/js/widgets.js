@@ -380,6 +380,7 @@ export const widgetRenderers = {
       const weekMin = Math.min(...allMins);
       const weekMax = Math.max(...allMaxs);
       const span = Math.max(1, weekMax - weekMin);
+      const anyPrecip = forecastList.some((f) => Number(f.precip_prob ?? 0) >= 20);
 
       forecastHTML = forecastList
         .map((f) => {
@@ -394,7 +395,7 @@ export const widgetRenderers = {
           <div class="forecast-day" title="${esc(title)}">
             <span class="forecast-weekday">${esc(day)}</span>
             <span class="forecast-icon" aria-hidden="true">${weatherIconSVG(f.icon || "cloud", 20, false)}</span>
-            ${pp >= 20 ? `<span class="forecast-precip mono">${pp}%</span>` : `<span class="forecast-precip forecast-precip-empty" aria-hidden="true"></span>`}
+            ${anyPrecip ? (pp >= 20 ? `<span class="forecast-precip mono">${pp}%</span>` : `<span class="forecast-precip forecast-precip-empty" aria-hidden="true"></span>`) : ""}
             <div class="forecast-range">
               <span class="forecast-min mono">${Math.round(fMin)}°</span>
               <span class="forecast-bar" aria-hidden="true"><span class="forecast-bar-fill" style="left:${leftPct.toFixed(1)}%;width:${widthPct.toFixed(1)}%"></span></span>
@@ -1269,17 +1270,29 @@ export const widgetRenderers = {
       ta.value = text;
       ta.focus();
       container.querySelector("[data-note-cancel]").addEventListener("click", () => showView(text));
-      container.querySelector("[data-note-save]").addEventListener("click", async () => {
+      container.querySelector("[data-note-save]").addEventListener("click", async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
         const nextText = ta.value;
+        const prevConfig = widget.config;
         widget.config = { ...(widget.config || {}), content: nextText };
-        await api.updateWidget(widget.id, {
-          tab_id: widget.tab_id,
-          title: widget.title,
-          col_span: widget.col_span,
-          integration_id: widget.integration_id,
-          config: widget.config,
-        });
-        showView(nextText);
+        try {
+          await api.updateWidget(widget.id, {
+            tab_id: widget.tab_id,
+            title: widget.title,
+            col_span: widget.col_span,
+            row_span: widget.row_span,
+            enabled: widget.enabled !== false,
+            integration_id: widget.integration_id,
+            config: widget.config,
+          });
+          showView(nextText);
+          ctx.toast?.("Note enregistrée");
+        } catch (err) {
+          widget.config = prevConfig;
+          btn.disabled = false;
+          ctx.toast?.(err.message || "Impossible de sauvegarder la note");
+        }
       });
     };
 
@@ -1299,12 +1312,17 @@ export const widgetRenderers = {
       ${d.source ? `<div class="muted" style="font-size:0.76rem;margin-bottom:8px;">${esc(d.source)}</div>` : ""}
       ${items.length === 0 ? `<p class="muted">Aucun article disponible.</p>` : `
         <div class="rss-list">
-          ${items.map((it) => `
-            <a class="rss-item" href="${esc(it.link)}" target="_blank" rel="noopener noreferrer">
+          ${items.map((it) => {
+            const href = String(it.link || "").trim();
+            const safeHref = /^https?:\/\//i.test(href) ? href : "";
+            const inner = `
               <span class="rss-title">${esc(it.title)}</span>
               ${showDate && it.date ? `<span class="mono muted" style="font-size:0.72rem;flex-shrink:0;">${esc(it.date)}</span>` : ""}
-            </a>
-          `).join("")}
+            `;
+            return safeHref
+              ? `<a class="rss-item" href="${esc(safeHref)}" target="_blank" rel="noopener noreferrer">${inner}</a>`
+              : `<div class="rss-item" style="cursor:default;">${inner}</div>`;
+          }).join("")}
         </div>
       `}
     `;
@@ -1899,7 +1917,9 @@ export const widgetRenderers = {
     }
     const allOk = Number(d.offline || 0) === 0;
     setWidgetHeaderStatus(container, payload, `${d.online ?? 0}/${d.total ?? 0} en ligne`, allOk);
-    let histHours = Number(widget.config?.history_hours || 24) === 168 ? 168 : 24;
+    let histHours = (widget._uptimeHours === 24 || widget._uptimeHours === 168)
+      ? widget._uptimeHours
+      : (Number(widget.config?.history_hours || 24) === 168 ? 168 : 24);
     container.innerHTML = `
       <div class="widget-inline-bar">
         <span class="status-pill ${allOk ? "" : "degraded"}">
@@ -1919,8 +1939,9 @@ export const widgetRenderers = {
               : s.status_code
                 ? `Hors ligne (HTTP ${s.status_code})`
                 : "Hors ligne";
+          const safeUrl = /^https?:\/\//i.test(String(s.url || "").trim()) ? s.url : "#";
           return `
-          <a class="rss-item" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer" title="${esc(detail)}">
+          <a class="rss-item" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer" title="${esc(detail)}">
             <span style="display:inline-flex;align-items:center;gap:8px;min-width:0;flex:1;">
               <span class="ping-dot ${s.online ? "online" : "offline"}"></span>
               <span class="rss-title">${esc(s.name)}</span>
@@ -1933,9 +1954,12 @@ export const widgetRenderers = {
       </div>
     `;
     const barEls = container.querySelectorAll("[data-uptime-id]");
+    let histReqSeq = 0;
     const loadBars = (hrs) => {
       if (!barEls.length) return;
+      const seq = ++histReqSeq;
       api.servicesHealthHistory(hrs).then((hist) => {
+        if (!container.isConnected || seq !== histReqSeq) return;
         const label = hrs === 168 ? "7j" : "24h";
         barEls.forEach((el) => {
           const pts = hist?.[el.dataset.uptimeId] || [];
@@ -1954,6 +1978,7 @@ export const widgetRenderers = {
     container.querySelectorAll("[data-up-h]").forEach((btn) => {
       btn.addEventListener("click", () => {
         histHours = Number(btn.dataset.upH);
+        widget._uptimeHours = histHours;
         container.querySelectorAll("[data-up-h]").forEach((b) => b.classList.toggle("active", b === btn));
         loadBars(histHours);
       });
@@ -2026,14 +2051,17 @@ export const widgetRenderers = {
       btn.addEventListener("click", async () => {
         const id = btn.dataset.dkId;
         const action = btn.dataset.dkAct;
-        btn.disabled = true;
+        const rowBtns = Array.from(btn.closest(".docker-acts")?.querySelectorAll("[data-dk-id]") || [btn]);
+        rowBtns.forEach((b) => { b.disabled = true; });
         try {
           await api.dockerAction(id, action);
           ctx.toast?.(`Conteneur ${action} effectué`);
-          setTimeout(() => ctx.refreshWidget(widget.id, true), 500);
+          setTimeout(() => {
+            if (container.isConnected) ctx.refreshWidget(widget.id, true);
+          }, 500);
         } catch (err) {
           ctx.toast?.(err.message);
-          btn.disabled = false;
+          rowBtns.forEach((b) => { b.disabled = false; });
         }
       });
     });
